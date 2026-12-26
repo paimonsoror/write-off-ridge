@@ -1,11 +1,11 @@
 import { DAMAGE_ZONES, MOD_SLOTS } from '../shared/contract.ts';
-import type { DamageZone, ModLoadout, ModSlot, Vec3, VehicleConfig } from '../shared/contract.ts';
-import { restHubY, VEHICLE_CATALOG } from '../shared/vehicle-catalog.ts';
+import type { DamageZone, EngineSound, ModLoadout, ModSlot, Vec3, VehicleConfig } from '../shared/contract.ts';
+import { isRide, restHubY, specOf } from '../shared/vehicle-catalog.ts';
 import type { VehicleSpec } from '../shared/vehicle-catalog.ts';
 import { BODY_FIT } from './body-fit.ts';
 import type { BodyFit } from './body-fit.ts';
 import { findMod } from './catalog.ts';
-import { ENGINE_SOUNDS, openSound, reshapeSound } from './engine-sounds.ts';
+import { ENGINE_SOUNDS, openSound, reshapeSound, RIDE_SOUNDS } from './engine-sounds.ts';
 import { exhaustOutlets, fitParts, FLARE_DEPTH } from './parts.ts';
 import type { PartChoice } from './parts.ts';
 import type { FittedPart, ResolvedVehicle, RunningLoads, SuspensionEffect, TireEffect } from './types.ts';
@@ -79,13 +79,38 @@ function stanceFor(
   return { radius, width, track, rideHeight };
 }
 
+/** Nothing bolts on to a bike, so it is exactly what the sliders say. */
+function resolveRide(config: VehicleConfig, sound: EngineSound): ResolvedVehicle {
+  const base: VehicleConfig = { ...config };
+  delete base.mods;
+  const spec = { ...specOf(config.modelId) };
+  return {
+    base,
+    config: { ...base },
+    spec,
+    bare: { massKg: config.massKg, centerOfMass: { ...spec.centerOfMass } },
+    tires: { grip: SAME, slipAngle: 1, rolling: 1, softDrag: 1, gearing: 1, extraWheelKg: 0, spinMassKg: 0 },
+    camber: 0,
+    rollSupport: 1,
+    parts: [],
+    sound: { ...sound },
+    soundOpen: { ...sound },
+    outlets: [],
+    outletsOpen: [],
+    nitrous: null,
+    purge: null,
+  };
+}
+
 /**
- * The car as built: sliders plus mods. Pure. With no mods every number comes straight from the
+ * The vehicle as built: sliders plus mods. Pure. With no mods every number comes straight from the
  * catalogue and the config. `config` should already be inside the slider limits.
  */
 export function resolveVehicle(config: VehicleConfig): ResolvedVehicle {
-  const stock = VEHICLE_CATALOG[config.modelId];
-  const fit = BODY_FIT[config.modelId];
+  const { modelId } = config;
+  if (isRide(modelId)) return resolveRide(config, RIDE_SOUNDS[modelId]);
+  const stock = specOf(modelId);
+  const fit = BODY_FIT[modelId];
   const mods = sanitizeMods(config.mods);
   const base: VehicleConfig = { ...config };
   if (config.mods) base.mods = mods;
@@ -125,7 +150,7 @@ export function resolveVehicle(config: VehicleConfig): ResolvedVehicle {
   const total = addParts(bare, parts, 0);
   spec.centerOfMass = total.centerOfMass;
 
-  const sound = exhaust ? reshapeSound(ENGINE_SOUNDS[config.modelId], exhaust.sound) : { ...ENGINE_SOUNDS[config.modelId] };
+  const sound = exhaust ? reshapeSound(ENGINE_SOUNDS[modelId], exhaust.sound) : { ...ENGINE_SOUNDS[modelId] };
   return {
     base,
     config: {

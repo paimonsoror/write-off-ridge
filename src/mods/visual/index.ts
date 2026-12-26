@@ -3,7 +3,7 @@ import type { PartName } from '../../vehicles/mesh/kit.ts';
 import { PartBuilder } from '../../vehicles/mesh/part-builder.ts';
 import type { PartData } from '../../vehicles/mesh/part-builder.ts';
 import type { VehicleConfig } from '../../shared/contract.ts';
-import { restHubY, VEHICLE_CATALOG } from '../../shared/vehicle-catalog.ts';
+import { restHubY, specOf } from '../../shared/vehicle-catalog.ts';
 import { findMod, MODS } from '../catalog.ts';
 import { resolveVehicle } from '../resolve.ts';
 import type { FittedPart, ResolvedVehicle } from '../types.ts';
@@ -104,7 +104,7 @@ function makePart(shelf: Map<string, PartData>, k: Bench, part: FittedPart): Par
 }
 
 function makeWheel(shelf: Map<string, PartData>, { spec, base }: ResolvedVehicle, stock: PartData): PartData | null {
-  const was = VEHICLE_CATALOG[base.modelId];
+  const was = specOf(base.modelId);
   const size = { radius: spec.wheelRadius, width: spec.wheelWidth };
   const from = { radius: was.wheelRadius, width: was.wheelWidth };
   const style = findMod('tires', base.mods?.tires)?.tire.style;
@@ -128,7 +128,7 @@ export function buildModVisuals(vehicle: ResolvedVehicle, bp: CarBlueprint): Mod
   }
   const shelf = shelfOf(bp);
   const k = benchFor(vehicle, bp);
-  const hubDrop = restHubY(VEHICLE_CATALOG[base.modelId], base.rideHeight) - restHubY(spec, config.rideHeight);
+  const hubDrop = restHubY(specOf(base.modelId), base.rideHeight) - restHubY(spec, config.rideHeight);
   const suspension = movedAnchors(k, bp.suspension, hubDrop);
   const coil = COILS[mods.suspension ?? ''];
   return {

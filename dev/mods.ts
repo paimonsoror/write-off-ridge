@@ -19,7 +19,7 @@ import type { ResolvedVehicle } from '../src/mods/index.ts';
 import { buildModVisuals } from '../src/mods/visual/index.ts';
 import type { ModVisuals } from '../src/mods/visual/index.ts';
 import { MOD_SLOTS } from '../src/shared/contract.ts';
-import type { ModLoadout, ModSlot, VehicleModelId } from '../src/shared/contract.ts';
+import type { ModLoadout, ModSlot, CarModelId } from '../src/shared/contract.ts';
 import { restHubY, stockConfig, VEHICLE_ORDER } from '../src/shared/vehicle-catalog.ts';
 import type { VehicleView } from '../src/shared/view-contract.ts';
 import { blueprintFor } from '../src/vehicles/cars/index.ts';
@@ -150,7 +150,7 @@ interface Build {
   buildMs: number;
 }
 
-function build(id: VehicleModelId, mods: ModLoadout): Build {
+function build(id: CarModelId, mods: ModLoadout): Build {
   const config = { ...stockConfig(id), mods };
   if (params.has('ride')) config.rideHeight = Number(params.get('ride'));
   const vehicle = resolveVehicle(config);
@@ -225,7 +225,7 @@ function loadouts(): ModLoadout[] {
   return params.get('mods')!.split('|').map((text) => Object.fromEntries(text.split(',').filter(Boolean).map((pair) => pair.split(':'))) as ModLoadout);
 }
 
-const cars = (params.get('car') === 'all' ? [...VEHICLE_ORDER] : (params.get('car') ?? '86_coupe').split(',')) as VehicleModelId[];
+const cars = (params.get('car') === 'all' ? [...VEHICLE_ORDER] : (params.get('car') ?? '86_coupe').split(',')) as CarModelId[];
 const views = (params.get('view') ?? (params.has('from') ? 'custom' : 'front34')).split(',');
 const cells = cars.flatMap((id) => loadouts().map((mods) => build(id, mods))).flatMap((built) => views.map((view) => ({ built, view: VIEWS[view] ?? VIEWS['front34']!, name: view })));
 

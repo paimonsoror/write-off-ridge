@@ -1,4 +1,4 @@
-import type { DamageState, DamageZone, TrackZone, VehicleModelId } from '../shared/contract.ts';
+import type { CarModelId, DamageState, DamageZone, TrackZone } from '../shared/contract.ts';
 import { VEHICLE_CATALOG } from '../shared/vehicle-catalog.ts';
 import { svg } from './dom.ts';
 
@@ -10,7 +10,7 @@ interface Profile {
   glass: readonly Point[];
 }
 
-const PROFILES: Readonly<Record<VehicleModelId, Profile>> = {
+const PROFILES: Readonly<Record<CarModelId, Profile>> = {
   '86_coupe': {
     body: [[0, 0.12], [0, 0.6], [0.02, 0.67], [0.18, 0.69], [0.31, 1], [0.55, 1], [0.69, 0.67], [0.97, 0.58], [1, 0.5], [1, 0.1]],
     glass: [[0.235, 0.7], [0.33, 0.93], [0.54, 0.93], [0.645, 0.69]],
@@ -40,7 +40,7 @@ const PROFILES: Readonly<Record<VehicleModelId, Profile>> = {
 const hex = (paint: number) => `#${paint.toString(16).padStart(6, '0')}`;
 
 /** Every car is drawn at the same scale, so the van really is shorter than the truck. */
-export function carSilhouette(modelId: VehicleModelId): SVGSVGElement {
+export function carSilhouette(modelId: CarModelId): SVGSVGElement {
   const spec = VEHICLE_CATALOG[modelId];
   const { body, glass } = PROFILES[modelId];
   const scale = 21;
@@ -69,7 +69,7 @@ export function carSilhouette(modelId: VehicleModelId): SVGSVGElement {
   );
 }
 
-interface Box {
+export interface Box {
   x0: number;
   y0: number;
   x1: number;
@@ -98,7 +98,8 @@ function hatch({ x0, y0, x1, y1 }: Box, spacing: number, slant: number, jitter: 
   return path;
 }
 
-function penMarks(box: Box, points: number, seed: number, scale = 1): SVGPathElement[] {
+/** Pen shading over a damaged area: a cross for a scratch, then ever closer hatching. */
+export function penMarks(box: Box, points: number, seed: number, scale = 1): SVGPathElement[] {
   if (points < 0.05) return [];
   const jitter = wobble(seed);
   const pen = (d: string, order: number) => svg('path', { d, pathLength: 1, class: 'pen', style: `--order:${order}` });
@@ -117,7 +118,7 @@ function penMarks(box: Box, points: number, seed: number, scale = 1): SVGPathEle
 let diagramCount = 0;
 
 /** Claim-form car plan, nose to the right, with the damaged areas shaded in pen. */
-export function damageDiagram(modelId: VehicleModelId, damage: DamageState): SVGSVGElement {
+export function carDiagram(modelId: CarModelId, damage: DamageState): SVGSVGElement {
   const spec = VEHICLE_CATALOG[modelId];
   const { glass, body } = PROFILES[modelId];
   const id = `plan-${++diagramCount}`;

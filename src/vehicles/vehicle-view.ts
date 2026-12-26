@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type {
+  CarModelId,
   DamageState,
   DamageZone,
   ImpactEvent,
@@ -9,7 +10,6 @@ import type {
   SurfaceKind,
   Vec3,
   VehicleConfig,
-  VehicleModelId,
   VehicleState,
 } from '../shared/contract.ts';
 import { restHubY, stockConfig } from '../shared/vehicle-catalog.ts';
@@ -182,7 +182,7 @@ let isWarm = false;
 let isCabinWarm = false;
 
 export class CarView implements VehicleView {
-  readonly modelId: VehicleModelId;
+  readonly modelId: CarModelId;
   readonly mods: ModLoadout;
   readonly root = new THREE.Group();
   readonly effects = new THREE.Group();
@@ -255,7 +255,7 @@ export class CarView implements VehicleView {
   private isFresh = true;
   private total = 0;
 
-  constructor(modelId: VehicleModelId, mods: ModLoadout = {}) {
+  constructor(modelId: CarModelId, mods: ModLoadout = {}) {
     this.modelId = modelId;
     this.mods = sanitizeMods(mods);
     this.vehicle = resolveVehicle({ ...stockConfig(modelId), mods: this.mods });

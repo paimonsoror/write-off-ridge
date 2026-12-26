@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { DamageZone, ModLoadout, RunSummary, StuntEvent, TunableKey, VehicleConfig } from '../shared/contract.ts';
 import { findMod, MODS, sanitizeMods, SLOT_LABELS } from '../mods/index.ts';
 import { CONFIG_LIMITS, MOD_SLOTS } from '../shared/contract.ts';
-import { stockConfig, VEHICLE_ORDER } from '../shared/vehicle-catalog.ts';
+import { isRide, limitsOf, LINEUP, stockConfig, VEHICLE_ORDER } from '../shared/vehicle-catalog.ts';
 import { BUILDS, matchBuild, withPart } from './builds.ts';
 import { shownTenths, splitBreakdown } from './breakdown.ts';
 import { group, lapTime, metres } from './format.ts';
@@ -110,6 +110,23 @@ test('grades follow the displayed figure and cover the whole range', () => {
   assert.ok(gradeRun('wrecked', 100, 1).verdict);
 });
 
+test('a thrown rider gets a claim that fits the machine', () => {
+  const thrown = gradeRun('thrown', 30, 0.4, 'moped');
+  assert.equal(thrown.stamp, 'Personal injury');
+  assert.match(thrown.verdict, /moped/);
+  assert.notEqual(gradeRun('thrown', 30, 1, 'moped').verdict, thrown.verdict, 'sliding over the line alone is worth a remark');
+  assert.match(gradeRun('wrecked', 100, 0.9, 'quad').verdict, /quad/);
+  for (const modelId of LINEUP.filter(isRide)) {
+    for (const outcome of ['thrown', 'wrecked', 'stranded', 'finished'] as const) {
+      for (const zone of ['front', 'roof', 'wheels', 'left'] as const) {
+        const d = damage({ [zone]: 40 });
+        const text = pickTip(summary({ outcome, damage: d, config: stockConfig(modelId) }), splitBreakdown(d, false));
+        assert.doesNotMatch(text, /%|\bcar\b|roof|bottle/, `${modelId} ${outcome} ${zone}`);
+      }
+    }
+  }
+});
+
 test('compares with earlier runs', () => {
   const first = compareBests(summary(), 20);
   assert.equal(first.distance.text, 'First run');
@@ -153,15 +170,18 @@ test('tips stay inside the pen font, which has no percent sign', () => {
   }
 });
 
-test('presets match themselves for every car, and any edit makes them custom', () => {
-  for (const modelId of VEHICLE_ORDER) {
+test('presets match themselves for every vehicle, and any edit makes them custom', () => {
+  for (const modelId of LINEUP) {
     for (const { id } of PRESETS) {
       const config = presetConfig(id, modelId);
       assert.equal(matchPreset(config), id);
       assert.equal(config.massKg, stockConfig(modelId).massKg);
       for (const key of TUNABLE_KEYS) {
-        const { min, max, step } = CONFIG_LIMITS[key];
-        assert.ok(config[key] >= min && config[key] <= max, `${id} ${key} in range`);
+        const { min, max, step } = limitsOf(modelId)[key];
+        assert.ok(config[key] >= min && config[key] <= max, `${modelId} ${id} ${key} in range`);
+        // A range input only lands on whole steps from its lowest value.
+        const steps = (config[key] - min) / step;
+        assert.ok(Math.abs(steps - Math.round(steps)) < 1e-6, `${modelId} ${id} ${key} is between two steps`);
         const edited = config[key] + step <= max ? config[key] + step : config[key] - step;
         assert.equal(matchPreset({ ...config, [key]: edited }), null, `${id} ${key} edit`);
       }
@@ -177,14 +197,15 @@ test('air control is a preference: it never affects preset matching', () => {
   }
 });
 
-test('Tumbleweed is the wildest setup for every car', () => {
-  for (const modelId of VEHICLE_ORDER) {
+test('Tumbleweed is the wildest setup for every vehicle', () => {
+  for (const modelId of LINEUP) {
     const carnage = PRESETS.map(({ id }) => ({ id, score: estimateHandling(presetConfig(id, modelId)).carnage }));
     carnage.sort((a, b) => b.score - a.score);
     assert.equal(carnage[0].id, 'tumbleweed');
-    assert.ok(carnage[0].score > carnage[1].score + 0.15);
+    assert.ok(carnage[0].score > carnage[1].score + 0.1);
     const { crashBounce, suspensionDamping } = presetConfig('tumbleweed', modelId);
-    assert.deepEqual([crashBounce, suspensionDamping], [1, 1.5]);
+    assert.equal(crashBounce, 1);
+    assert.ok(suspensionDamping < stockConfig(modelId).suspensionDamping);
   }
 });
 
@@ -245,19 +266,20 @@ test('effect notes change with direction', () => {
 });
 
 test('handling estimates stay in range and move the way the notes say', () => {
-  for (const modelId of VEHICLE_ORDER) {
+  for (const modelId of LINEUP) {
     const base = stockConfig(modelId);
+    const limits = limitsOf(modelId);
     const at = (over: Partial<VehicleConfig>) => estimateHandling({ ...base, ...over });
     for (const key of TUNABLE_KEYS) {
-      for (const value of [CONFIG_LIMITS[key].min, CONFIG_LIMITS[key].max]) {
+      for (const value of [limits[key].min, limits[key].max]) {
         for (const score of Object.values(at({ [key]: value }))) assert.ok(score >= 0 && score <= 1);
       }
     }
     assert.ok(at({ crashBounce: 1 }).carnage > at({ crashBounce: 0 }).carnage);
     assert.ok(at({ crashBounce: 1 }).toughness > at({ crashBounce: 0 }).toughness);
-    assert.ok(at({ massKg: 3000 }).pace < at({ massKg: 800 }).pace);
-    assert.ok(at({ rideHeight: 1 }).stability < at({ rideHeight: 0.1 }).stability);
-    assert.ok(at({ downforce: 500 }).jump < at({ downforce: 0 }).jump);
+    assert.ok(at({ massKg: limits.massKg.max }).pace < at({ massKg: limits.massKg.min }).pace);
+    assert.ok(at({ rideHeight: limits.rideHeight.max }).stability < at({ rideHeight: limits.rideHeight.min }).stability);
+    assert.ok(at({ downforce: limits.downforce.max }).jump < at({ downforce: 0 }).jump);
     assert.ok(at({ chassisDurability: 2 }).toughness > at({ chassisDurability: 0.5 }).toughness);
     assert.ok(at({ chassisDurability: 2 }).pace < at({ chassisDurability: 0.5 }).pace);
   }

@@ -1,4 +1,4 @@
-import type { VehicleModelId } from '../../shared/contract.ts';
+import type { CarModelId } from '../../shared/contract.ts';
 import { VEHICLE_CATALOG } from '../../shared/vehicle-catalog.ts';
 import { buildBaja } from './baja-hauler.ts';
 import type { CarBlueprint } from './blueprint.ts';
@@ -8,7 +8,7 @@ import { buildVan } from './micro-van.ts';
 import { buildMuscle } from './muscle-gt.ts';
 import { buildWedge } from './wedge-v12.ts';
 
-const BUILDERS: Record<VehicleModelId, (color: number) => CarBlueprint> = {
+const BUILDERS: Record<CarModelId, (color: number) => CarBlueprint> = {
   '86_coupe': buildCoupe,
   v12_wedge: buildWedge,
   muscle_gt: buildMuscle,
@@ -18,9 +18,9 @@ const BUILDERS: Record<VehicleModelId, (color: number) => CarBlueprint> = {
 };
 
 /** Plain arrays only (no GPU objects), so keeping them makes garage switching instant. */
-const cache = new Map<VehicleModelId, CarBlueprint>();
+const cache = new Map<CarModelId, CarBlueprint>();
 
-export function blueprintFor(modelId: VehicleModelId): CarBlueprint {
+export function blueprintFor(modelId: CarModelId): CarBlueprint {
   let bp = cache.get(modelId);
   if (!bp) {
     bp = BUILDERS[modelId](VEHICLE_CATALOG[modelId].paint);

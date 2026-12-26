@@ -25,8 +25,8 @@
 import * as THREE from 'three';
 import { createRenderer } from '../src/core/renderer.ts';
 import { resolveVehicle } from '../src/mods/index.ts';
-import type { DamageState, DamageZone, ImpactEvent, LostPartEvent, ModLoadout, SurfaceKind, Vec3, VehicleModelId, VehicleState, WheelState } from '../src/shared/contract.ts';
-import { restHubY, stockConfig, VEHICLE_CATALOG, VEHICLE_ORDER } from '../src/shared/vehicle-catalog.ts';
+import type { DamageState, DamageZone, ImpactEvent, LostPartEvent, ModLoadout, SurfaceKind, Vec3, CarModelId, VehicleState, WheelState } from '../src/shared/contract.ts';
+import { restHubY, stockConfig, VEHICLE_CATALOG, VEHICLE_ORDER, specOf } from '../src/shared/vehicle-catalog.ts';
 import type { VehicleView } from '../src/shared/view-contract.ts';
 import { createVehicleView } from '../src/vehicles/index.ts';
 
@@ -121,7 +121,7 @@ if (views.some(isMounted)) {
 }
 const mods = Object.fromEntries((params.get('mods') ?? '').split(',').filter(Boolean).map((pair) => pair.split(':'))) as ModLoadout;
 const cars: VehicleView[] = [];
-const ids: VehicleModelId[] = lineup ? [...VEHICLE_ORDER] : [(params.get('car') as VehicleModelId) ?? '86_coupe'];
+const ids: CarModelId[] = lineup ? [...VEHICLE_ORDER] : [(params.get('car') as CarModelId) ?? '86_coupe'];
 const started = performance.now();
 ids.forEach((id, i) => {
   const car = createVehicleView(id, mods);
@@ -231,7 +231,7 @@ const NORMALS: Record<DamageZone, [number, number, number]> = {
   wheels: [0, 1, 0],
 };
 
-function scriptedHits(id: VehicleModelId, total: number): Hit[] {
+function scriptedHits(id: CarModelId, total: number): Hit[] {
   const { x, y, z } = VEHICLE_CATALOG[id].halfExtents;
   // Shares of the total, roughly what a bad run down the hill looks like.
   const plan: [DamageZone, number, Vec3][] = [
@@ -307,7 +307,7 @@ function drive(car: VehicleView): void {
   const tornAt = seconds - num('torn', 0.35);
   const zones: Record<DamageZone, number> = { front: 0, rear: 0, left: 0, right: 0, roof: 0, wheels: 0 };
   const damage = { totaledPercent: 0, zones, isWrecked: false, steeringPull: 0, enginePowerFactor: 1 };
-  const hits = params.has('hits') ? parseHits(params.get('hits')!) : params.has('damage') ? scriptedHits(id, num('damage', 0)) : [];
+  const hits = params.has('hits') ? parseHits(params.get('hits')!) : params.has('damage') ? scriptedHits(id as CarModelId, num('damage', 0)) : [];
   const steps = Math.round(seconds * 60);
   const span = Math.max(0.1, seconds - after);
   let next = 0;
@@ -401,7 +401,7 @@ function eyeClearance(car: VehicleView): number {
 
 /** A long roll: solid hits from every side, three to a frame every few frames. */
 function tumble({ car, events, state, damage }: (typeof played)[number], count: number): void {
-  const { x, y, z } = VEHICLE_CATALOG[car.modelId].halfExtents;
+  const { x, y, z } = specOf(car.modelId).halfExtents;
   let seed = 5;
   const rnd = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const q = new THREE.Quaternion();

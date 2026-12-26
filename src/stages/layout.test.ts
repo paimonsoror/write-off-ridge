@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createPhysics } from '../physics/index.ts';
-import { clampConfig } from '../shared/contract.ts';
 import type { VehicleConfig, VehicleModelId } from '../shared/contract.ts';
-import { stockConfig } from '../shared/vehicle-catalog.ts';
+import { clampConfig, stockConfig } from '../shared/vehicle-catalog.ts';
 import { triangleArea } from '../track/layout.ts';
 import { createStageLayout } from './layout.ts';
 import type { StageCourse } from './layout.ts';

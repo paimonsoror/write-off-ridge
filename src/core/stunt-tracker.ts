@@ -36,6 +36,8 @@ export class StuntTracker {
   private startM = 0;
   private startY = 0;
   private lastY = 0;
+  /** A machine with nobody on it can land a trick, but nobody did the trick. */
+  private isRiderless = false;
   private wheelsFor = 0;
   private restFor = 0;
   private airTime = 0;
@@ -86,6 +88,7 @@ export class StuntTracker {
 
   update(dt: number, v: VehicleState, damage: DamageState, nowS: number, distanceM: number): void {
     this.lastY = v.position.y;
+    this.isRiderless = v.rider?.isThrown === true;
     const grounded = v.wheels.reduce((n, w) => n + (w.isGrounded && !w.isDetached ? 1 : 0), 0);
     // Smoothed, so a head-on reports the speed before the hit rather than after it.
     this.recentKmh += (v.speedKmh - this.recentKmh) * Math.min(1, dt * 6);
@@ -132,7 +135,8 @@ export class StuntTracker {
     if (this.phase !== 'driving') this.finish(nowS, false, damage);
   }
 
-  private finish(nowS: number, isOnWheels: boolean, damage: DamageState): void {
+  private finish(nowS: number, isUpright: boolean, damage: DamageState): void {
+    const isOnWheels = isUpright && !this.isRiderless;
     const fell = Math.round(this.startY - this.lastY);
     const plunge = fell >= this.plungeMeters ? fell : 0;
     if (this.phase === 'air' && isOnWheels && !plunge) {

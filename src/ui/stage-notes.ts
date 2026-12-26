@@ -1,5 +1,7 @@
 import type { RunSummary, StageReport, VehicleConfig } from '../shared/contract.ts';
+import { isRide } from '../shared/vehicle-catalog.ts';
 import { stageGap } from './stage-sketch.ts';
+import { sliderShare } from './tuning.ts';
 
 /** How an attempt went, as far as the adjuster is concerned. */
 export type JumpEnding =
@@ -55,7 +57,7 @@ const NOTES: Readonly<Record<string, Readonly<Record<Exclude<JumpEnding, 'never'
   fourteen_buses: {
     none: 'First bus. It was not in service, and that is now permanent.',
     short: 'You got off {left} stops early.',
-    close: 'One more would have done it. There is never a bus when you need one.',
+    close: 'So close to the last stop. There is never a bus when you need one.',
     swept: 'Fourteen buses and not one complaint from a passenger. That is a record.',
     lost: 'Cleared all fourteen. Nobody had mentioned the ground.',
     gone: 'Last seen passing the depot. It did not stop to sign in.',
@@ -103,21 +105,21 @@ interface Lever {
  * Checked with scripts/stage-playtest.ts: a bottle adds around 60 m, dropping downforce or weight around
  * 10 m each, and chassis strength about halves the damage of a landing. Damping makes no clear difference.
  */
-const BOTTLE: Lever = { applies: (c) => c.mods?.nitrous === undefined, advice: 'Fit a bottle and light it before the lip.' };
-const LESS_WING: Lever = { applies: (c) => c.downforce > 30, advice: 'Less downforce flies further.' };
-const LESS_WEIGHT: Lever = { applies: (c) => c.massKg > 1000, advice: 'Less weight leaves the ramp faster.' };
+const BOTTLE: Lever = { applies: (c) => !isRide(c.modelId) && c.mods?.nitrous === undefined, advice: 'Fit a bottle and light it before the lip.' };
+const LESS_WING: Lever = { applies: (c) => sliderShare(c, 'downforce') > 0.06, advice: 'Less downforce flies further.' };
+const LESS_WEIGHT: Lever = { applies: (c) => sliderShare(c, 'massKg') > 0.09, advice: 'Less weight leaves the ramp faster.' };
 const FLAT_OUT: Lever = { applies: () => true, advice: 'Stay on the throttle all the way to the lip.' };
 /** In order of preference: the first one that still has room to move is the advice. */
 const MUCH_FURTHER = [BOTTLE, LESS_WING, LESS_WEIGHT, FLAT_OUT];
 const BIT_FURTHER = [LESS_WING, LESS_WEIGHT, BOTTLE, FLAT_OUT];
 const SHORTER: readonly Lever[] = [
-  { applies: (c) => c.downforce < 300, advice: 'More downforce brings it down sooner.' },
+  { applies: (c) => sliderShare(c, 'downforce') < 0.6, advice: 'More downforce brings it down sooner.' },
   { applies: () => true, advice: 'Lift off before the lip.' },
 ];
 const SOFTER: readonly Lever[] = [
   { applies: (c) => c.chassisDurability < 1.6, advice: 'A stronger chassis survives the landing.' },
-  { applies: (c) => c.rideHeight < 0.6, advice: 'More ride height takes the edge off the landing.' },
-  { applies: () => true, advice: 'Come down level, on all four.' },
+  { applies: (c) => sliderShare(c, 'rideHeight') < 0.55, advice: 'More ride height takes the edge off the landing.' },
+  { applies: () => true, advice: 'Come down level, wheels first.' },
 ];
 
 /** Jumps this many times longer than needed have missed the landing by flying over it. */

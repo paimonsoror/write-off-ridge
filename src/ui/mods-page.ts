@@ -6,7 +6,8 @@ import { h, LiveText, releaseAfterClick } from './dom.ts';
 
 export interface ModsPage {
   readonly root: HTMLElement;
-  update(mods: ModLoadout): void;
+  /** `canFit` is false for anything too small to bolt parts to. */
+  update(mods: ModLoadout, canFit: boolean): void;
 }
 
 interface SlotRow {
@@ -54,15 +55,19 @@ export function createModsPage(onChange: (mods: ModLoadout) => void): ModsPage {
     return { build, button };
   });
   const slots = MOD_SLOTS.map((slot) => ({ slot, row: createSlot(slot, (id) => onChange(withPart(mods, slot, id))) }));
+  const parts = h(
+    'div',
+    { class: 'mods-page' },
+    h('div', { class: 'builds', role: 'group', 'aria-label': 'Complete builds' }, ...builds.map(({ button }) => button)),
+    h('h2', {}, 'Modifications to declare', h('span', {}, 'Circle one per line')),
+    ...slots.map(({ row }) => row.root),
+  );
+  const refusal = h('p', { class: 'mods-refusal', hidden: true }, 'Parts are for cars only. The insurer has seen what you did to those.');
   return {
-    root: h(
-      'div',
-      { class: 'mods-page' },
-      h('div', { class: 'builds', role: 'group', 'aria-label': 'Complete builds' }, ...builds.map(({ button }) => button)),
-      h('h2', {}, 'Modifications to declare', h('span', {}, 'Circle one per line')),
-      ...slots.map(({ row }) => row.root),
-    ),
-    update(next) {
+    root: h('div', {}, parts, refusal),
+    update(next, canFit) {
+      parts.hidden = !canFit;
+      refusal.hidden = canFit;
       mods = next;
       const match = matchBuild(mods);
       for (const { build, button } of builds) button.setAttribute('aria-pressed', String(build === match));

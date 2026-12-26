@@ -1,5 +1,4 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { clampConfig } from '../shared/contract.ts';
 import type {
   DamageState,
   DriverInput,
@@ -16,14 +15,14 @@ import type {
   VehicleState,
   WheelState,
 } from '../shared/contract.ts';
-import { stockConfig } from '../shared/vehicle-catalog.ts';
+import { clampConfig, isRide, stockConfig } from '../shared/vehicle-catalog.ts';
 import { BoltOns } from './bolt-ons.ts';
 import { DamageModel } from './damage.ts';
 import type { ShellHit } from './damage.ts';
 import { clamp, lerp } from './math.ts';
 import { Smash } from './smash.ts';
 import { shellFriction, Tumble } from './tumble.ts';
-import { clampRideConfig, createRideBody, deriveRideParams, isRide } from './rides/machine.ts';
+import { createRideBody, deriveRideParams } from './rides/machine.ts';
 import { Ride } from './rides/ride.ts';
 import * as T from './tuning.ts';
 import { deriveParams, Vehicle } from './vehicle.ts';
@@ -149,7 +148,7 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
   reset(config: VehicleConfig, start?: RollingStart): void {
     if (this.isDisposed) return;
     const hasRider = isRide(config.modelId);
-    const params = hasRider ? deriveRideParams(clampRideConfig(config)) : deriveParams(clampConfig(config));
+    const params = (hasRider ? deriveRideParams : deriveParams)(clampConfig(config));
     this.world?.free();
     const world = RAPIER.World.restoreSnapshot(this.snapshot);
     this.world = world;

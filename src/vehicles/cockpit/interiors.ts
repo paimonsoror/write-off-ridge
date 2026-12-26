@@ -1,4 +1,4 @@
-import type { VehicleModelId } from '../../shared/contract.ts';
+import type { CarModelId } from '../../shared/contract.ts';
 import type { CabinFrame } from '../mesh/cabin.ts';
 import { clamp, lerp } from '../mesh/geo.ts';
 import type { V3 } from '../mesh/geo.ts';
@@ -828,13 +828,13 @@ function drilledSpokes(k: CockpitKit, angles: readonly number[], r0: number, r1:
   }
 }
 
-const cache = new Map<VehicleModelId, CockpitData>();
+const cache = new Map<CarModelId, CockpitData>();
 
 /** Plain arrays plus one small canvas, kept like the bodywork so a second visit costs nothing. */
-export function cockpitFor(modelId: VehicleModelId, frame: CabinFrame, paint: number): CockpitData {
+export function cockpitFor(modelId: CarModelId, frame: CabinFrame, paint: number): CockpitData {
   let data = cache.get(modelId);
   if (!data) {
-    const build: Record<VehicleModelId, () => CockpitData> = {
+    const build: Record<CarModelId, () => CockpitData> = {
       '86_coupe': () => coupe(frame),
       v12_wedge: () => wedge(frame),
       muscle_gt: () => muscle(frame),

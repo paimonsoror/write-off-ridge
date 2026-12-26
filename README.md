@@ -10,7 +10,7 @@ Runs entirely in the browser. No server, no accounts, no downloads.
 
 ## Play
 
-Pick a car, change its setup, choose the downhill run or one of eight survival jumps, and press **Launch**.
+Pick a car or a ride, change its setup, choose the downhill run or one of eight survival jumps, and press **Launch**.
 
 | Key | On the road | In the air |
 |---|---|---|
@@ -27,14 +27,13 @@ Pick a car, change its setup, choose the downhill run or one of eight survival j
 On your roof? Hold left or right to roll back over.
 
 - **Six cars**, each with its own interior, engine note and way of falling apart
+- **Six rides**: two motorcycles, a quad, two scooters and a tricycle, each with a rider who may not stay on it. The run lasts as long as they keep sliding
 - **Eight survival stages**, scored on what you clear, how far you fly, tricks, the landing and what is left of the car
 - **Setup sliders** for weight, springs, damping, ride height, grip, downforce, chassis strength and crash bounce
 - **Mods**: tires, suspension, wings, body kits, exhausts and nitrous. They change how the car drives and sounds, and most of them can be torn off
 - **Air control** that levels the car for you, hands it to you, or leaves it to physics
 - **Five cameras**, including the driver's seat, and slow-motion replays of your best stunt
 - **A hand-inked look**, with outlines and pen hatching drawn live
-
-On the way: bikes, a quad, scooters and a tricycle, with riders who don't always stay on.
 
 ## Run it locally
 
@@ -57,7 +56,7 @@ npm test
 | `src/shared` | The types and car specs everything else agrees on |
 | `src/physics` | Suspension, tires, crashes and damage on top of Rapier, at a fixed 120 Hz |
 | `src/track` | The course: one description drives both the collision and the scenery |
-| `src/vehicles` | Car models built in code, their interiors, dents, loose panels, smoke and fire. `rides` holds the bikes and riders, not in the game yet |
+| `src/vehicles` | Car models built in code, their interiors, dents, loose panels, smoke and fire. `rides` holds the bikes and their riders |
 | `src/mods` | What each part does, how it sounds and when it breaks off |
 | `src/look` | The inked, cel-shaded drawing style |
 | `src/stages` | Survival mode: the stages, their scenery and the scoring |
@@ -72,7 +71,7 @@ There are no model, texture or sound files: cars, scenery, materials and audio a
 Useful while developing:
 
 ```sh
-node scripts/playtest.ts --drivers expert,rookie   # simulated drivers, no browser
+node scripts/playtest.ts --drivers expert,rookie   # simulated drivers, no browser (add --cars rides for the bikes)
 node scripts/stage-playtest.ts                     # the same for the survival stages
 node scripts/verify-build.mjs                      # checks a running preview in Chrome
 ```

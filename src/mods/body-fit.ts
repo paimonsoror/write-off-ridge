@@ -1,4 +1,4 @@
-import type { VehicleModelId } from '../shared/contract.ts';
+import type { CarModelId } from '../shared/contract.ts';
 
 interface Arch {
   z: number;
@@ -45,7 +45,7 @@ export interface BodyFit {
   purge: readonly [number, number, number];
 }
 
-export const BODY_FIT: Readonly<Record<VehicleModelId, BodyFit>> = {
+export const BODY_FIT: Readonly<Record<CarModelId, BodyFit>> = {
   '86_coupe': {
     front: { z: -1.2, y: -0.5, r: 0.35, x: 0.795, top: 0.052 },
     rear: { z: 1.2, y: -0.5, r: 0.35, x: 0.8, top: 0.107 },

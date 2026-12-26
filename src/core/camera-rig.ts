@@ -51,6 +51,8 @@ export class CameraRig {
   /** Set while the car is in the middle of a survival jump. */
   isSoaring = false;
   private soar = 0;
+  /** Below 1 the chase views move in, for something smaller than a car. */
+  closeness = 1;
   /** Set by the game whenever the car changes. */
   mounts: { readonly cockpit: CameraMount; readonly hood: CameraMount } | null = null;
 
@@ -248,8 +250,8 @@ export class CameraRig {
 
     this.soar += ((this.isSoaring ? 1 : 0) - this.soar) * ease(this.isSoaring ? 2.2 : 4, dt);
     const { soar } = this;
-    this.goal.copy(this.anchor).addScaledVector(this.direction, -shape.distance - SOAR.distance * soar);
-    this.goal.y += shape.height + SOAR.height * soar;
+    this.goal.copy(this.anchor).addScaledVector(this.direction, -shape.distance * this.closeness - SOAR.distance * soar);
+    this.goal.y += shape.height * this.closeness + SOAR.height * soar;
     this.goal.y = Math.max(this.goal.y, this.groundHeight(this.goal) + 1.1);
     this.camera.position.copy(this.goal);
     this.look.copy(this.anchor).addScaledVector(this.direction, shape.lookAhead + SOAR.lookAhead * soar);

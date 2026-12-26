@@ -1,3 +1,4 @@
+import type { CarModelId } from '../../shared/contract.ts';
 import type { CarBlueprint } from '../../vehicles/cars/blueprint.ts';
 import { add, lerp, scale, sub } from '../../vehicles/mesh/geo.ts';
 import type { V3 } from '../../vehicles/mesh/geo.ts';
@@ -23,7 +24,7 @@ export interface Bench {
 export function benchFor(vehicle: ResolvedVehicle, bp: CarBlueprint): Bench {
   let skin = skins.get(bp);
   if (!skin) skins.set(bp, (skin = new Skin(bp)));
-  return { fit: BODY_FIT[vehicle.base.modelId], skin, paint: paint(vehicle.spec.paint), vehicle };
+  return { fit: BODY_FIT[vehicle.base.modelId as CarModelId], skin, paint: paint(vehicle.spec.paint), vehicle };
 }
 
 /** The space a part may fill. Right-hand and central parts have x1 > 0. */

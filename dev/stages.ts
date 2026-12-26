@@ -3,9 +3,8 @@ import { CameraRig } from '../src/core/camera-rig.ts';
 import { createRenderer } from '../src/core/renderer.ts';
 import { createLook } from '../src/look/index.ts';
 import { createPhysics } from '../src/physics/index.ts';
-import { clampConfig } from '../src/shared/contract.ts';
 import type { DriverInput, VehicleModelId } from '../src/shared/contract.ts';
-import { stockConfig } from '../src/shared/vehicle-catalog.ts';
+import { clampConfig, stockConfig } from '../src/shared/vehicle-catalog.ts';
 import { STAGES, StageJudge, createStageLayout, createStageView, flatOut, stageCameraAt, stageCameras, stageShot } from '../src/stages/index.ts';
 import { createVehicleView } from '../src/vehicles/index.ts';
 

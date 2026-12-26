@@ -1,4 +1,4 @@
-import type { SurfaceKind, VehicleModelId } from '../shared/contract.ts';
+import type { SurfaceKind, CarModelId } from '../shared/contract.ts';
 
 /**
  * Every balance number in the physics module. Units are SI unless a name says otherwise.
@@ -468,7 +468,7 @@ export interface CabinShape {
 }
 
 /** z shares run from -1 (nose) to +1 (tail). */
-export const CABIN_SHAPES: Readonly<Record<VehicleModelId, CabinShape>> = {
+export const CABIN_SHAPES: Readonly<Record<CarModelId, CabinShape>> = {
   '86_coupe': { baseX: 0.92, roofX: 0.74, baseFront: -0.34, roofFront: -0.02, roofRear: 0.4, baseRear: 0.72 },
   v12_wedge: { baseX: 0.86, roofX: 0.62, baseFront: -0.42, roofFront: 0.05, roofRear: 0.35, baseRear: 0.7 },
   muscle_gt: { baseX: 0.9, roofX: 0.72, baseFront: -0.22, roofFront: 0.05, roofRear: 0.4, baseRear: 0.74 },

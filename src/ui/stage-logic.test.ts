@@ -89,6 +89,16 @@ test('headlines and verdicts count in the right number', () => {
   assert.match(gradeJump(report({ cleared: 38 }), 'close', 10, false).verdict, /^2 cars short/);
 });
 
+test('a jump that lost its rider says so', () => {
+  const quad = { noun: 'quad', isThrown: true };
+  const swept = report({ hasSurvived: false });
+  assert.match(gradeJump(swept, jumpEnding(swept, 'thrown'), 20, false, quad).verdict, /rider went on without the quad/);
+  const short = report({ cleared: 20, hasSurvived: false });
+  assert.equal(gradeJump(short, jumpEnding(short, 'thrown'), 20, false, quad).stamp, 'Personal injury');
+  assert.equal(gradeJump(short, jumpEnding(short, 'wrecked'), 100, true, quad).stamp, 'Write-off');
+  for (const ending of ['short', 'close', 'lost'] as const) assert.doesNotMatch(jumpNote(endedAs(FORTY, ending), ending, stockConfig('quad')), /bottle/);
+});
+
 test('a record has to beat the old one, and a first attempt has nothing to beat', () => {
   assert.equal(comparePoints(3000, null), null);
   assert.equal(comparePoints(3000, record(3000))!.isRecord, false);

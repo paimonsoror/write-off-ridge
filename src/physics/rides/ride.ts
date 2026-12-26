@@ -47,7 +47,7 @@ export class Ride {
 
   /** `sim` has just been put on its wheels in a new world. */
   attach(world: RAPIER.World, sim: Vehicle, body: RAPIER.RigidBody): void {
-    const modelId = sim.params.spec.modelId as string as RideModelId;
+    const modelId = sim.params.spec.modelId as RideModelId;
     this.sim = sim;
     this.world = world;
     this.body = body;

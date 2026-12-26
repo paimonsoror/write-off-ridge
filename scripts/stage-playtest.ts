@@ -4,8 +4,8 @@
 import { availableParallelism } from 'node:os';
 import { isMainThread, parentPort, Worker } from 'node:worker_threads';
 import { createPhysics } from '../src/physics/index.ts';
-import { clampConfig, type DriverInput, type VehicleConfig, type VehicleModelId } from '../src/shared/contract.ts';
-import { stockConfig, VEHICLE_ORDER } from '../src/shared/vehicle-catalog.ts';
+import { type DriverInput, type VehicleConfig, type VehicleModelId } from '../src/shared/contract.ts';
+import { clampConfig, stockConfig, VEHICLE_ORDER } from '../src/shared/vehicle-catalog.ts';
 import { flatOut } from '../src/stages/flat-out.ts';
 import { createStageLayout, type StageCourse } from '../src/stages/layout.ts';
 import { STAGES } from '../src/stages/plans.ts';

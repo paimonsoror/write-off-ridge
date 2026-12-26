@@ -39,14 +39,23 @@ export class RunJudge {
     this.cursor = this.track.locate(vehicle.position, this.cursor).distance;
   }
 
-  /** Score one step of racing. Returns the outcome once the run is over. */
-  update(dt: number, vehicle: VehicleState, damage: DamageState): RunOutcome | null {
-    this.follow(vehicle);
+  /**
+   * Score one step of racing. Returns the outcome once the run is over. `seen` is whoever is still
+   * racing: the vehicle, or the rider it has thrown, whose slide down the road counts too.
+   */
+  update(dt: number, vehicle: VehicleState, damage: DamageState, seen = vehicle): RunOutcome | null {
+    this.follow(seen);
     this.elapsed += dt;
     this.distance = Math.min(this.track.lengthMeters, Math.max(this.distance, this.cursor));
     this.topSpeedKmh = Math.max(this.topSpeedKmh, vehicle.speedKmh);
     this.longestAirSeconds = Math.max(this.longestAirSeconds, vehicle.airTimeSeconds);
 
+    const { rider } = vehicle;
+    if (rider?.isThrown) {
+      if (this.track.isOutOfBounds(seen.position, this.cursor)) return 'overboard';
+      if (!rider.isSettled) return null;
+      return damage.isWrecked ? 'wrecked' : 'thrown';
+    }
     if (damage.isWrecked) return 'wrecked';
     if (this.cursor >= this.track.lengthMeters) return 'finished';
     if (this.track.isOutOfBounds(vehicle.position, this.cursor)) return 'overboard';

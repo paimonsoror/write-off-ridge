@@ -1,6 +1,6 @@
-import { CAMERA_MODES, clampConfig, type CameraMode, type StageRecord, type VehicleConfig, type VehicleModelId } from '../shared/contract.ts';
+import { CAMERA_MODES, type CameraMode, type StageRecord, type VehicleConfig, type VehicleModelId } from '../shared/contract.ts';
 import { sanitizeMods } from '../mods/index.ts';
-import { VEHICLE_CATALOG, VEHICLE_ORDER, stockConfig } from '../shared/vehicle-catalog.ts';
+import { LINEUP, clampConfig, isVehicle, stockConfig } from '../shared/vehicle-catalog.ts';
 import { STAGES } from '../stages/plans.ts';
 
 const KEY = 'write-off-ridge:v1';
@@ -29,7 +29,7 @@ export class SaveData {
   constructor() {
     try {
       const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<SaveShape> | null;
-      if (raw?.config && Object.hasOwn(VEHICLE_CATALOG, raw.config.modelId)) {
+      if (raw?.config && isVehicle(raw.config.modelId)) {
         this.data.config = {
           ...clampConfig({ ...stockConfig(raw.config.modelId), ...raw.config }),
           mods: sanitizeMods(raw.config.mods),
@@ -41,7 +41,7 @@ export class SaveData {
       for (const { id, count } of STAGES) {
         if (raw?.stageId === id) this.data.stageId = id;
         const best = raw?.stageRecords?.[id];
-        if (!best || !Object.hasOwn(VEHICLE_CATALOG, best.modelId)) continue;
+        if (!best || !isVehicle(best.modelId)) continue;
         const { points, cleared, jumpMeters, modelId } = best;
         if (![points, cleared, jumpMeters].every((n) => Number.isFinite(n) && n >= 0)) continue;
         this.data.stageRecords[id] = { points, cleared: Math.min(count, cleared), jumpMeters, modelId };
@@ -88,9 +88,9 @@ export class SaveData {
     };
   }
 
-  /** Best downhill results over all cars. */
+  /** Best downhill results over everything in the garage. */
   get bestOverall(): { bestMeters: number | null; bestTotaled: number | null } {
-    const all = VEHICLE_ORDER.map((id) => this.record(id));
+    const all = LINEUP.map((id) => this.record(id));
     const pick = (values: (number | null)[], best: (...n: number[]) => number) => {
       const known = values.filter((v) => v !== null);
       return known.length ? best(...known) : null;

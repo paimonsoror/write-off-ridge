@@ -175,6 +175,37 @@ async function checkSurvival(browser) {
   await page.close();
 }
 
+/** The tricycle, picked by clicking and ridden into the bumps far too fast: somebody has to come off. */
+async function checkRides(browser) {
+  const { page, issues } = await open(browser, '/?debug=autopilot', { width: 1280, height: 720 });
+  await page.getByRole('button', { name: 'Rides', exact: true }).click();
+  await page.getByRole('button', { name: /tricycle/i }).click();
+  await page.getByRole('button', { name: /^launch/i }).click();
+  await phase(page, 'racing');
+  await page.evaluate(() => {
+    const g = window.__game;
+    g.resetRun(undefined, { distanceMeters: 900, lateral: 0, speedKmh: 130 });
+    g.driver = () => ({ throttle: 1, brake: 0, steer: 0.6, handbrake: false });
+  });
+  await fastForward(page, 60 * 60);
+  const claim = await page.evaluate(() => {
+    const { summary } = window.__game;
+    return summary && { ride: summary.config.modelId, outcome: summary.outcome, stunts: summary.stunts.map((s) => s.label) };
+  });
+  note('a rider comes off and gets a claim of their own',
+    claim?.ride === 'tricycle' && ['thrown', 'wrecked', 'overboard'].includes(claim.outcome) && claim.stunts.some((s) => /^Thrown \d+ m$/.test(s)), JSON.stringify(claim));
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${shots}/ride-claim.png` });
+  await page.keyboard.press('KeyV');
+  await phase(page, 'replay');
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: `${shots}/ride-replay.png` });
+  await page.keyboard.press('Escape');
+  await phase(page, 'summary');
+  note('no console errors on a ride', issues.length === 0, issues.join(' | '));
+  await page.close();
+}
+
 async function checkLeaks(browser) {
   const { page, issues } = await open(browser, '/?debug=autopilot', { width: 640, height: 400 });
   await page.keyboard.press('Enter');
@@ -183,6 +214,8 @@ async function checkLeaks(browser) {
   const first = await memory(page);
   for (let i = 0; i < 12; i++) {
     await page.keyboard.press('KeyR');
+    // Skip the countdown, then let the new run draw for a while.
+    await fastForward(page, 600, 'racing');
     await phase(page, 'racing');
     await page.waitForTimeout(500);
   }
@@ -191,7 +224,7 @@ async function checkLeaks(browser) {
   note('12 restarts leave GPU memory flat', restarted.geometries <= first.geometries + 2 && restarted.textures <= first.textures + 1,
     `geometries ${first.geometries}->${restarted.geometries}, textures ${first.textures}->${restarted.textures}`);
 
-  // Cycle the six cars six times. Scenery drifting in and out of view moves the count a little, so
+  // Cycle everything in the garage six times. Scenery drifting in and out of view moves the count a little, so
   // compare the most either half needed: a real leak grows with every lap.
   // Hold the camera still first: scenery turning into view loads its geometry and looks like a leak.
   await page.evaluate(() => { window.__game.enterGarage(); window.__game.rig.frameOrbit({ spin: 0 }); });
@@ -199,7 +232,7 @@ async function checkLeaks(browser) {
   const lap = () => page.evaluate(async () => {
     const g = window.__game;
     const frame = () => new Promise((r) => requestAnimationFrame(r));
-    const ids = ['86_coupe', 'v12_wedge', 'muscle_gt', 'hyper_halo', 'baja_hauler', 'micro_van'];
+    const ids = ['86_coupe', 'v12_wedge', 'muscle_gt', 'hyper_halo', 'baja_hauler', 'micro_van', 'sport_bike', 'dirt_bike', 'quad', 'moped', 'kick_scooter', 'tricycle'];
     for (const modelId of ids) { g.preview({ ...g.config, modelId }); await frame(); await frame(); }
     g.preview({ ...g.config, modelId: ids[0] });
     await frame(); await frame();
@@ -218,9 +251,12 @@ async function checkLeaks(browser) {
   await page.close();
 }
 
-async function checkFrameRate(browser, size, seconds, camera = 'chase') {
+async function checkFrameRate(browser, size, seconds, camera = 'chase', ride = null) {
   const { page, issues } = await open(browser, '/?debug=autopilot', size);
-  await page.evaluate((mode) => { window.__game.cameraMode = mode; }, camera);
+  await page.evaluate(([mode, modelId]) => {
+    window.__game.cameraMode = mode;
+    if (modelId) window.__game.preview({ ...window.__game.config, modelId });
+  }, [camera, ride]);
   await page.keyboard.press('Enter');
   await phase(page, 'racing');
   const stats = await page.evaluate((ms) => new Promise((resolve) => {
@@ -246,8 +282,8 @@ async function checkFrameRate(browser, size, seconds, camera = 'chase') {
     };
     requestAnimationFrame(tick);
   }), seconds * 1000);
-  await page.screenshot({ path: `${shots}/fps-${size.width}.png` });
-  note(`holds 60 FPS at ${size.width}x${size.height}, ${camera} camera`, stats.fps > 57 && stats.p95 < 20,
+  await page.screenshot({ path: `${shots}/fps-${size.width}${ride ? `-${ride}` : ''}.png` });
+  note(`holds 60 FPS at ${size.width}x${size.height}, ${camera} camera${ride ? `, ${ride}` : ''}`, stats.fps > 57 && stats.p95 < 20,
     `${stats.fps.toFixed(1)} fps, p95 ${stats.p95.toFixed(1)} ms, worst ${stats.worst.toFixed(0)} ms, ${stats.maxCalls} calls, ${(stats.maxTris / 1000).toFixed(0)}k tris, pixel ratio ${stats.pixelRatio}, reached ${stats.distance.toFixed(0)} m`);
   if (issues.length) note('no console errors during frame-rate run', false, issues.join(' | '));
   await page.close();
@@ -261,6 +297,7 @@ try {
       guard('plain load', checkPlainLoad(browser)),
       guard('player input', checkPlayerInput(browser)),
       guard('survival', checkSurvival(browser)),
+      guard('rides', checkRides(browser)),
       guard('leak check', checkLeaks(browser)),
       guard('cameras and replay', checkCamerasAndReplay(browser)),
     ]);
@@ -269,6 +306,7 @@ try {
     // Alone on the GPU, otherwise the numbers mean nothing.
     await guard('frame rate 720p', checkFrameRate(browser, { width: 1280, height: 720 }, 14, 'cockpit'));
     await guard('frame rate 1080p', checkFrameRate(browser, { width: 1920, height: 1080 }, 18));
+    await guard('frame rate on a ride', checkFrameRate(browser, { width: 1920, height: 1080 }, 12, 'chase', 'tricycle'));
   }
 } finally {
   await browser.close();

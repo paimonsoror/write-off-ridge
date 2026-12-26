@@ -1,22 +1,24 @@
-import type { RideModelId, TunableKey, VehicleConfig } from './contract.ts';
+import type { RideModelId, TunableKey } from './contract.ts';
 import type { VehicleSpec } from './vehicle-catalog.ts';
 
 /** Machines with a rider on top: shared by physics, the models and the garage, like the car catalog. */
-export interface RideSpec extends Omit<VehicleSpec, 'modelId' | 'stock'> {
+export interface RideSpec extends VehicleSpec {
   modelId: RideModelId;
   /** Wheels you can see. Physics always runs four; `trackWidth` is tiny where two are drawn as one. */
   wheelCount: 2 | 3 | 4;
+  /** What to call it in a sentence. */
+  noun: string;
   /** Who is on it. */
   rider: string;
   /** Slider ranges that differ from the cars'. Masses include an 80 kg rider. */
   limits: Readonly<Partial<Record<TunableKey, readonly [min: number, max: number]>>>;
-  stock: Omit<VehicleConfig, 'modelId'> & { modelId: RideModelId };
 }
 
 export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
   sport_bike: {
     modelId: 'sport_bike',
     name: 'Switchblade 900',
+    noun: 'bike',
     style: 'Sport motorcycle',
     blurb: 'Fastest thing here. Also the least attached to you.',
     rider: 'Racer in full leathers',
@@ -39,6 +41,7 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
   dirt_bike: {
     modelId: 'dirt_bike',
     name: 'Mudskipper 450',
+    noun: 'bike',
     style: 'Dirt bike',
     blurb: 'Built to leave the ground. Landing is up to you.',
     rider: 'Motocross rider',
@@ -61,6 +64,7 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
   quad: {
     modelId: 'quad',
     name: 'Bullfrog 700',
+    noun: 'quad',
     style: 'Quad',
     blurb: 'Four wheels, no roof, no second thoughts.',
     rider: 'Farmer in a flat cap over a helmet',
@@ -83,6 +87,7 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
   moped: {
     modelId: 'moped',
     name: 'Biscotto 125',
+    noun: 'moped',
     style: 'Step-through scooter',
     blurb: 'Meant for coffee and short distances. This is neither.',
     rider: 'Waiter with a tray',
@@ -105,6 +110,7 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
   kick_scooter: {
     modelId: 'kick_scooter',
     name: 'Last Mile E1',
+    noun: 'scooter',
     style: 'Stand-up electric scooter',
     blurb: 'Rented by the minute. The deposit is already gone.',
     rider: 'Commuter in a suit, with a briefcase',
@@ -127,6 +133,7 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
   tricycle: {
     modelId: 'tricycle',
     name: 'Trundle',
+    noun: 'tricycle',
     style: 'Adult tricycle',
     blurb: 'Three wheels, a bell and a lawnmower engine nobody approved.',
     rider: 'The insurance adjuster, with a clipboard',

@@ -1,7 +1,8 @@
 import { CONFIG_LIMITS } from '../shared/contract.ts';
-import type { AirControl, TunableKey, VehicleConfig, VehicleModelId } from '../shared/contract.ts';
+import type { AirControl, RideModelId, TunableKey, VehicleConfig, VehicleModelId } from '../shared/contract.ts';
 import { resolveVehicle, runningLoads } from '../mods/index.ts';
-import { stockConfig } from '../shared/vehicle-catalog.ts';
+import { RIDE_CATALOG } from '../shared/ride-catalog.ts';
+import { isRide, limitsOf, stockConfig } from '../shared/vehicle-catalog.ts';
 import { group } from './format.ts';
 
 export type PresetId = 'stock' | 'stiff_track' | 'bouncy_baja' | 'tumbleweed';
@@ -13,7 +14,8 @@ export const PRESETS: readonly { id: PresetId; label: string }[] = [
   { id: 'tumbleweed', label: 'Tumbleweed' },
 ];
 
-type PresetTune = Omit<VehicleConfig, 'modelId' | 'massKg' | 'airControl'>;
+type PresetKey = Exclude<TunableKey, 'massKg'>;
+type PresetTune = Record<PresetKey, number>;
 
 const TUNES: Readonly<Record<Exclude<PresetId, 'stock'>, PresetTune>> = {
   stiff_track: {
@@ -46,22 +48,59 @@ const TUNES: Readonly<Record<Exclude<PresetId, 'stock'>, PresetTune>> = {
   },
 };
 
+/** The same three ideas for rides, whose ranges all differ: how far along each slider to go, 0..1. */
+const RIDE_TUNES: Readonly<Record<keyof typeof TUNES, Readonly<PresetTune>>> = {
+  stiff_track: { suspensionStiffness: 0.75, suspensionDamping: 0.65, rideHeight: 0.05, tireGrip: 0.65, downforce: 1, chassisDurability: 0.35, crashBounce: 0.2 },
+  bouncy_baja: { suspensionStiffness: 0.2, suspensionDamping: 0.25, rideHeight: 0.6, tireGrip: 0.35, downforce: 0, chassisDurability: 0.65, crashBounce: 0.6 },
+  tumbleweed: { suspensionStiffness: 0.1, suspensionDamping: 0.05, rideHeight: 0.9, tireGrip: 0.85, downforce: 0, chassisDurability: 0.7, crashBounce: 1 },
+};
+
+function rideTune(id: keyof typeof TUNES, modelId: RideModelId): PresetTune {
+  const limits = limitsOf(modelId);
+  const along = Object.entries(RIDE_TUNES[id]) as [PresetKey, number][];
+  return Object.fromEntries(
+    along.map(([key, share]) => {
+      const { min, max, step } = limits[key];
+      return [key, Number((min + Math.round(((max - min) * share) / step) * step).toFixed(3))];
+    }),
+  ) as PresetTune;
+}
+
 /**
  * Every preset uses the car's own factory weight, so editing any slider at all makes it custom.
  * `airControl` comes back as the factory choice; callers keep the player's own.
  */
 export function presetConfig(id: PresetId, modelId: VehicleModelId): VehicleConfig {
   const stock = stockConfig(modelId);
-  return id === 'stock' ? stock : { ...stock, ...TUNES[id] };
+  if (id === 'stock') return stock;
+  return { ...stock, ...(isRide(modelId) ? rideTune(id, modelId) : TUNES[id]) };
 }
 
 export const TUNABLE_KEYS = Object.keys(CONFIG_LIMITS) as TunableKey[];
 
+/** Smallest change any vehicle's slider can make, with a margin for float noise. */
+const NUDGE: Readonly<Record<TunableKey, number>> = {
+  massKg: 2,
+  suspensionStiffness: 0.2,
+  suspensionDamping: 0.05,
+  rideHeight: 0.005,
+  tireGrip: 0.02,
+  downforce: 1,
+  chassisDurability: 0.02,
+  crashBounce: 0.02,
+};
+
 /** -1, 0 or +1: which way `value` sits from `reference`, ignoring float noise. */
 export function direction(key: TunableKey, value: number, reference: number): -1 | 0 | 1 {
   const gap = value - reference;
-  if (Math.abs(gap) < CONFIG_LIMITS[key].step / 2) return 0;
+  if (Math.abs(gap) < NUDGE[key]) return 0;
   return gap > 0 ? 1 : -1;
+}
+
+/** How far along its slider a setting is, 0..1, whatever the vehicle. */
+export function sliderShare(config: VehicleConfig, key: TunableKey): number {
+  const { min, max } = limitsOf(config.modelId)[key];
+  return (config[key] - min) / (max - min);
 }
 
 export function matchPreset(config: VehicleConfig): PresetId | null {
@@ -80,6 +119,7 @@ export interface Tunable {
 }
 
 const whole = (value: number) => String(Math.round(value));
+const tenth = (value: number) => String(Math.round(value * 10) / 10);
 
 /**
  * Units match what the physics does with each number: springs are close to 1 kN/m per unit, downforce
@@ -100,7 +140,7 @@ export const TUNABLES: Readonly<Record<TunableKey, Tunable>> = {
   suspensionStiffness: {
     label: 'Spring stiffness',
     unit: 'kN/m',
-    format: whole,
+    format: tenth,
     notes: {
       higher: 'Flatter and harder to bottom out, but skips over washboard.',
       stock: 'Factory springs. Stiffer stays flat, softer soaks up bumps.',
@@ -110,7 +150,7 @@ export const TUNABLES: Readonly<Record<TunableKey, Tunable>> = {
   suspensionDamping: {
     label: 'Damping',
     unit: 'clicks',
-    format: (value) => String(Math.round(value * 10) / 10),
+    format: tenth,
     notes: {
       higher: 'Settles sooner, but passes harsh hits into the chassis.',
       stock: 'Factory dampers. More settles sooner, less rides softer.',
@@ -193,6 +233,13 @@ export const HANDLING_LABELS: Readonly<Record<HandlingId, string>> = {
   carnage: 'Carnage',
 };
 
+/** Half a car's worth of stance, metres, for something that balances. */
+const BALANCED_STANCE = 0.5;
+/** Somebody to throw makes any crash a bigger show. */
+const RIDER_CARNAGE = 0.06;
+/** A kick scooter with a heavy rider. */
+const SLOWEST_W_PER_KG = 20;
+
 const unit = (value: number) => Math.min(1, Math.max(0, value));
 const between = (value: number, low: number, high: number) => unit((value - low) / (high - low));
 
@@ -204,7 +251,9 @@ export function estimateHandling(config: VehicleConfig): Record<HandlingId, numb
   const vehicle = resolveVehicle(config);
   const { spec, config: car, nitrous } = vehicle;
   const { drag, armor } = runningLoads(vehicle, 0);
-  const aero = car.downforce / CONFIG_LIMITS.downforce.max;
+  const { modelId } = config;
+  const limits = limitsOf(modelId);
+  const aero = car.downforce / limits.downforce.max;
   const plating = between(car.chassisDurability, 0.5, 2);
   const tires = between(car.tireGrip * vehicle.tires.grip.asphalt, 0.5, 3);
   const mass = car.massKg * (1 + 0.12 * plating);
@@ -213,11 +262,15 @@ export function estimateHandling(config: VehicleConfig): Record<HandlingId, numb
 
   // Half the track over the centre-of-mass height: how hard the car is to tip over.
   const comHeight = car.rideHeight + spec.halfExtents.y + spec.centerOfMass.y;
-  const tipResistance = between(spec.trackWidth / 2 / comHeight, 0.55, 2.3) * (0.7 + 0.3 * vehicle.rollSupport);
+  // Two wheels in line have no track to speak of: the rider's balance stands in for it.
+  const rider = isRide(modelId) ? RIDER_CARNAGE : 0;
+  const isBalanced = isRide(modelId) && RIDE_CATALOG[modelId].wheelCount === 2;
+  const stance = isBalanced ? BALANCED_STANCE : spec.trackWidth / 2;
+  const tipResistance = between(stance / comHeight, 0.55, 2.3) * (0.7 + 0.3 * vehicle.rollSupport);
   const wattsPerKg = (spec.enginePowerKw * 1000) / mass;
-  const pace = unit(Math.log(wattsPerKg / 45) / Math.log(600 / 45) - 0.12 * aero - 0.25 * drag + shove);
+  const pace = unit(Math.log(wattsPerKg / SLOWEST_W_PER_KG) / Math.log(600 / SLOWEST_W_PER_KG) - 0.12 * aero - 0.25 * drag + shove);
 
-  const stability = unit(0.6 * tipResistance + 0.2 * between(car.suspensionDamping, 1, 14) + 0.2 * aero);
+  const stability = unit(0.6 * tipResistance + 0.2 * between(car.suspensionDamping, limits.suspensionDamping.min, limits.suspensionDamping.max * 0.7) + 0.2 * aero);
   return {
     grip: unit(0.05 + 0.75 * tires + 0.2 * aero),
     stability,
@@ -233,6 +286,6 @@ export function estimateHandling(config: VehicleConfig): Record<HandlingId, numb
     jump: unit(0.25 + 0.5 * pace + 0.25 * (1 - aero) - 0.25 * aero + 0.6 * shove),
     // How big a show a bad landing makes: energy kept through each hit, how easily it starts to roll,
     // and what there is to come off or go up.
-    carnage: unit(0.62 * car.crashBounce + 0.38 * (1 - stability) + 0.012 * vehicle.parts.length + 0.012 * (nitrous?.blastSpeed ?? 0)),
+    carnage: unit(rider + (1 - rider) * (0.62 * car.crashBounce + 0.38 * (1 - stability)) + 0.012 * vehicle.parts.length + 0.012 * (nitrous?.blastSpeed ?? 0)),
   };
 }

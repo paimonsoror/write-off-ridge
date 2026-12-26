@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ModLoadout, VehicleModelId } from '../../shared/contract.ts';
+import type { ModLoadout, CarModelId } from '../../shared/contract.ts';
 import { stockConfig, VEHICLE_ORDER } from '../../shared/vehicle-catalog.ts';
 import { blueprintFor } from '../../vehicles/cars/index.ts';
 import type { PartData } from '../../vehicles/mesh/part-builder.ts';
@@ -15,7 +15,7 @@ const near = (actual: number | null, wanted: number, slack: number, what: string
   assert.ok(actual !== null && Math.abs(actual - wanted) <= slack, `${what}: measured ${actual?.toFixed(3)}, table says ${wanted}`);
 };
 
-function build(id: VehicleModelId, mods: ModLoadout): { look: ModVisuals; vehicle: ReturnType<typeof resolveVehicle> } {
+function build(id: CarModelId, mods: ModLoadout): { look: ModVisuals; vehicle: ReturnType<typeof resolveVehicle> } {
   const vehicle = resolveVehicle({ ...stockConfig(id), mods });
   return { vehicle, look: buildModVisuals(vehicle, blueprintFor(id)) };
 }

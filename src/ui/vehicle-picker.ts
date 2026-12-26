@@ -1,4 +1,4 @@
-import type { RideModelId, VehicleModelId } from '../shared/contract.ts';
+import type { VehicleModelId } from '../shared/contract.ts';
 import { RIDE_CATALOG, RIDE_ORDER } from '../shared/ride-catalog.ts';
 import { VEHICLE_CATALOG, VEHICLE_ORDER } from '../shared/vehicle-catalog.ts';
 import type { VehicleSpec } from '../shared/vehicle-catalog.ts';
@@ -44,8 +44,7 @@ export const CARS: VehicleGroup<VehicleModelId> = {
   vehicles: VEHICLE_ORDER.map((id) => entry(id, VEHICLE_CATALOG[id], driveLayout(VEHICLE_CATALOG[id]), carSilhouette)),
 };
 
-/** Not in the garage yet: joins `CARS` there once `VehicleModelId` includes them. */
-export const RIDES: VehicleGroup<RideModelId> = {
+export const RIDES: VehicleGroup<VehicleModelId> = {
   label: 'Rides',
   vehicles: RIDE_ORDER.map((id) => entry(id, RIDE_CATALOG[id], `Rider: ${RIDE_CATALOG[id].rider.toLowerCase()}`, rideSilhouette)),
 };

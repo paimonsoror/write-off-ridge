@@ -101,6 +101,8 @@ export interface ShotPlan {
   mirror?: boolean;
   /** Direction toward the sun: right, up, forward. The course default lights cars from behind. */
   sun?: Triple;
+  /** Stand back along `camera.from` until the first car, or just the named pieces of it, fills the frame. */
+  fit?: { only?: readonly string[] };
 }
 
 export type Layer = 'all' | 'plate' | 'cars';
@@ -133,6 +135,9 @@ type View = Pick<VehicleView, 'root' | 'effects' | 'update' | 'applyImpact' | 'l
 const PRINT: InkStyle = { ...STYLES.inked, width: 1.35, weight: 1.35, punch: 0.18 };
 /** Pictures are drawn this many times larger, then reduced. */
 const OVERSIZE = 2;
+
+/** Draws nothing, in the picture or in the ink. */
+const NOTHING = new THREE.MeshBasicMaterial({ visible: false });
 
 interface Actor {
   view: View;
@@ -327,13 +332,15 @@ export class Studio {
     const frame = this.frame(shot.anchor);
     const cars = shot.cars.map((plan) => this.cast(plan, shot.anchor));
     const first = shot.cars[0]!;
+    for (const car of cars) car.stepTo(0);
+    const fitted = shot.fit && this.fit(cars[0]!.view, shot.fit.only, frame.along(shot.camera.from), shot.camera.fov, width / height);
 
     camera.fov = shot.camera.fov;
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     camera.up.set(0, 1, 0);
-    camera.position.copy(frame.at(shot.camera.from));
-    camera.lookAt(frame.at(shot.camera.to));
+    camera.position.copy(fitted?.from ?? frame.at(shot.camera.from));
+    camera.lookAt(fitted?.to ?? frame.at(shot.camera.to));
     camera.rotateZ(-(shot.camera.roll ?? 0) * DEG);
     camera.updateMatrixWorld();
     const p = camera.projectionMatrix;
@@ -358,7 +365,6 @@ export class Studio {
     sun.position.copy(sunDirection).multiplyScalar(130).add(focus);
     sun.target.updateMatrixWorld();
     sun.updateMatrixWorld();
-    for (const car of cars) car.stepTo(0);
 
     const draw = (): HTMLCanvasElement => {
       look.render(scene, camera);
@@ -370,7 +376,10 @@ export class Studio {
       track.root.traverse((o) => {
         if (o instanceof THREE.Mesh) o.layers.set(course ? 0 : 3);
       });
-      for (const { view } of cars) view.root.visible = view.effects.visible = actors;
+      for (const { view } of cars) {
+        view.root.visible = actors;
+        view.effects.visible = actors && !fitted;
+      }
     };
     const cars2d = (): HTMLCanvasElement => {
       show(false, true);
@@ -405,6 +414,34 @@ export class Studio {
       view.dispose();
     }
     return out;
+  }
+
+  /** Hides everything but the named pieces, and finds where to stand to see the rest whole. */
+  private fit(view: View, only: readonly string[] | undefined, direction: THREE.Vector3, fov: number, aspect: number): { from: THREE.Vector3; to: THREE.Vector3 } {
+    const box = new THREE.Box3();
+    view.effects.visible = false;
+    view.root.updateMatrixWorld(true);
+    view.root.traverseVisible((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      if (only && !only.includes(o.name)) {
+        // Still there for anything that hangs from it.
+        o.material = NOTHING;
+        return;
+      }
+      if (o instanceof THREE.InstancedMesh) {
+        // One wheel is enough of a picture.
+        if (only) o.count = 1;
+        const matrix = new THREE.Matrix4();
+        o.geometry.computeBoundingBox();
+        for (let i = 0; i < o.count; i++) {
+          o.getMatrixAt(i, matrix);
+          if (matrix.determinant() !== 0) box.union(o.geometry.boundingBox!.clone().applyMatrix4(matrix).applyMatrix4(o.matrixWorld));
+        }
+      } else box.expandByObject(o);
+    });
+    const ball = box.getBoundingSphere(new THREE.Sphere());
+    const half = Math.atan(Math.tan((fov * DEG) / 2) * Math.min(1, aspect));
+    return { to: ball.center, from: ball.center.clone().addScaledVector(direction.normalize(), ball.radius / Math.sin(half)) };
   }
 
   private streak(ctx: CanvasRenderingContext2D, cars: readonly Actor[], anchor: number): void {

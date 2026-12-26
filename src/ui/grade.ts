@@ -30,12 +30,12 @@ const WRECK_VERDICTS: readonly { below: number; verdict: string }[] = [
   { below: 0.25, verdict: 'The ink on the policy was still wet.' },
   { below: 0.5, verdict: 'Totaled before halfway.' },
   { below: 0.75, verdict: 'Past halfway, then past saving.' },
-  { below: 0.95, verdict: 'Most of the course is behind you, along with most of the car.' },
+  { below: 0.95, verdict: 'Most of the course is behind you, along with most of the {noun}.' },
   { below: Infinity, verdict: 'Totaled within sight of the finish.' },
 ];
 
 /** `total` is the figure shown to the player, so the grade never contradicts it. */
-export function gradeRun(outcome: RunOutcome, total: number, courseFraction: number): Grade {
+export function gradeRun(outcome: RunOutcome, total: number, courseFraction: number, noun = 'car'): Grade {
   switch (outcome) {
     case 'finished': {
       const { stamp, tone, verdict } = FINISH_TIERS.find((tier) => total < tier.below)!;
@@ -45,7 +45,7 @@ export function gradeRun(outcome: RunOutcome, total: number, courseFraction: num
       return {
         stamp: 'Write-off',
         tone: 'bad',
-        verdict: WRECK_VERDICTS.find((tier) => courseFraction < tier.below)!.verdict,
+        verdict: WRECK_VERDICTS.find((tier) => courseFraction < tier.below)!.verdict.replace('{noun}', noun),
       };
     case 'stranded':
       return {
@@ -59,11 +59,22 @@ export function gradeRun(outcome: RunOutcome, total: number, courseFraction: num
         tone: 'bad',
         verdict: total < 60 ? 'Last seen heading for the beach.' : 'Recovered, in several trips.',
       };
+    case 'thrown':
+      return {
+        stamp: 'Personal injury',
+        tone: 'bad',
+        verdict:
+          courseFraction >= 1
+            ? `You crossed the line. The ${noun} is still on its way.`
+            : total < 5
+              ? `There is hardly a mark on the ${noun}. The rider is a separate form.`
+              : `The ${noun} and the rider are filing separate claims.`,
+      };
     case 'retired':
       return {
         stamp: 'Claim withdrawn',
         tone: 'fair',
-        verdict: total < 5 ? 'You ended the run with the car almost clean.' : 'You ended the run before the road did.',
+        verdict: total < 5 ? `You ended the run with the ${noun} almost clean.` : 'You ended the run before the road did.',
       };
   }
 }

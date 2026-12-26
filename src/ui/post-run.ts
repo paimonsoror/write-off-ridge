@@ -1,8 +1,8 @@
 import type { RunOutcome, RunSummary, UiCallbacks } from '../shared/contract.ts';
-import { VEHICLE_CATALOG } from '../shared/vehicle-catalog.ts';
+import { isRide, nounOf, specOf } from '../shared/vehicle-catalog.ts';
 import { splitBreakdown } from './breakdown.ts';
 import type { Breakdown } from './breakdown.ts';
-import { damageDiagram } from './car-art.ts';
+import { damageDiagram } from './damage-diagram.ts';
 import { claimHead, mark, newBest } from './claim-parts.ts';
 import { keyButton } from './controls.ts';
 import { h, LiveText, svg } from './dom.ts';
@@ -23,6 +23,7 @@ const HEADLINES: Readonly<Record<RunOutcome, string>> = {
   wrecked: 'Wrecked',
   stranded: 'Stranded',
   overboard: 'Over the edge',
+  thrown: 'Unseated',
   retired: 'Retired',
 };
 
@@ -77,14 +78,14 @@ function courseClaim(summary: RunSummary, breakdown: Breakdown): Node[] {
   const { telemetry, damage, outcome, config } = summary;
   const isFinish = outcome === 'finished';
   const covered = isFinish ? 1 : Math.min(1, Math.max(0, telemetry.distanceMeters / Math.max(1, telemetry.trackLengthMeters)));
-  const grade = gradeRun(outcome, breakdown.total, covered);
+  const grade = gradeRun(outcome, breakdown.total, covered, nounOf(config.modelId));
   const bests = compareBests(summary, breakdown.total);
   const reached = metres(isFinish ? telemetry.trackLengthMeters : telemetry.distanceMeters);
   const course = metres(telemetry.trackLengthMeters);
   const hasIncidents = summary.stunts.length > 0;
 
   return [
-    claimHead(VEHICLE_CATALOG[config.modelId]),
+    claimHead(specOf(config.modelId)),
     h(
       'div',
       { class: 'outcome' },
@@ -164,7 +165,7 @@ export function createPostRun(callbacks: UiCallbacks, onAnotherStage: () => void
       shown = summary;
       replay.hidden = !summary.canReplay;
 
-      const breakdown = splitBreakdown(summary.damage);
+      const breakdown = splitBreakdown(summary.damage, !isRide(summary.config.modelId));
       const { stage } = summary;
       other.hidden = !stage;
       again.set(stage ? 'Same again' : 'Restart, same setup');

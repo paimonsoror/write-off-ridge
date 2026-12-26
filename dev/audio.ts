@@ -12,7 +12,7 @@
 import { GameAudio } from '../src/core/audio.ts';
 import { RIDE_SOUNDS, modsFor, resolveVehicle } from '../src/mods/index.ts';
 import type { EngineSound, ModLoadout, VehicleModelId, VehicleState } from '../src/shared/contract.ts';
-import { VEHICLE_CATALOG, VEHICLE_ORDER, stockConfig } from '../src/shared/vehicle-catalog.ts';
+import { VEHICLE_CATALOG, VEHICLE_ORDER, specOf, stockConfig } from '../src/shared/vehicle-catalog.ts';
 import { RIDE_CATALOG, RIDE_ORDER } from '../src/shared/ride-catalog.ts';
 import { createReplayState } from '../src/core/replay.ts';
 
@@ -176,7 +176,7 @@ if (wanted !== null || cars !== null || isRides) {
     ? [{ title: 'All rides', sounds: RIDE_ORDER.map((id) => [RIDE_CATALOG[id].name, RIDE_SOUNDS[id]]) }]
     : cars !== null
     ? [{ title: `All cars, ${cars || 'factory'}`, sounds: VEHICLE_ORDER.map((id) => [VEHICLE_CATALOG[id].name, soundOf(id, cars || undefined)]) }]
-    : models.map((model) => ({ title: VEHICLE_CATALOG[model].name, sounds: PIPES.map(({ id, name }) => [name, soundOf(model, id)]) })));
+    : models.map((model) => ({ title: specOf(model).name, sounds: PIPES.map(({ id, name }) => [name, soundOf(model, id)]) })));
   out.textContent = lines.join('\n');
   Object.assign(window, { __ready: lines });
 } else {

@@ -71,6 +71,13 @@ describe('stunt tracker', () => {
     assert.equal(s.tracker.live, null);
   });
 
+  it('gives an empty saddle no credit for landing', () => {
+    const s = new Scene();
+    s.car.rider = { isThrown: true, isSettled: false, parts: [] };
+    s.run(1.2, { air: true, rate: (Math.PI * 2) / 1.2 }).run(1, { air: false });
+    assert.deepEqual(s.tracker.stunts.map((x) => [x.kind, x.label]), [['crash', 'Tumbled once']]);
+  });
+
   it('still reports a heavy hit taken in the air when no tumble follows', () => {
     const s = new Scene().run(1, { air: false, kmh: 160 }).run(1, { air: true, kmh: 160 });
     s.tracker.onImpact(hit({ zone: 'front', damagePoints: 58 }), s.now, 500);

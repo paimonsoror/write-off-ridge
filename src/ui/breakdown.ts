@@ -25,6 +25,8 @@ const LABELS: Readonly<Record<SectionId, string>> = {
   wheels: 'Wheels, undercarriage',
 };
 
+const RIDE_LABELS: Readonly<Record<SectionId, string>> = { ...LABELS, roof: 'Bars, seat' };
+
 /** Totaled % in tenths. A car that is still running never shows 100.0. */
 export function shownTenths(totaledPercent: number, isWrecked: boolean): number {
   const tenths = Math.round(Math.min(100, Math.max(0, totaledPercent)) * 10);
@@ -32,7 +34,8 @@ export function shownTenths(totaledPercent: number, isWrecked: boolean): number 
 }
 
 /** Largest-remainder rounding, so the sections add up to the total exactly as displayed. */
-export function splitBreakdown(damage: DamageFigures): Breakdown {
+export function splitBreakdown(damage: DamageFigures, hasRoof = true): Breakdown {
+  const labels = hasRoof ? LABELS : RIDE_LABELS;
   const { zones } = damage;
   const raw: Record<SectionId, number> = {
     front: zones.front,
@@ -59,6 +62,6 @@ export function splitBreakdown(damage: DamageFigures): Breakdown {
   }
   return {
     total: target / 10,
-    rows: parts.map(({ id, tenths }) => ({ id, label: LABELS[id], points: tenths / 10 })),
+    rows: parts.map(({ id, tenths }) => ({ id, label: labels[id], points: tenths / 10 })),
   };
 }

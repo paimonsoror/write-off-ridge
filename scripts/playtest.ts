@@ -4,10 +4,11 @@ import { availableParallelism } from 'node:os';
 import { isMainThread, parentPort, Worker } from 'node:worker_threads';
 import { createAutopilot, type AutopilotOptions } from '../src/core/autopilot.ts';
 import { RunJudge } from '../src/core/run-judge.ts';
+import { Subject } from '../src/core/subject.ts';
 import { StuntTracker } from '../src/core/stunt-tracker.ts';
 import { createPhysics } from '../src/physics/index.ts';
-import { clampConfig, type RunOutcome, type VehicleConfig, type VehicleModelId } from '../src/shared/contract.ts';
-import { stockConfig, VEHICLE_ORDER } from '../src/shared/vehicle-catalog.ts';
+import { type RunOutcome, type VehicleConfig, type VehicleModelId } from '../src/shared/contract.ts';
+import { clampConfig, isRide, LINEUP, stockConfig, VEHICLE_ORDER } from '../src/shared/vehicle-catalog.ts';
 import { createTrackLayout } from '../src/track/layout.ts';
 
 const DRIVERS: Record<string, AutopilotOptions> = {
@@ -50,10 +51,12 @@ async function createRunner(): Promise<(job: Job) => Result> {
   const physics = await createPhysics(track);
   const judge = new RunJudge(track);
   const stunts = new StuntTracker();
+  const subject = new Subject();
   return (job) => {
     physics.reset(clampConfig({ ...stockConfig(job.car), ...job.overrides }));
     physics.drainImpacts();
     judge.reset();
+    subject.reset();
     stunts.reset();
     const pilot = createAutopilot(track, { ...DRIVERS[job.driver], seed: job.seed });
     const byCourseZone: Record<string, number> = {};
@@ -64,7 +67,7 @@ async function createRunner(): Promise<(job: Job) => Result> {
     let bestAt = 0;
     while (!outcome && judge.elapsed < TIME_LIMIT_S) {
       physics.step(STEP, pilot.drive(physics.vehicle));
-      outcome = judge.update(STEP, physics.vehicle, physics.damage);
+      outcome = judge.update(STEP, physics.vehicle, physics.damage, subject.follow(STEP, physics.vehicle));
       if (judge.distance > bestDistance + 1) {
         bestDistance = judge.distance;
         bestAt = judge.elapsed;
@@ -122,7 +125,8 @@ if (!isMainThread) {
     const i = args.indexOf(`--${name}`);
     return i >= 0 ? args[i + 1] : undefined;
   };
-  const cars = (opt('cars')?.split(',') ?? [...VEHICLE_ORDER]) as VehicleModelId[];
+  const wanted = opt('cars');
+  const cars = (wanted === 'rides' ? LINEUP.filter(isRide) : wanted?.split(',') ?? [...VEHICLE_ORDER]) as VehicleModelId[];
   const drivers = opt('drivers')?.split(',') ?? ['expert', 'good', 'rookie'];
   const seeds = Number(opt('seeds') ?? 4);
   const overrides = Object.fromEntries(

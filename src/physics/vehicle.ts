@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { BOOST, boostPitch, NitrousSystem, resolveVehicle, runningLoads } from '../mods/index.ts';
 import type { ResolvedVehicle, RunningLoads } from '../mods/index.ts';
 import type { DriverInput, SurfaceKind, Vec3, Quat, VehicleConfig } from '../shared/contract.ts';
-import { restHubY, VEHICLE_CATALOG } from '../shared/vehicle-catalog.ts';
+import { restHubY, specOf } from '../shared/vehicle-catalog.ts';
 import type { VehicleSpec } from '../shared/vehicle-catalog.ts';
 import * as T from './tuning.ts';
 import { clamp, lerp, moveToward, smoothstep } from './math.ts';
@@ -57,7 +57,7 @@ export function deriveParams(raw: VehicleConfig): VehicleParams {
   // `config` and `spec` are the car as built; `base` is what the sliders say and `factory` what it left the works as.
   const { spec, config, base } = mods;
   const loads = runningLoads(mods, 0);
-  const factory = VEHICLE_CATALOG[config.modelId];
+  const factory = specOf(config.modelId);
   const stock = factory.stock;
   const mass = effectiveMass(config);
   const stockMass = effectiveMass(stock);

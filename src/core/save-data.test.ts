@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
+import { stockConfig } from '../shared/vehicle-catalog.ts';
 import { SaveData } from './save-data.ts';
 
 const KEY = 'write-off-ridge:v1';
@@ -17,6 +18,17 @@ it('finds the best downhill results over all cars', () => {
   save.submit('86_coupe', 3200, 14, true, 0);
   save.submit('micro_van', 900, 100, false, 0);
   assert.deepEqual(save.bestOverall, { bestMeters: 3200, bestTotaled: 14 });
+});
+
+it('remembers a ride, inside its own slider ranges', () => {
+  disk.clear();
+  const save = new SaveData();
+  save.config = { ...stockConfig('tricycle'), massKg: 3000 };
+  save.submit('tricycle', 410, 22, false, 900);
+  const later = new SaveData();
+  assert.equal(later.config.modelId, 'tricycle');
+  assert.equal(later.config.massKg, 280);
+  assert.equal(later.bestOverall.bestMeters, 410);
 });
 
 describe('survival records', () => {

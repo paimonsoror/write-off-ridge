@@ -3,12 +3,11 @@ import { describe, test } from 'node:test';
 import { CONFIG_LIMITS, RIDER_PARTS } from '../../shared/contract.ts';
 import type { DriverInput, RideModelId, RiderState, TunableKey, VehicleConfig } from '../../shared/contract.ts';
 import { RIDE_CATALOG, RIDE_ORDER } from '../../shared/ride-catalog.ts';
-import { stockConfig } from '../../shared/vehicle-catalog.ts';
+import { clampConfig, stockConfig } from '../../shared/vehicle-catalog.ts';
 import { createPhysics } from '../index.ts';
 import type { LaunchMotion } from '../index.ts';
 import { testTrack } from '../test-tracks.ts';
 import type { TrackObject } from '../test-tracks.ts';
-import { clampRideConfig } from './machine.ts';
 import { LINKS, pointOn, seatedPose } from './pose.ts';
 import * as R from './tuning.ts';
 
@@ -18,9 +17,8 @@ const COAST: DriverInput = { throttle: 0, brake: 0, steer: 0, handbrake: false }
 const BIKES: readonly RideModelId[] = ['sport_bike', 'dirt_bike', 'moped', 'kick_scooter'];
 const DT = 1 / 60;
 
-// The catalogue's ids join `VehicleModelId` later; the engine takes them already.
 const ride = (id: RideModelId, over: Partial<VehicleConfig> = {}): VehicleConfig =>
-  ({ ...RIDE_CATALOG[id].stock, ...over, modelId: id }) as unknown as VehicleConfig;
+  ({ ...stockConfig(id), ...over });
 const rider = (p: Engine): RiderState => p.vehicle.rider!;
 
 async function flat(objects: readonly TrackObject[] = [], grade = 0): Promise<Engine> {
@@ -317,7 +315,7 @@ test('sliders are held to each ride\'s own range', () => {
     const { limits } = RIDE_CATALOG[id];
     for (const [value, end] of [[-1e9, 0], [1e9, 1]] as const) {
       const wild = Object.fromEntries(Object.keys(CONFIG_LIMITS).map((key) => [key, value]));
-      const out = clampRideConfig(ride(id, wild));
+      const out = clampConfig(ride(id, wild));
       for (const key of Object.keys(CONFIG_LIMITS) as TunableKey[]) {
         const { min, max } = CONFIG_LIMITS[key];
         assert.equal(out[key], (limits[key] ?? [min, max])[end], `${id} ${key}`);

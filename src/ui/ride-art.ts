@@ -1,5 +1,7 @@
-import type { RideModelId } from '../shared/contract.ts';
+import type { DamageState, RideModelId } from '../shared/contract.ts';
 import { RIDE_CATALOG } from '../shared/ride-catalog.ts';
+import { penMarks } from './car-art.ts';
+import type { Box } from './car-art.ts';
 import { svg } from './dom.ts';
 
 /** A flat shape: fill, then "x,y x,y ..." corners. */
@@ -163,5 +165,48 @@ export function rideSilhouette(modelId: RideModelId): SVGSVGElement {
       { transform: `translate(${middle} ${floor}) scale(${scale.toFixed(4)}) translate(${-mid} ${-ground})`, stroke: INK, 'stroke-width': 7, 'stroke-linejoin': 'round' },
       ...parts.map(([fill, points]) => svg('polygon', { points, fill: fill === PAINT ? hex(spec.paint) : fill })),
     ),
+  );
+}
+
+/** Claim-form drawing of a ride: its outline from the side, facing right, with the damage shaded in pen. */
+export function rideDiagram(modelId: RideModelId, { zones }: DamageState): SVGSVGElement {
+  const { wheelRadius, wheelbase, wheelWidth } = RIDE_CATALOG[modelId];
+  const { mid, ground, pixelsPerMeter, parts } = TRACINGS[modelId];
+  const width = 300;
+  const height = 168;
+  const floor = 160;
+  const corners = parts.flatMap(([, points]) => points.split(' ').map((point) => point.split(',').map(Number) as [number, number]));
+  const top = ground - Math.min(...corners.map(([, y]) => y));
+  const scale = Math.min((height - 14) / top, (width - 60) / Math.max(...corners.map(([x]) => 2 * Math.abs(x - mid)), 1));
+  const perMeter = scale * pixelsPerMeter;
+  const middle = width / 2;
+  const x = (px: number) => middle + (px - mid) * scale;
+  const y = (px: number) => floor + (px - ground) * scale;
+  const left = Math.min(...corners.map(([px]) => x(px)));
+  const right = Math.max(...corners.map(([px]) => x(px)));
+  const r = wheelRadius * perMeter;
+  const hubs = [-1, 1].map((side) => middle + (side * wheelbase * perMeter) / 2);
+  const line = { fill: '#fff', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linejoin': 'round' };
+  // The machine is the lower half of the picture; the rider sits above it, and is somebody else's form.
+  const seat = floor - Math.max(2 * r, 0.95 * perMeter);
+  const low = floor - r * 0.9;
+  const boxes: readonly (readonly [Box, number])[] = [
+    [{ x0: right - (right - left) * 0.26, x1: right, y0: seat, y1: low }, zones.front],
+    [{ x0: left, x1: left + (right - left) * 0.26, y0: seat, y1: low }, zones.rear],
+    [{ x0: middle - 0.3 * perMeter, x1: middle + 0.3 * perMeter, y0: seat + 0.3 * perMeter, y1: low }, zones.left + zones.right],
+    [{ x0: middle - 0.4 * perMeter, x1: middle + 0.5 * perMeter, y0: seat - 0.1 * perMeter, y1: seat + 0.22 * perMeter }, zones.roof],
+    ...hubs.map((cx) => [{ x0: cx - r, x1: cx + r, y0: floor - 2 * r, y1: floor }, zones.wheels / 2] as const),
+  ];
+  return svg(
+    'svg',
+    { viewBox: `0 0 ${width} ${height}`, class: 'plan', 'aria-hidden': 'true' },
+    ...hubs.flatMap((cx) => [
+      svg('circle', { ...line, cx, cy: floor - r, r }),
+      svg('circle', { ...line, cx, cy: floor - r, r: r * (wheelWidth < 0.15 ? 0.78 : 0.5) }),
+    ]),
+    ...parts.map(([, points]) =>
+      svg('polygon', { ...line, points: points.split(' ').map((point) => point.split(',').map(Number)).map(([px, py]) => `${x(px!).toFixed(1)},${y(py!).toFixed(1)}`).join(' ') }),
+    ),
+    ...boxes.flatMap(([box, points], i) => penMarks(box, points, i * 2 + 1, 0.8)),
   );
 }

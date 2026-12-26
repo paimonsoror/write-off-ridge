@@ -31,13 +31,18 @@ export interface Pose {
 
 // ---------------------------------------------------------------- blueprint contract
 
-export type VehicleModelId =
+export type CarModelId =
   | '86_coupe'
   | 'v12_wedge'
   | 'muscle_gt'
   | 'hyper_halo'
   | 'baja_hauler'
   | 'micro_van';
+
+/** Machines with somebody on top. */
+export type RideModelId = 'sport_bike' | 'dirt_bike' | 'quad' | 'moped' | 'kick_scooter' | 'tricycle';
+
+export type VehicleModelId = CarModelId | RideModelId;
 
 /**
  * How the car behaves off the ground.
@@ -191,6 +196,7 @@ export interface TunableLimit {
   step: number;
 }
 
+/** Slider ranges for cars. `limitsOf` in the vehicle catalog has them for any vehicle. */
 export const CONFIG_LIMITS: Readonly<Record<TunableKey, TunableLimit>> = {
   massKg: { min: 800, max: 3000, step: 10 },
   suspensionStiffness: { min: 10, max: 100, step: 1 },
@@ -201,17 +207,6 @@ export const CONFIG_LIMITS: Readonly<Record<TunableKey, TunableLimit>> = {
   chassisDurability: { min: 0.5, max: 2.0, step: 0.05 },
   crashBounce: { min: 0, max: 1, step: 0.05 },
 };
-
-export function clampConfig(config: VehicleConfig): VehicleConfig {
-  const out = { ...config };
-  for (const key of Object.keys(CONFIG_LIMITS) as TunableKey[]) {
-    const { min, max } = CONFIG_LIMITS[key];
-    const value = Number(out[key]);
-    out[key] = Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min;
-  }
-  if (!AIR_CONTROLS.includes(out.airControl)) out.airControl = 'assist';
-  return out;
-}
 
 // ---------------------------------------------------------------- damage
 
@@ -293,9 +288,6 @@ export interface WheelState {
   contactPoint: Vec3;
   surface: SurfaceKind;
 }
-
-/** Machines with somebody on top. Joined to `VehicleModelId` once physics can balance them. */
-export type RideModelId = 'sport_bike' | 'dirt_bike' | 'quad' | 'moped' | 'kick_scooter' | 'tricycle';
 
 /** A rider's body, limb by limb, in the order `RiderState.parts` uses. */
 export const RIDER_PARTS = [
@@ -557,6 +549,8 @@ export type RunOutcome =
   | 'stranded'
   /** Left the road over the edge of the mountain. */
   | 'overboard'
+  /** The rider came off and stayed off. */
+  | 'thrown'
   /** Player pressed Finish. */
   | 'retired';
 

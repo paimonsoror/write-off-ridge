@@ -1,7 +1,7 @@
 import type { RunSummary, StageRecord, StageReport } from '../shared/contract.ts';
-import { VEHICLE_CATALOG } from '../shared/vehicle-catalog.ts';
+import { isRide, nounOf, specOf } from '../shared/vehicle-catalog.ts';
 import type { Breakdown } from './breakdown.ts';
-import { damageDiagram } from './car-art.ts';
+import { damageDiagram } from './damage-diagram.ts';
 import { h, svg } from './dom.ts';
 import { group, jumpLength } from './format.ts';
 import { stagePicture } from './stage-art.ts';
@@ -51,10 +51,13 @@ export function stageClaim(summary: RunSummary, { report, previousBest }: NonNul
   const { config, damage, outcome, longestAirSeconds } = summary;
   const { stage, jumpMeters, cleared, lipKmh, hasSurvived } = report;
   const ending = jumpEnding(report, outcome);
-  const grade = gradeJump(report, ending, breakdown.total, damage.isWrecked);
+  const grade = gradeJump(report, ending, breakdown.total, damage.isWrecked, {
+    noun: nounOf(config.modelId),
+    isThrown: outcome === 'thrown',
+  });
   const isJump = ending !== 'never';
   return [
-    claimHead(VEHICLE_CATALOG[config.modelId], stage.name),
+    claimHead(specOf(config.modelId), stage.name),
     h('div', { class: 'outcome' }, h('div', {}, h('h2', {}, jumpHeadline(report, ending)), h('p', {}, grade.verdict)), mark(grade)),
     h('div', { class: 'incident-sketch' }, stagePicture(stage.id, { height: 54, attempt: isJump ? { jumpMeters, cleared } : undefined })),
     h(
@@ -70,7 +73,7 @@ export function stageClaim(summary: RunSummary, { report, previousBest }: NonNul
           field('Flew', isJump ? jumpLength(jumpMeters) : 'Nowhere'),
           field('Left the ramp at', lipKmh > 0 ? `${Math.round(lipKmh)} km/h` : 'Not at all'),
           field('In the air', `${longestAirSeconds.toFixed(1)} s`),
-          field('Car survived', hasSurvived ? 'Yes' : isJump ? 'No' : 'Never in danger'),
+          field(isRide(config.modelId) ? 'Rider still on it' : 'Car survived', hasSurvived ? 'Yes' : isJump ? 'No' : 'Never in danger'),
         ),
       ),
       score(report, previousBest),

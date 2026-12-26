@@ -1,6 +1,6 @@
-import { AIR_CONTROLS, CONFIG_LIMITS } from '../shared/contract.ts';
-import type { AirControl, ScreenArea, StageChoice, TunableKey, UiCallbacks, VehicleConfig, VehicleModelId } from '../shared/contract.ts';
-import { stockConfig, VEHICLE_CATALOG, VEHICLE_ORDER } from '../shared/vehicle-catalog.ts';
+import { AIR_CONTROLS } from '../shared/contract.ts';
+import type { AirControl, ScreenArea, StageChoice, TunableKey, TunableLimit, UiCallbacks, VehicleConfig, VehicleModelId } from '../shared/contract.ts';
+import { isRide, limitsOf, LINEUP, specOf, stockConfig } from '../shared/vehicle-catalog.ts';
 import { matchBuild } from './builds.ts';
 import { createDestinations, DOWNHILL_NAME, findStage } from './destinations.ts';
 import { h, LiveText, releaseAfterClick } from './dom.ts';
@@ -19,7 +19,7 @@ import {
   TUNABLES,
 } from './tuning.ts';
 import type { HandlingId, PresetId } from './tuning.ts';
-import { CARS, createVehiclePicker } from './vehicle-picker.ts';
+import { CARS, createVehiclePicker, RIDES } from './vehicle-picker.ts';
 
 export interface Garage {
   readonly root: HTMLElement;
@@ -31,13 +31,10 @@ export interface Garage {
 
 interface SliderRow {
   readonly root: HTMLElement;
-  update(value: number, stock: number): void;
+  update(value: number, stock: number, limit: TunableLimit): void;
 }
 
-const fraction = (key: TunableKey, value: number) => {
-  const { min, max } = CONFIG_LIMITS[key];
-  return (value - min) / (max - min);
-};
+const fraction = ({ min, max }: TunableLimit, value: number) => (value - min) / (max - min);
 
 function placeBar(el: HTMLElement, now: number, stock: number): void {
   el.style.setProperty('--now', now.toFixed(4));
@@ -48,12 +45,11 @@ function placeBar(el: HTMLElement, now: number, stock: number): void {
 
 function createSlider(key: TunableKey, onInput: (value: number) => void): SliderRow {
   const { label, unit, format } = TUNABLES[key];
-  const { min, max, step } = CONFIG_LIMITS[key];
   const id = `tune-${key}`;
   const value = new LiveText();
   const stockValue = new LiveText();
   const note = new LiveText();
-  const input = h('input', { type: 'range', id, min, max, step, 'aria-describedby': `${id}-note` });
+  const input = h('input', { type: 'range', id, 'aria-describedby': `${id}-note` });
   const track = h('div', { class: 'slider' }, h('i', { class: 'slider-change' }), h('i', { class: 'slider-stock' }), input);
   const wasStock = h('span', { class: 'was-stock' }, 'stock ', stockValue.node);
   const root = h(
@@ -66,9 +62,14 @@ function createSlider(key: TunableKey, onInput: (value: number) => void): Slider
     h('p', { id: `${id}-note`, class: 'note' }, note.node),
   );
   input.addEventListener('input', () => onInput(input.valueAsNumber));
+  let range: TunableLimit | null = null;
   return {
     root,
-    update(current, stock) {
+    update(current, stock, limit) {
+      if (limit !== range) {
+        range = limit;
+        Object.assign(input, { min: String(limit.min), max: String(limit.max), step: String(limit.step) });
+      }
       if (input.valueAsNumber !== current) input.value = String(current);
       const text = format(current);
       input.setAttribute('aria-valuetext', `${text} ${unit}, stock ${format(stock)}`);
@@ -76,7 +77,7 @@ function createSlider(key: TunableKey, onInput: (value: number) => void): Slider
       stockValue.set(format(stock));
       note.set(effectNote(key, current, stock));
       root.classList.toggle('is-changed', direction(key, current, stock) !== 0);
-      placeBar(track, fraction(key, current), fraction(key, stock));
+      placeBar(track, fraction(limit, current), fraction(limit, stock));
     },
   };
 }
@@ -152,7 +153,7 @@ function createAirChoice(onPick: (mode: AirControl) => void): AirChoice {
 }
 
 export function createGarage(callbacks: UiCallbacks): Garage {
-  let config: VehicleConfig = stockConfig(VEHICLE_ORDER[0]);
+  let config: VehicleConfig = stockConfig(LINEUP[0]);
   /** Edits made to each car this session, so browsing the line-up doesn't throw a setup away. */
   const drafts = new Map<VehicleModelId, VehicleConfig>();
 
@@ -284,7 +285,7 @@ export function createGarage(callbacks: UiCallbacks): Garage {
   });
 
   // ---- car picker, keys, launch
-  const picker = createVehiclePicker<VehicleModelId>([CARS], (modelId) => {
+  const picker = createVehiclePicker<VehicleModelId>([CARS, RIDES], (modelId) => {
     if (modelId === config.modelId) return;
     drafts.set(config.modelId, config);
     change({ ...(drafts.get(modelId) ?? stockConfig(modelId)), airControl: config.airControl });
@@ -316,15 +317,16 @@ export function createGarage(callbacks: UiCallbacks): Garage {
   );
 
   function render(): void {
-    const spec = VEHICLE_CATALOG[config.modelId];
+    const spec = specOf(config.modelId);
+    const limits = limitsOf(config.modelId);
     picker.set(config.modelId);
     const active = matchPreset(config);
     for (const [id, button] of presetButtons) button.setAttribute('aria-pressed', String(id === active));
     showCustom();
-    for (const [key, slider] of sliders) slider.update(config[key], spec.stock[key]);
+    for (const [key, slider] of sliders) slider.update(config[key], spec.stock[key], limits[key]);
 
     const mods = config.mods ?? {};
-    modsPage.update(mods);
+    modsPage.update(mods, !isRide(config.modelId));
     const count = Object.keys(mods).length;
     fittedCount.set(count > 0 ? String(count) : '');
     for (const { hint, item } of roadKeys) if (hint.needsBottle) item.hidden = mods.nitrous === undefined;

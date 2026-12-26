@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import type { ColliderShape, ColliderSpec, DynamicPropSpec, PropState, Quat, SurfaceKind, TrackLayout, Vec3 } from '../shared/contract.ts';
+import type { CarModelId, ColliderShape, ColliderSpec, DynamicPropSpec, PropState, Quat, SurfaceKind, TrackLayout, Vec3 } from '../shared/contract.ts';
 import * as T from './tuning.ts';
 import type { VehicleParams } from './vehicle.ts';
 
@@ -214,7 +214,7 @@ function lowerHull(h: Vec3, belt: number): Float32Array {
 }
 
 function cabinHull(params: VehicleParams, h: Vec3, belt: number): Float32Array {
-  const c = T.CABIN_SHAPES[params.spec.modelId];
+  const c = T.CABIN_SHAPES[params.spec.modelId as CarModelId];
   // Overlaps the lower hull a little so nothing can wedge into the seam.
   const base = belt - 0.05;
   const points: number[] = [];

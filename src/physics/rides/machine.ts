@@ -1,7 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { ENGINE_SOUNDS } from '../../mods/engine-sounds.ts';
-import type { Quat, RideModelId, SurfaceKind, TunableKey, Vec3, VehicleConfig } from '../../shared/contract.ts';
-import { CONFIG_LIMITS } from '../../shared/contract.ts';
+import { resolveVehicle } from '../../mods/index.ts';
+import type { Quat, RideModelId, Vec3, VehicleConfig } from '../../shared/contract.ts';
 import { RIDE_CATALOG } from '../../shared/ride-catalog.ts';
 import { restHubY } from '../../shared/vehicle-catalog.ts';
 import type { VehicleSpec } from '../../shared/vehicle-catalog.ts';
@@ -12,30 +11,11 @@ import type { CarBody } from '../world.ts';
 import { MACHINE_BIT } from './ragdoll.ts';
 import * as R from './tuning.ts';
 
-export const isRide = (modelId: string): modelId is RideModelId => Object.hasOwn(RIDE_CATALOG, modelId);
-
-/** `clampConfig` with the machine's own slider ranges. */
-export function clampRideConfig(config: VehicleConfig): VehicleConfig {
-  const { limits, stock } = RIDE_CATALOG[config.modelId as string as RideModelId];
-  const out = { ...config };
-  for (const key of Object.keys(CONFIG_LIMITS) as TunableKey[]) {
-    const [min, max] = limits[key] ?? [CONFIG_LIMITS[key].min, CONFIG_LIMITS[key].max];
-    const value = Number(out[key]);
-    out[key] = clamp(Number.isFinite(value) ? value : stock[key], min, max);
-  }
-  if (!['assist', 'manual', 'off'].includes(out.airControl)) out.airControl = 'assist';
-  return out;
-}
-
-const PLAIN_GRIP: Readonly<Record<SurfaceKind, number>> = { asphalt: 1, ramp: 1, bump: 1, grass: 1, rock: 1, concrete: 1, metal: 1, prop: 1 };
-/** `ResolvedVehicle` wants one; physics never listens to it. */
-const ANY_SOUND = ENGINE_SOUNDS['86_coupe'];
-
 /** What `deriveParams` is for cars: everything about a machine and its rider that follows from the sliders. */
 export function deriveRideParams(config: VehicleConfig): VehicleParams {
-  const modelId = config.modelId as string as RideModelId;
+  const modelId = config.modelId as RideModelId;
   const plan = R.RIDES[modelId];
-  const source = RIDE_CATALOG[modelId] as unknown as VehicleSpec;
+  const source = RIDE_CATALOG[modelId];
   const { stock } = source;
   // Wheels drawn as one roll along one line.
   const spec: VehicleSpec = { ...source, centerOfMass: { ...source.centerOfMass }, trackWidth: plan.maxLean > 0 ? R.BIKE_TRACK : source.trackWidth };
@@ -85,11 +65,7 @@ export function deriveRideParams(config: VehicleConfig): VehicleParams {
     gearTop: Array.from({ length: n }, (_, i) => redline * Math.pow(ratio, n - 1 - i)),
     wheelMass: T.UNSPRUNG_SHARE * stockMass,
     hopSpeed: lerp(T.HOP_SPEED_SOFT, T.HOP_SPEED_STIFF, clamp((config.suspensionStiffness - softest) / (stiffest - softest), 0, 1)),
-    mods: {
-      base: config, config, spec, bare: { massKg: mass, centerOfMass: spec.centerOfMass },
-      tires: { grip: PLAIN_GRIP, slipAngle: 1, rolling: 1, softDrag: 1, gearing: 1, extraWheelKg: 0, spinMassKg: 0 },
-      camber: 0, rollSupport: 1, parts: [], sound: ANY_SOUND, soundOpen: ANY_SOUND, outlets: [], outletsOpen: [], nitrous: null, purge: null,
-    },
+    mods: { ...resolveVehicle(config), spec, bare: { massKg: mass, centerOfMass: spec.centerOfMass } },
     loads,
     partDownforce: 0,
     wheelShare: 1,
@@ -126,7 +102,7 @@ export function createRideBody(world: RAPIER.World, params: VehicleParams, posit
   };
   const { spec, config } = params;
   const h = { x: spec.halfExtents.x - T.CONTACT_SKIN, y: spec.halfExtents.y - T.CONTACT_SKIN, z: spec.halfExtents.z - T.CONTACT_SKIN };
-  const hull = RAPIER.ColliderDesc.convexHull(machineHull(h, config.rideHeight, spec, R.RIDES[spec.modelId as string as RideModelId].maxLean > 0));
+  const hull = RAPIER.ColliderDesc.convexHull(machineHull(h, config.rideHeight, spec, R.RIDES[spec.modelId as RideModelId].maxLean > 0));
   add(hull ?? RAPIER.ColliderDesc.cuboid(h.x, h.y, h.z), { x: 0, y: 0, z: 0 }, null);
 
   // Wheels at full compression, against obstacles the frame would clear.

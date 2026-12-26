@@ -1,4 +1,6 @@
-import type { VehicleConfig, VehicleModelId, Vec3 } from './contract.ts';
+import { AIR_CONTROLS, CONFIG_LIMITS } from './contract.ts';
+import type { CarModelId, RideModelId, TunableKey, TunableLimit, VehicleConfig, VehicleModelId, Vec3 } from './contract.ts';
+import { RIDE_CATALOG, RIDE_ORDER } from './ride-catalog.ts';
 
 /**
  * Per-model facts shared by physics (collision box, wheel placement, drivetrain), the car
@@ -33,7 +35,7 @@ export interface VehicleSpec {
   stock: VehicleConfig;
 }
 
-export const VEHICLE_CATALOG: Readonly<Record<VehicleModelId, VehicleSpec>> = {
+export const VEHICLE_CATALOG: Readonly<Record<CarModelId, VehicleSpec>> = {
   '86_coupe': {
     modelId: '86_coupe',
     name: 'Kestrel 1600',
@@ -216,7 +218,7 @@ export const VEHICLE_CATALOG: Readonly<Record<VehicleModelId, VehicleSpec>> = {
   },
 };
 
-export const VEHICLE_ORDER: readonly VehicleModelId[] = [
+export const VEHICLE_ORDER: readonly CarModelId[] = [
   '86_coupe',
   'v12_wedge',
   'muscle_gt',
@@ -225,8 +227,52 @@ export const VEHICLE_ORDER: readonly VehicleModelId[] = [
   'micro_van',
 ];
 
-export function stockConfig(modelId: VehicleModelId): VehicleConfig {
-  return { ...VEHICLE_CATALOG[modelId].stock };
+/** Everything in the garage, in the order it is shown. */
+export const LINEUP: readonly VehicleModelId[] = [...VEHICLE_ORDER, ...RIDE_ORDER];
+
+export const isRide = (modelId: string): modelId is RideModelId => Object.hasOwn(RIDE_CATALOG, modelId);
+
+/** For ids that come from storage or an address bar. */
+export const isVehicle = (id: unknown): id is VehicleModelId => (LINEUP as readonly unknown[]).includes(id);
+
+export const specOf = (modelId: VehicleModelId): VehicleSpec => (isRide(modelId) ? RIDE_CATALOG[modelId] : VEHICLE_CATALOG[modelId]);
+
+/** What to call it in a sentence. */
+export const nounOf = (modelId: VehicleModelId): string => (isRide(modelId) ? RIDE_CATALOG[modelId].noun : 'car');
+
+export const stockConfig = (modelId: VehicleModelId): VehicleConfig => ({ ...specOf(modelId).stock });
+
+const TUNABLE_KEYS = Object.keys(CONFIG_LIMITS) as TunableKey[];
+/** A bike's sliders cover a fraction of a car's range, so they move in smaller steps. */
+const RIDE_STEPS: Readonly<Partial<Record<TunableKey, number>>> = { massKg: 5, suspensionStiffness: 0.5, suspensionDamping: 0.1, downforce: 2 };
+
+const rideLimits = new Map(
+  RIDE_ORDER.map((id) => {
+    const { limits } = RIDE_CATALOG[id];
+    const own = TUNABLE_KEYS.map((key) => {
+      const { min, max, step } = CONFIG_LIMITS[key];
+      const [low, high] = limits[key] ?? [min, max];
+      return [key, { min: low, max: high, step: RIDE_STEPS[key] ?? step }] as const;
+    });
+    return [id, Object.fromEntries(own) as Record<TunableKey, TunableLimit>];
+  }),
+);
+
+export const limitsOf = (modelId: VehicleModelId): Readonly<Record<TunableKey, TunableLimit>> =>
+  isRide(modelId) ? rideLimits.get(modelId)! : CONFIG_LIMITS;
+
+/** Inside the vehicle's own slider ranges, with factory values for anything unreadable. */
+export function clampConfig(config: VehicleConfig): VehicleConfig {
+  const limits = limitsOf(config.modelId);
+  const { stock } = specOf(config.modelId);
+  const out = { ...config };
+  for (const key of TUNABLE_KEYS) {
+    const { min, max } = limits[key];
+    const value = Number(out[key]);
+    out[key] = Math.min(max, Math.max(min, Number.isFinite(value) ? value : stock[key]));
+  }
+  if (!AIR_CONTROLS.includes(out.airControl)) out.airControl = 'assist';
+  return out;
 }
 
 /**

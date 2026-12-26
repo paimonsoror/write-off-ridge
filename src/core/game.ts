@@ -14,10 +14,10 @@ import type {
   VehicleConfig,
   VehicleState,
 } from '../shared/contract.ts';
-import { CAMERA_MODES, MOD_SLOTS, clampConfig } from '../shared/contract.ts';
+import { CAMERA_MODES, MOD_SLOTS } from '../shared/contract.ts';
 import type { TrackView, VehicleView } from '../shared/view-contract.ts';
 import { createGameUi } from '../ui/index.ts';
-import { VEHICLE_CATALOG, VEHICLE_ORDER } from '../shared/vehicle-catalog.ts';
+import { LINEUP, clampConfig, isRide, specOf } from '../shared/vehicle-catalog.ts';
 import { resolveVehicle, type ResolvedVehicle } from '../mods/index.ts';
 import { createVehicleView } from '../vehicles/index.ts';
 import { AdaptiveQuality } from './adaptive-quality.ts';
@@ -45,6 +45,7 @@ const ENDING_S: Readonly<Record<RunOutcome, number>> = {
   wrecked: 10,
   stranded: 1.6,
   overboard: 11,
+  thrown: 1.6,
   retired: 0,
 };
 const WRECK_MIN_S = 2.2;
@@ -66,6 +67,9 @@ const REPLAY_TAIL_S = 1.4;
 const REPLAY_MAX_S = 14;
 const STAGE_REPLAY_TAIL_S = 5;
 const STAGE_REPLAY_MAX_S = 18;
+/** How close to stand to a machine that is half the size of a car. */
+const RIDE_ORBIT = 0.62;
+const RIDE_CHASE = 0.74;
 const IDLE_INPUT: DriverInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 const HOLD_INPUT: DriverInput = { throttle: 0, brake: 1, steer: 0, handbrake: true };
 const STOP_INPUT: DriverInput = { throttle: 0, brake: 0.7, steer: 0, handbrake: false };
@@ -161,8 +165,8 @@ export class Game {
     // The graphics driver compiles shaders on its own threads while the cars are being built.
     const warming = [game.compileShaders()];
     // The first build of each car is the slow one; do it now rather than mid-game.
-    for (const [i, modelId] of VEHICLE_ORDER.entries()) {
-      await breathe(0.55 + (i / VEHICLE_ORDER.length) * 0.4, `Polishing the ${VEHICLE_CATALOG[modelId].name}`);
+    for (const [i, modelId] of LINEUP.entries()) {
+      await breathe(0.55 + (i / LINEUP.length) * 0.4, `Polishing the ${specOf(modelId).name}`);
       warming.push(game.warmUp(createVehicleView(modelId)));
     }
     // Opening the sound device for the first time takes most of a second. It stays silent until a key press.
@@ -396,15 +400,19 @@ export class Game {
       records: this.save.stageRecords,
       downhill: { lengthMeters: this.highway.track.lengthMeters, ...this.save.bestOverall },
     });
-    this.rig.startOrbit({ radius: 9.4, height: 1.7, spin: 0.16, angle: Math.PI * 0.82 });
+    this.rig.startOrbit({ radius: 9.4 * this.orbitScale, height: 1.7, spin: 0.16, angle: Math.PI * 0.82 });
     this.frameGarage();
+  }
+
+  private get orbitScale(): number {
+    return isRide(this.config.modelId) ? RIDE_ORBIT : 1;
   }
 
   /** Centre the car in whatever the form and the car cards leave free. */
   private frameGarage(): void {
     const { left, top, right, bottom } = this.ui.carArea();
     this.rig.frameOrbit({
-      radius: 9.4 * Math.max(1, 0.45 / Math.max(0.2, bottom - top)),
+      radius: 9.4 * this.orbitScale * Math.max(1, 0.45 / Math.max(0.2, bottom - top)),
       screenShift: (left + right) / 2 - 0.5,
       screenLift: 0.5 - (top + bottom) / 2,
     });
@@ -416,6 +424,7 @@ export class Game {
     this.save.config = this.config;
     this.fitted = resolveVehicle(this.config);
     this.ensureView(this.config).showStatic(this.track.spawn, this.fitted.config);
+    if (before.modelId !== this.config.modelId && this.phase === 'garage') this.frameGarage();
     if (before.modelId !== this.config.modelId || before.mods?.exhaust !== this.config.mods?.exhaust) this.blipThrottle();
   }
 
@@ -547,14 +556,14 @@ export class Game {
     this.ensureView().setCockpitView(false);
     this.ui.showPostRun(summary);
     // The claim sheet covers the left side, so park the wreck in the clear space beside it.
-    this.rig.startOrbit({ radius: 8.5, height: 2.4, spin: 0.2, screenShift: 0.28 });
+    this.rig.startOrbit({ radius: 8.5 * this.orbitScale, height: 2.4, spin: 0.2, screenShift: 0.28 });
   }
 
   // ------------------------------------------------------------ cameras and replay
 
   private useDrivingCamera(mode: CameraMode, state: VehicleState): void {
     this.ensureView().setCockpitView(mode === 'cockpit');
-    this.audio.setInside(mode === 'cockpit');
+    this.audio.setInside(mode === 'cockpit' && !isRide(this.config.modelId));
     this.rig.startDriving(mode, state);
   }
 
@@ -747,7 +756,7 @@ export class Game {
 
     if (this.phase === 'racing') {
       const longestAir = this.judge.longestAirSeconds;
-      let outcome = this.judge.update(dt, vehicle, damage);
+      let outcome = this.judge.update(dt, vehicle, damage, this.seen);
       if (this.stageRun) {
         // A car parked on a container has no wheel on the ground, but it is not flying.
         if (this.stageRun.touchS !== null) this.judge.longestAirSeconds = longestAir;
@@ -766,11 +775,11 @@ export class Game {
       if (outcome) this.finishRun(outcome);
       return;
     }
-    this.judge.follow(vehicle);
+    this.judge.follow(this.seen);
     this.updateTelemetry();
     if (this.phase === 'ending') {
       this.endingFor += frameDt;
-      const { linearVelocity: v, angularVelocity: w } = vehicle;
+      const { linearVelocity: v, angularVelocity: w } = this.seen;
       const isStill = Math.hypot(v.x, v.y, v.z) < 1.2 && Math.hypot(w.x, w.y, w.z) < 0.4;
       this.restFor = isStill ? this.restFor + frameDt : 0;
       const isTumbling = this.outcome === 'wrecked' || this.outcome === 'overboard';
@@ -814,9 +823,10 @@ export class Game {
     progress.cleared = judge.cleared;
     progress.jumpMeters = judge.jumpMeters;
     if (!isOver) return null;
-    if (layout.isOutOfBounds(vehicle.position, judge.cursor)) return 'overboard';
+    if (layout.isOutOfBounds(this.seen.position, this.judge.cursor)) return 'overboard';
     if (judge.hasSurvived) return 'finished';
-    return damage.isWrecked ? 'wrecked' : 'stranded';
+    if (damage.isWrecked) return 'wrecked';
+    return vehicle.rider?.isThrown ? 'thrown' : 'stranded';
   }
 
   private chooseInput(dt: number): DriverInput {
@@ -856,7 +866,7 @@ export class Game {
     Object.assign(hud, t);
     hud.rpm01 = vehicle.rpm01;
     hud.elapsedSeconds = judge.elapsed;
-    hud.isAirborne = vehicle.isAirborne;
+    hud.isAirborne = vehicle.isAirborne && !vehicle.rider?.isThrown;
     hud.airTimeSeconds = vehicle.airTimeSeconds;
     hud.brakeHeat01 = vehicle.brakeHeat01;
     hud.damage = damage;
@@ -881,6 +891,7 @@ export class Game {
     this.view = createVehicleView(modelId, mods);
     this.scene.add(this.view.root, this.view.effects);
     this.rig.mounts = this.view.mounts;
+    this.rig.closeness = isRide(modelId) ? RIDE_CHASE : 1;
     return this.view;
   }
 
