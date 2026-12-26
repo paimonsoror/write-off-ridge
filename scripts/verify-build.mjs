@@ -1,0 +1,232 @@
+// Pre-deploy gate for the production bundle. Start `npm run preview` first, then:
+//   node scripts/verify-build.mjs [http://localhost:4173]
+// Checks assets, console, launch by click and keyboard, restart leaks, then frame rate on its own.
+import { mkdirSync } from 'node:fs';
+import { launchBrowser } from './browser.mjs';
+
+const base = process.argv[2] ?? 'http://localhost:4173';
+const shots = '.shots/verify';
+mkdirSync(shots, { recursive: true });
+const problems = [];
+const note = (label, ok, detail = '') => {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? `  (${detail})` : ''}`);
+  if (!ok) problems.push(label);
+};
+
+const EXPECTED_TYPE = { js: /javascript/, css: /css/, svg: /svg/, woff2: /font|octet/, woff: /font|octet/, wasm: /wasm/, png: /png/, webp: /webp/, glb: /gltf|octet/, jpg: /jpeg/ };
+
+/** Opens a page and records anything that would be a red line in the console or network tab. */
+async function open(browser, path, size, ready = (page) => page.getByRole('button', { name: /launch/i }).first()) {
+  const page = await browser.newPage({ viewport: size });
+  const issues = [];
+  page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) issues.push(`${m.type()}: ${m.text()}`); });
+  page.on('pageerror', (e) => issues.push(`exception: ${e.message}`));
+  page.on('requestfailed', (r) => issues.push(`request failed: ${r.url()}`));
+  let requests = 0;
+  page.on('response', (r) => {
+    const url = new URL(r.url());
+    if (!url.protocol.startsWith('http')) return;
+    requests++;
+    if (r.status() >= 400) issues.push(`http ${r.status()}: ${url.pathname}`);
+    if (url.origin !== new URL(base).origin) issues.push(`external request: ${url.href}`);
+    // The SPA rewrite answers missing files with index.html and a 200, so check the type too.
+    const want = EXPECTED_TYPE[url.pathname.split('.').pop()];
+    const type = r.headers()['content-type'] ?? '';
+    if (want && !want.test(type)) issues.push(`wrong type for ${url.pathname}: ${type}`);
+  });
+  await page.goto(base + path, { waitUntil: 'load' });
+  await ready(page).waitFor({ timeout: 40000 });
+  return { page, issues, requests: () => requests };
+}
+
+const memory = (page) => page.evaluate(() => {
+  const { memory, programs } = window.__game.renderer.info;
+  return { geometries: memory.geometries, textures: memory.textures, programs: programs.length };
+});
+const phase = (page, name, timeout = 30000) => page.waitForFunction((n) => window.__game.phase === n, name, { timeout });
+
+async function checkPlainLoad(browser) {
+  const { page, issues, requests } = await open(browser, '/', { width: 1280, height: 720 }, (p) => p.locator('.boot-start'));
+  await page.waitForTimeout(3000);
+  await page.screenshot({ path: `${shots}/title.png` });
+  await page.keyboard.press('Enter');
+  const launch = page.getByRole('button', { name: /launch/i }).first();
+  await launch.waitFor({ timeout: 5000 });
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: `${shots}/garage.png` });
+  note('Enter leaves the title for the garage', await page.locator('.boot-start').count() === 0);
+  const linked = await page.evaluate(async () => {
+    const urls = [...document.querySelectorAll('meta[property="og:image"], link[rel="icon"], link[rel="preload"]')].map((e) => e.content ?? e.href);
+    const bad = [];
+    for (const url of new Set(urls)) {
+      const r = await fetch(url);
+      if (!r.ok || /html/.test(r.headers.get('content-type') ?? '')) bad.push(url);
+    }
+    return { count: new Set(urls).size, bad };
+  });
+  note('icon, preview image and preloads exist', linked.bad.length === 0, linked.bad.join(' ') || `${linked.count} files`);
+  note('loads with no console errors, 404s or external requests', issues.length === 0, issues.join(' | ') || `${requests()} requests`);
+  note('debug handle is not exposed by default', await page.evaluate(() => !('__game' in window)));
+  await page.close();
+}
+
+async function checkPlayerInput(browser) {
+  const { page, issues } = await open(browser, '/?debug', { width: 1280, height: 720 });
+  await page.getByRole('button', { name: /launch/i }).first().click();
+  await phase(page, 'racing');
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(3500);
+  const fast = await page.evaluate(() => ({ d: window.__game.judge.distance, v: window.__game.physics.vehicle.speedKmh }));
+  note('launch click and W key drive the car', fast.d > 15 && fast.v > 30, `${fast.d.toFixed(0)} m, ${fast.v.toFixed(0)} km/h`);
+  const lateral = () => page.evaluate(() => window.__game.track.locate(window.__game.physics.vehicle.position, window.__game.judge.cursor).lateral);
+  const before = await lateral();
+  await page.keyboard.down('KeyD');
+  await page.waitForTimeout(700);
+  await page.keyboard.up('KeyD');
+  const after = await lateral();
+  note('D steers right', after > before + 0.2, `${before.toFixed(1)} -> ${after.toFixed(1)} m`);
+  await page.screenshot({ path: `${shots}/driving.png` });
+  await page.keyboard.up('KeyW');
+  await page.keyboard.press('Escape');
+  await phase(page, 'summary');
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: `${shots}/summary.png` });
+  await page.getByRole('button', { name: /tweak/i }).first().click();
+  await phase(page, 'garage');
+  note('finish, summary, then Tweak & Retry returns to the garage', true);
+  note('no console errors while playing', issues.length === 0, issues.join(' | '));
+  await page.close();
+}
+
+/** Runs the game forward without drawing, so a whole course takes seconds. */
+const fastForward = (page, frames, until) => page.evaluate(([n, stop]) => {
+  const g = window.__game;
+  for (let i = 0; i < n && g.phase !== 'summary' && !(stop && g.phase === stop); i++) g.simulate(1 / 60);
+  return g.phase;
+}, [frames, until ?? null]);
+
+async function checkCamerasAndReplay(browser) {
+  const { page, issues } = await open(browser, '/?debug=autopilot', { width: 1280, height: 720 });
+  await page.keyboard.press('Enter');
+  await phase(page, 'racing');
+  await fastForward(page, 900);
+  const seen = [];
+  for (let i = 0; i < 5; i++) {
+    const mode = await page.evaluate(() => window.__game.cameraMode);
+    seen.push(mode);
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: `${shots}/camera-${mode}.png` });
+    await page.keyboard.press('KeyC');
+  }
+  note('C cycles through five cameras', new Set(seen).size === 5, seen.join(', '));
+
+  // Throw the car sideways at speed to force a wreck, then watch it back.
+  await page.evaluate(() => { window.__game.driver = () => ({ throttle: 1, brake: 0, steer: 1, handbrake: false }); });
+  const ended = await fastForward(page, 60 * 90);
+  note('a reckless run ends by itself', ended === 'summary', ended);
+  const summary = await page.evaluate(() => {
+    const s = window.__game.summary;
+    return s && { outcome: s.outcome, canReplay: s.canReplay, stunts: s.stunts.map((x) => `${x.label} (${x.points})`) };
+  });
+  note('the run has a moment worth replaying', summary?.canReplay === true, JSON.stringify(summary));
+  await page.keyboard.press('KeyV');
+  await phase(page, 'replay');
+  await page.waitForTimeout(1800);
+  await page.screenshot({ path: `${shots}/replay.png` });
+  await page.keyboard.press('KeyC');
+  await page.keyboard.press('Escape');
+  await phase(page, 'summary');
+  note('replay plays and returns to the results', true);
+  note('no console errors in cameras or replay', issues.length === 0, issues.join(' | '));
+  await page.close();
+}
+
+async function checkLeaks(browser) {
+  const { page, issues } = await open(browser, '/?debug=autopilot', { width: 640, height: 400 });
+  await page.keyboard.press('Enter');
+  await phase(page, 'racing');
+  await page.waitForTimeout(2500);
+  const first = await memory(page);
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('KeyR');
+    await phase(page, 'racing');
+    await page.waitForTimeout(500);
+  }
+  await page.waitForTimeout(2000);
+  const restarted = await memory(page);
+  note('12 restarts leave GPU memory flat', restarted.geometries <= first.geometries + 2 && restarted.textures <= first.textures + 1,
+    `geometries ${first.geometries}->${restarted.geometries}, textures ${first.textures}->${restarted.textures}`);
+
+  // Cycle the six cars twice: the second lap must not cost more than the first.
+  // Hold the camera still first: scenery turning into view loads its geometry and looks like a leak.
+  await page.evaluate(() => { window.__game.enterGarage(); window.__game.rig.frameOrbit({ spin: 0 }); });
+  await page.waitForTimeout(1500);
+  const lap = () => page.evaluate(async () => {
+    const g = window.__game;
+    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    const ids = ['86_coupe', 'v12_wedge', 'muscle_gt', 'hyper_halo', 'baja_hauler', 'micro_van'];
+    for (const modelId of ids) { g.preview({ ...g.config, modelId }); await frame(); await frame(); }
+    g.preview({ ...g.config, modelId: ids[0] });
+    await frame(); await frame();
+    return { geometries: g.renderer.info.memory.geometries, textures: g.renderer.info.memory.textures };
+  });
+  const lap1 = await lap();
+  const lap2 = await lap();
+  note('switching cars leaves GPU memory flat', lap2.geometries <= lap1.geometries && lap2.textures <= lap1.textures,
+    `geometries ${lap1.geometries}->${lap2.geometries}, textures ${lap1.textures}->${lap2.textures}`);
+  note('no console errors during restarts', issues.length === 0, issues.join(' | '));
+  await page.close();
+}
+
+async function checkFrameRate(browser, size, seconds, camera = 'chase') {
+  const { page, issues } = await open(browser, '/?debug=autopilot', size);
+  await page.evaluate((mode) => { window.__game.cameraMode = mode; }, camera);
+  await page.keyboard.press('Enter');
+  await phase(page, 'racing');
+  const stats = await page.evaluate((ms) => new Promise((resolve) => {
+    const g = window.__game;
+    const times = [];
+    let maxCalls = 0, maxTris = 0, last = performance.now();
+    const end = last + ms;
+    const tick = (now) => {
+      times.push(now - last);
+      last = now;
+      maxCalls = Math.max(maxCalls, g.renderer.info.render.calls);
+      maxTris = Math.max(maxTris, g.renderer.info.render.triangles);
+      if (g.phase === 'summary') g.launch();
+      if (now < end) return requestAnimationFrame(tick);
+      times.shift();
+      const sorted = [...times].sort((a, b) => a - b);
+      resolve({
+        fps: 1000 / (times.reduce((a, b) => a + b) / times.length),
+        p95: sorted[Math.floor(sorted.length * 0.95)],
+        worst: sorted.at(-1),
+        maxCalls, maxTris, pixelRatio: g.renderer.getPixelRatio(), distance: g.judge.distance,
+      });
+    };
+    requestAnimationFrame(tick);
+  }), seconds * 1000);
+  await page.screenshot({ path: `${shots}/fps-${size.width}.png` });
+  note(`holds 60 FPS at ${size.width}x${size.height}, ${camera} camera`, stats.fps > 57 && stats.p95 < 20,
+    `${stats.fps.toFixed(1)} fps, p95 ${stats.p95.toFixed(1)} ms, worst ${stats.worst.toFixed(0)} ms, ${stats.maxCalls} calls, ${(stats.maxTris / 1000).toFixed(0)}k tris, pixel ratio ${stats.pixelRatio}, reached ${stats.distance.toFixed(0)} m`);
+  if (issues.length) note('no console errors during frame-rate run', false, issues.join(' | '));
+  await page.close();
+}
+
+const browser = await launchBrowser();
+const guard = (name, job) => job.catch((e) => note(name, false, e.message.split('\n')[0]));
+try {
+  await Promise.all([
+    guard('plain load', checkPlainLoad(browser)),
+    guard('player input', checkPlayerInput(browser)),
+    guard('leak check', checkLeaks(browser)),
+    guard('cameras and replay', checkCamerasAndReplay(browser)),
+  ]);
+  // Alone on the GPU, otherwise the numbers mean nothing.
+  await guard('frame rate 720p', checkFrameRate(browser, { width: 1280, height: 720 }, 14, 'cockpit'));
+  await guard('frame rate 1080p', checkFrameRate(browser, { width: 1920, height: 1080 }, 18));
+} finally {
+  await browser.close();
+}
+console.log(problems.length ? `\n${problems.length} check(s) failed` : '\nAll checks passed');
+process.exitCode = problems.length ? 1 : 0;

@@ -1,0 +1,67 @@
+import './ui.css';
+import type { CameraMode, GameUi, UiCallbacks } from '../shared/contract.ts';
+import { h } from './dom.ts';
+import { createFlash } from './flash.ts';
+import { createGarage } from './garage.ts';
+import { createHud } from './hud.ts';
+import { createPostRun } from './post-run.ts';
+import { createReplay } from './replay.ts';
+
+export function createGameUi(container: HTMLElement, callbacks: UiCallbacks): GameUi {
+  const garage = createGarage(callbacks);
+  const hud = createHud(callbacks);
+  const postRun = createPostRun(callbacks);
+  const replay = createReplay(callbacks);
+  const flash = createFlash();
+  const root = h('div', { class: 'wo-ui' }, flash.root);
+  container.append(root);
+
+  /** Only the active screen is in the document, so hidden controls can't hold focus or cost layout. */
+  let current: HTMLElement | null = null;
+  const open = (screen: HTMLElement) => {
+    if (current === screen) return;
+    current?.remove();
+    root.prepend(screen);
+    current = screen;
+  };
+
+  let camera: CameraMode | null = null;
+
+  return {
+    showGarage(config) {
+      flash.clear();
+      garage.show(config);
+      open(garage.root);
+    },
+    carArea: () => garage.carArea(),
+    showHud(zones, trackLengthMeters) {
+      flash.clear();
+      hud.show(zones, trackLengthMeters);
+      open(hud.root);
+    },
+    updateHud: (frame) => hud.update(frame),
+    showPostRun(summary) {
+      flash.clear();
+      postRun.show(summary);
+      open(postRun.root);
+    },
+    showReplay(label) {
+      flash.clear();
+      replay.show(label);
+      open(replay.root);
+    },
+    setCamera(mode) {
+      const isChange = camera !== null && mode !== camera;
+      camera = mode;
+      hud.setCamera(mode, isChange && current === hud.root);
+      replay.camera.set(mode, isChange && current === replay.root);
+    },
+    setMuted: (muted) => hud.setMuted(muted),
+    flash: (message, durationMs = 900) => flash.show(message, durationMs),
+    dispose() {
+      flash.clear();
+      root.remove();
+      current = null;
+    },
+  };
+}

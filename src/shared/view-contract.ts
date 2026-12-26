@@ -1,0 +1,66 @@
+import type { Group, Texture } from 'three';
+import type {
+  DamageState,
+  ImpactEvent,
+  LostPartEvent,
+  ModLoadout,
+  Pose,
+  PropState,
+  Vec3,
+  VehicleConfig,
+  VehicleModelId,
+  VehicleState,
+} from './contract.ts';
+
+/** Three.js-side interfaces. Implemented in src/vehicles and src/track, consumed by src/core. */
+
+/** A camera position fixed to the car, in chassis space. */
+export interface CameraMount {
+  eye: Vec3;
+  /** A point the camera looks at with the car at rest. */
+  target: Vec3;
+  /** Vertical field of view, degrees. */
+  fov: number;
+}
+
+export interface VehicleView {
+  readonly modelId: VehicleModelId;
+  /** The parts it was built with. A different loadout needs a new view. */
+  readonly mods: ModLoadout;
+  /** The car, in chassis space. The game adds it to the scene. */
+  readonly root: Group;
+  /** World-space effects: sparks, smoke, dust, loose parts. The game adds it to the scene. */
+  readonly effects: Group;
+  /** Garage display: stand the car on a ground pose at its configured ride height, wheels at rest. */
+  showStatic(ground: Pose, config: VehicleConfig): void;
+  /** Apply pose, wheels, lights and ongoing effects. Called once per rendered frame. */
+  update(dtSeconds: number, state: VehicleState, damage: DamageState): void;
+  /** Dents, loose panels, sparks and debris for one impact. */
+  applyImpact(event: ImpactEvent): void;
+  /** A bolt-on tears off and tumbles away; with `blast01` set, the nitrous bottle goes up. */
+  losePart(event: LostPartEvent): void;
+  /** Driver's eye and a bonnet camera, per car. */
+  readonly mounts: { readonly cockpit: CameraMount; readonly hood: CameraMount };
+  /**
+   * True while the camera sits in the driver's seat: show the detailed interior and hide or thin
+   * whatever would block the view. False: the cheap interior seen through the glass is enough.
+   */
+  setCockpitView(isInside: boolean): void;
+  /** Back to showroom condition; clears all effects. */
+  repair(): void;
+  dispose(): void;
+}
+
+export interface TrackView {
+  /** Terrain, road, obstacles, scenery, sky and lights. */
+  readonly root: Group;
+  /** Prefiltered sky for `scene.environment`, so paint and glass have something to reflect. */
+  readonly environment: Texture;
+  /** Horizon colour and range for `scene.fog`. */
+  readonly fog: { color: number; near: number; far: number };
+  /** Move the shadow frustum and sky with the car, cull far chunks, animate scenery. */
+  update(dtSeconds: number, focus: Vec3, distanceMeters: number): void;
+  syncProps(moved: readonly PropState[]): void;
+  resetProps(): void;
+  dispose(): void;
+}

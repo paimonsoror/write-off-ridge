@@ -1,0 +1,219 @@
+/**
+ * Every UI screen on mock data.
+ *   ?screen=garage&car=baja_hauler&preset=bouncy_baja|stiff_track|tumbleweed|custom&air_mode=manual|off
+ *     &mods=slot:id,slot:id|<build name>&page=mods
+ *   ?screen=hud&total=55&zone=3&speed=180&air=1.4&heat=0.9&gear=3&rpm=0.9&hit=6.2&muted&live
+ *     &gas=0.7&boost
+ *     &stunt=live|landed|missed|crash&camera=cockpit
+ *   ?screen=post&outcome=finished|wrecked|stranded|retired&total=3.4&car=muscle_gt&best&stunts=5&again
+ *   ?screen=replay&camera=trackside
+ *   ?screen=hud&flash=3
+ */
+import { CAMERA_MODES } from '../src/shared/contract.ts';
+import type {
+  AirControl,
+  CameraMode,
+  DamageState,
+  HudFrame,
+  RunOutcome,
+  RunSummary,
+  StuntEvent,
+  TrackZone,
+  VehicleModelId,
+} from '../src/shared/contract.ts';
+import { stockConfig } from '../src/shared/vehicle-catalog.ts';
+import { BUILDS } from '../src/ui/builds.ts';
+import { createGameUi } from '../src/ui/index.ts';
+import { presetConfig } from '../src/ui/tuning.ts';
+import type { PresetId } from '../src/ui/tuning.ts';
+
+const query = new URLSearchParams(location.search);
+const text = (key: string, fallback: string) => query.get(key) ?? fallback;
+const num = (key: string, fallback: number) => Number(query.get(key) ?? fallback);
+
+const LENGTH = 3400;
+const ZONES: TrackZone[] = [
+  { id: 'run_in', name: 'Run-in', startM: 0, endM: 180 },
+  { id: 'bumps', name: 'Bumps', startM: 180, endM: 900 },
+  { id: 'launch_ramps', name: 'Launch Ramps', startM: 900, endM: 1700 },
+  { id: 'pillar_gauntlet', name: 'Pillar Gauntlet', startM: 1700, endM: 2450 },
+  { id: 'meat_grinder', name: 'The Meat Grinder', startM: 2450, endM: 3250 },
+  { id: 'run_out', name: 'Run-out', startM: 3250, endM: 3400 },
+];
+
+function mockDamage(total: number): DamageState {
+  const mixes: Record<string, number[]> = {
+    wheels: [0.2, 0.08, 0.05, 0.1, 0, 0.57],
+    front: [0.51, 0.06, 0.13, 0.08, 0.05, 0.17],
+    roof: [0.12, 0.1, 0.1, 0.13, 0.4, 0.15],
+  };
+  const [front, rear, left, right, roof, wheels] = mixes[text('mix', 'front')].map((share) => share * total);
+  return {
+    totaledPercent: total,
+    zones: { front, rear, left, right, roof, wheels },
+    isWrecked: total >= 100,
+    steeringPull: total > 50 ? 0.3 : 0,
+    enginePowerFactor: total > 80 ? 0.6 : 1,
+  };
+}
+
+const stunt = (kind: StuntEvent['kind'], label: string, points: number, distanceMeters: number, isLanded = false): StuntEvent => ({
+  kind,
+  label,
+  points,
+  isLanded,
+  startS: 40,
+  endS: 43,
+  distanceMeters,
+});
+const STUNTS: StuntEvent[] = [
+  stunt('crash', 'Tumbled 12 times, drove away', 2450, 1984),
+  stunt('trick', 'Double barrel roll', 1200, 1240, true),
+  stunt('trick', 'Double backflip and barrel roll', 350, 1010),
+  stunt('trick', 'Barrel roll', 300, 940, true),
+  stunt('crash', 'Rolled once', 120, 610),
+];
+const HUD_STUNTS: Record<string, StuntEvent> = { landed: STUNTS[1], missed: STUNTS[2], crash: STUNTS[0] };
+
+const log: unknown[] = [];
+const record = (name: string) => (value?: unknown) => {
+  log.push(value === undefined ? name : [name, value]);
+};
+const ui = createGameUi(document.querySelector<HTMLElement>('#ui')!, {
+  onConfigChange: record('config'),
+  onLaunch: record('launch'),
+  onRestart: record('restart'),
+  onFinishRun: record('finish'),
+  onTweak: record('tweak'),
+  onToggleMute: record('mute'),
+  onCycleCamera() {
+    log.push('camera');
+    camera = CAMERA_MODES[(CAMERA_MODES.findIndex(({ mode }) => mode === camera) + 1) % CAMERA_MODES.length].mode;
+    ui.setCamera(camera);
+  },
+  onWatchReplay: record('replay'),
+  onExitReplay: record('exit replay'),
+});
+let camera = text('camera', 'chase') as CameraMode;
+ui.setMuted(query.has('muted'));
+ui.setCamera(camera);
+Object.assign(window, { __ui: ui, __log: log });
+
+const car = text('car', '86_coupe') as VehicleModelId;
+const screen = text('screen', 'garage');
+
+if (screen === 'garage') {
+  const preset = text('preset', 'stock');
+  const airControl = text('air_mode', 'assist') as AirControl;
+  const named = BUILDS.find(({ label }) => label === text('mods', ''));
+  const mods = named?.mods ?? Object.fromEntries(text('mods', '').split(',').filter(Boolean).map((pair) => pair.split(':')));
+  ui.showGarage(
+    preset === 'custom'
+      ? { ...stockConfig(car), mods, airControl, massKg: 1500, rideHeight: 0.5, tireGrip: 0.9, downforce: 240, chassisDurability: 1.4 }
+      : { ...presetConfig(preset as PresetId, car), mods, airControl },
+  );
+  if (text('page', '') === 'mods') document.querySelector<HTMLElement>('.pages button:last-child')!.click();
+}
+
+if (screen === 'hud') {
+  document.querySelector('#car')!.setAttribute('transform', 'translate(0 -20)');
+  const zone = ZONES[num('zone', 2)];
+  const total = num('total', 5.4);
+  const frame: HudFrame = {
+    speedKmh: num('speed', 142),
+    gear: num('gear', 3),
+    distanceMeters: num('distance', zone.startM + 340),
+    trackLengthMeters: LENGTH,
+    currentZone: zone.name,
+    totaledPercent: total,
+    isFinished: false,
+    isWrecked: total >= 100,
+    rpm01: num('rpm', 0.62),
+    elapsedSeconds: 74.2,
+    isAirborne: query.has('air'),
+    airTimeSeconds: num('air', 0),
+    brakeHeat01: num('heat', 0.1),
+    nitrous01: query.has('gas') ? num('gas', 1) : undefined,
+    isBoosting: query.has('boost'),
+    damage: mockDamage(total),
+    liveStunt: query.get('stunt') === 'live' ? 'Double barrel roll' : null,
+    lastStunt: HUD_STUNTS[text('stunt', '')] ?? null,
+    stuntPoints: query.has('stunt') ? 3420 : 0,
+  };
+  ui.showHud(ZONES, LENGTH);
+  ui.updateHud({ ...frame, totaledPercent: Math.max(0, total - num('hit', 0)), currentZone: ZONES[0].name });
+  ui.updateHud(frame);
+  if (query.has('flash')) ui.flash(text('flash', '3'), 60000);
+  if (query.has('live')) {
+    const start = performance.now();
+    const cost: number[] = [];
+    const tick = (now: number) => {
+      const t = (now - start) / 1000;
+      const before = performance.now();
+      ui.updateHud({
+        ...frame,
+        distanceMeters: (t * 60) % LENGTH,
+        currentZone: ZONES.find((z) => (t * 60) % LENGTH < z.endM)!.name,
+        speedKmh: 170 + Math.sin(t) * 150,
+        rpm01: (t * 0.7) % 1,
+        gear: 1 + (Math.floor(t * 0.7) % 5),
+        elapsedSeconds: t,
+        totaledPercent: Math.min(99, Math.floor(t * 2) * 1.7 + t * 0.2),
+        isAirborne: t % 3 > 1.5,
+        airTimeSeconds: Math.max(0, (t % 3) - 1.5),
+        brakeHeat01: 0.5 + Math.sin(t * 0.8) * 0.5,
+        liveStunt: t % 5 > 2 ? `Barrel roll ${Math.ceil((t % 5) * 2 - 4)}` : null,
+        lastStunt: STUNTS[Math.floor(t / 5) % 3],
+        stuntPoints: Math.floor(t / 5) * 850,
+        nitrous01: 1 - ((t * 0.2) % 1),
+        isBoosting: t % 2 > 1,
+      });
+      cost.push(performance.now() - before);
+      Object.assign(window, { __cost: cost });
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+}
+
+if (screen === 'post') {
+  const outcome = text('outcome', 'finished') as RunOutcome;
+  const total = outcome === 'wrecked' ? 100 : num('total', 27.36);
+  const distance = outcome === 'finished' ? LENGTH : num('distance', 1984.7);
+  const damage = mockDamage(total);
+  const stunts = STUNTS.slice(0, num('stunts', 5));
+  const summary: RunSummary = {
+    outcome,
+    config: stockConfig(car),
+    telemetry: {
+      speedKmh: 0,
+      gear: 0,
+      distanceMeters: distance,
+      trackLengthMeters: LENGTH,
+      currentZone: 'Pillar Gauntlet',
+      totaledPercent: total,
+      isFinished: outcome === 'finished',
+      isWrecked: damage.isWrecked,
+    },
+    damage,
+    elapsedSeconds: 102.34,
+    topSpeedKmh: 213.4,
+    longestAirSeconds: 2.14,
+    previousBestMeters: query.has('best') ? 1620.4 : null,
+    previousBestTotaled: query.has('best') ? 34.2 : null,
+    stunts,
+    stuntPoints: stunts.reduce((sum, { points }) => sum + points, 0),
+    previousBestStuntPoints: query.has('best') ? 2100 : null,
+    canReplay: stunts.length > 0,
+  };
+  ui.showPostRun(summary);
+  if (query.has('again')) {
+    ui.showReplay(STUNTS[0].label);
+    ui.showPostRun(summary);
+  }
+}
+
+if (screen === 'replay') ui.showReplay(STUNTS[0].label);
+
+await document.fonts.ready;
+requestAnimationFrame(() => requestAnimationFrame(() => Object.assign(window, { __ready: true })));

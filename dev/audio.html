@@ -1,0 +1,30 @@
+<!doctype html><html><head><link rel="icon" href="data:,"></head><body><canvas id="c" width="1200" height="640"></canvas>
+<script type="module">
+// Renders engine notes offline and draws their spectra, to check levels and that engines differ.
+import { GameAudio } from '/src/core/audio.ts';
+const wheel = () => ({ isGrounded: true, slip: 0, surface: 'asphalt' });
+const state = (rpm01, throttle, extra) => ({ rpm01, throttle, speedKmh: 0, isAirborne: false, wheels: [wheel(), wheel(), wheel(), wheel()], ...extra });
+const engines = {
+  'van 3cyl': { cylinders: 3, idleRpm: 950, redlineRpm: 7600, loudness: 0.7, rasp: 0.3, burble: 0.1, crackle: 0, whine: 0 },
+  'coupe 4cyl': { cylinders: 4, idleRpm: 850, redlineRpm: 7400, loudness: 0.9, rasp: 0.45, burble: 0.1, crackle: 0, whine: 0 },
+  'muscle V8': { cylinders: 8, idleRpm: 700, redlineRpm: 5800, loudness: 1.15, rasp: 0.5, burble: 0.8, crackle: 0, whine: 0 },
+  'V12': { cylinders: 12, idleRpm: 900, redlineRpm: 8200, loudness: 1.1, rasp: 0.7, burble: 0.05, crackle: 0, whine: 0 },
+  'V8 straight pipe': { cylinders: 8, idleRpm: 700, redlineRpm: 5800, loudness: 1.5, rasp: 1, burble: 1, crackle: 0, whine: 0 },
+};
+const g = document.querySelector('#c').getContext('2d'); g.font = '13px sans-serif';
+const out = []; let row = 0;
+for (const [name, engine] of Object.entries(engines)) for (const [label, rpm01, th] of [['idle', 0.02, 0], ['full', 0.85, 1]]) {
+  const ctx = new OfflineAudioContext(1, 32768, 32768);
+  const a = new GameAudio(false, () => ctx); a.setEngine(engine); a.start(); a.update(state(rpm01, th), true);
+  const d = (await ctx.startRendering()).getChannelData(0).slice(16384);
+  let peak = 0, sum = 0; for (const x of d) { peak = Math.max(peak, Math.abs(x)); sum += x * x; }
+  // 2 Hz bins up to 2 kHz are plenty to see the firing order.
+  const mags = []; for (let k = 5; k < 1000; k++) { let re = 0, im = 0; const w = 2 * Math.PI * k / d.length; for (let i = 0; i < d.length; i += 4) { re += d[i] * Math.cos(w * i); im += d[i] * Math.sin(w * i); } mags.push(Math.hypot(re, im)); }
+  const max = Math.max(...mags); const hz = (mags.indexOf(max) + 5) * 2;
+  const expected = (engine.idleRpm + (engine.redlineRpm - engine.idleRpm) * rpm01) / 120 * engine.cylinders;
+  out.push(`${name} ${label}: rms ${Math.sqrt(sum / d.length).toFixed(3)} peak ${peak.toFixed(2)} loudest ${hz} Hz (firing ${expected.toFixed(0)} Hz)`);
+  g.fillStyle = '#123'; g.fillText(out.at(-1), 10, 16 + row * 62); g.fillStyle = '#c33';
+  mags.forEach((m, i) => g.fillRect(10 + i * 1.17, 60 + row * 62 - m / max * 40, 1.2, m / max * 40)); row++;
+}
+window.__ready = out;
+</script></body></html>

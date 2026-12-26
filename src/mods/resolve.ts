@@ -1,0 +1,227 @@
+import { DAMAGE_ZONES, MOD_SLOTS } from '../shared/contract.ts';
+import type { DamageZone, ModLoadout, ModSlot, Vec3, VehicleConfig } from '../shared/contract.ts';
+import { restHubY, VEHICLE_CATALOG } from '../shared/vehicle-catalog.ts';
+import type { VehicleSpec } from '../shared/vehicle-catalog.ts';
+import { BODY_FIT } from './body-fit.ts';
+import type { BodyFit } from './body-fit.ts';
+import { findMod } from './catalog.ts';
+import { ENGINE_SOUNDS, openSound, reshapeSound } from './engine-sounds.ts';
+import { exhaustOutlets, fitParts, FLARE_DEPTH } from './parts.ts';
+import type { PartChoice } from './parts.ts';
+import type { FittedPart, ResolvedVehicle, RunningLoads, SuspensionEffect, TireEffect } from './types.ts';
+
+/** Least ground clearance any combination can end up with, metres. */
+export const MIN_RIDE_HEIGHT = 0.07;
+/** Share of the car (axles, hubs, brakes) that stays down at wheel height when the body is lifted. */
+const AXLE_SHARE = 0.1;
+/** Rim and tread mass sits near the outside, so a spinning wheel resists almost like a hoop. */
+const SPIN_SHARE = 0.75;
+const WIDEBODY_TRACK = 0.13;
+const WIDEBODY_TIRE = 1.12;
+
+const SAME = { asphalt: 1, ramp: 1, bump: 1, grass: 1, rock: 1, concrete: 1, metal: 1, prop: 1 } as const;
+
+/** Keep only mods that exist, in their own slot. Safe on anything a browser may have saved. */
+export function sanitizeMods(input: unknown): ModLoadout {
+  const out: ModLoadout = {};
+  if (typeof input !== 'object' || input === null) return out;
+  for (const slot of MOD_SLOTS) {
+    if (!Object.hasOwn(input, slot)) continue;
+    const mod = findMod(slot, (input as Record<ModSlot, unknown>)[slot]);
+    if (mod) out[slot] = mod.id;
+  }
+  return out;
+}
+
+/** Weight of a complete wheel of ordinary build, kg. */
+const wheelKg = (radius: number, width: number): number => 620 * radius * radius * width;
+
+interface Stance {
+  radius: number;
+  width: number;
+  track: number;
+  rideHeight: number;
+}
+
+/** Wheel size, track and ride height that fit together on this body. */
+function stanceFor(
+  spec: VehicleSpec,
+  fit: BodyFit,
+  slider: number,
+  tire: TireEffect | null,
+  suspension: SuspensionEffect | null,
+  isWide: boolean,
+): Stance {
+  const isBalloon = tire?.style === 'balloon';
+  const isSlammed = suspension !== null && suspension.rideScale < 1;
+  const radius = (spec.wheelRadius * (tire?.radiusScale ?? 1) + (tire?.radiusAdd ?? 0)) * (suspension?.tireScale ?? 1);
+  const width = spec.wheelWidth * (tire?.widthScale ?? 1) * (isWide ? WIDEBODY_TIRE : 1);
+
+  // Extra width goes outward, so the inner sidewall stays clear of the springs.
+  let track = spec.trackWidth + Math.max(0, width - spec.wheelWidth) + (suspension?.track ?? 0) + (isWide ? WIDEBODY_TRACK : 0);
+  const flare = isWide ? FLARE_DEPTH : 0;
+  if (isBalloon) track = Math.max(track, 2 * (Math.max(fit.front.x, fit.rear.x) + flare + 0.03) + width);
+  else if (isSlammed) track = Math.min(track, 2 * (Math.min(fit.front.x, fit.rear.x) + flare - 0.012) - width);
+
+  // The hub stays where it is on the body while the tyre grows downward.
+  const growth = (radius - spec.wheelRadius) * (isBalloon ? 1.2 : 1);
+  let rideHeight = slider * (suspension?.rideScale ?? 1) + (suspension?.lift ?? 0) + growth;
+  if (tire || suspension) {
+    // Tyres outside the body clear everything. Slammed ones may tuck up under the wing but not through it.
+    const clearance = 2 * radius - spec.halfExtents.y;
+    const { front, rear } = fit;
+    if (!isBalloon && isSlammed) rideHeight = Math.max(rideHeight, clearance - Math.min(front.top, rear.top) + 0.02);
+    else if (!isBalloon && growth > 0) {
+      rideHeight = Math.max(rideHeight, clearance - Math.min(front.y + front.r, rear.y + rear.r) + 0.012);
+    }
+    rideHeight = Math.max(rideHeight, MIN_RIDE_HEIGHT);
+  }
+  return { radius, width, track, rideHeight };
+}
+
+/**
+ * The car as built: sliders plus mods. Pure. With no mods every number comes straight from the
+ * catalogue and the config. `config` should already be inside the slider limits.
+ */
+export function resolveVehicle(config: VehicleConfig): ResolvedVehicle {
+  const stock = VEHICLE_CATALOG[config.modelId];
+  const fit = BODY_FIT[config.modelId];
+  const mods = sanitizeMods(config.mods);
+  const base: VehicleConfig = { ...config };
+  if (config.mods) base.mods = mods;
+
+  const tire = findMod('tires', mods.tires)?.tire ?? null;
+  const suspension = findMod('suspension', mods.suspension)?.suspension ?? null;
+  const exhaust = findMod('exhaust', mods.exhaust)?.exhaust ?? null;
+  const nitrous = findMod('nitrous', mods.nitrous)?.nitrous ?? null;
+  const choice: PartChoice = {
+    aero: findMod('aero', mods.aero)?.aero ?? null,
+    body: findMod('body', mods.body)?.body ?? null,
+    exhaust: exhaust?.style ?? null,
+    nitrous,
+  };
+
+  const stance = stanceFor(stock, fit, config.rideHeight, tire, suspension, choice.body === 'wide');
+  const spec: VehicleSpec = {
+    ...stock,
+    wheelRadius: stance.radius,
+    wheelWidth: stance.width,
+    trackWidth: stance.track,
+    enginePowerKw: stock.enginePowerKw * (exhaust?.power ?? 1),
+  };
+  const parts = fitParts(choice, spec, stance.rideHeight, fit);
+
+  const extraWheelKg = wheelKg(stance.radius, stance.width) * (tire?.density ?? 1) - wheelKg(stock.wheelRadius, stock.wheelWidth);
+  const hubY = restHubY(spec, stance.rideHeight);
+  const hubMoved = hubY - restHubY(stock, config.rideHeight);
+  const bare = {
+    massKg: config.massKg + 4 * extraWheelKg + (suspension?.massKg ?? 0),
+    centerOfMass: blend(
+      { ...stock.centerOfMass, y: stock.centerOfMass.y + AXLE_SHARE * hubMoved },
+      config.massKg,
+      [{ massKg: 4 * extraWheelKg + (suspension?.massKg ?? 0), position: { x: 0, y: hubY, z: 0 } }],
+    ),
+  };
+  const total = addParts(bare, parts, 0);
+  spec.centerOfMass = total.centerOfMass;
+
+  const sound = exhaust ? reshapeSound(ENGINE_SOUNDS[config.modelId], exhaust.sound) : { ...ENGINE_SOUNDS[config.modelId] };
+  return {
+    base,
+    config: {
+      ...base,
+      massKg: total.massKg,
+      suspensionStiffness: config.suspensionStiffness * (tire?.stiffness ?? 1) * (suspension?.stiffness ?? 1),
+      suspensionDamping: config.suspensionDamping * (tire?.damping ?? 1) * (suspension?.damping ?? 1),
+      rideHeight: stance.rideHeight,
+      downforce: config.downforce + total.downforce,
+    },
+    spec,
+    bare,
+    tires: {
+      grip: tire?.grip ?? SAME,
+      slipAngle: tire?.slipAngle ?? 1,
+      rolling: tire?.rolling ?? 1,
+      softDrag: tire?.softDrag ?? 1,
+      gearing: stance.radius / stock.wheelRadius,
+      extraWheelKg,
+      spinMassKg: 4 * SPIN_SHARE * extraWheelKg,
+    },
+    camber: suspension?.camber ?? 0,
+    rollSupport: suspension?.rollSupport ?? 1,
+    parts,
+    sound,
+    soundOpen: openSound(sound),
+    outlets: exhaustOutlets(choice, fit),
+    outletsOpen: exhaustOutlets({ ...choice, exhaust: null }, fit),
+    nitrous: nitrous && {
+      seconds: nitrous.seconds,
+      thrust: nitrous.thrust,
+      ruptureSpeed: nitrous.ruptureSpeed,
+      blastSpeed: nitrous.blastSpeed,
+    },
+    purge: nitrous && {
+      position: { x: fit.purge[0], y: fit.purge[1], z: fit.purge[2] },
+      direction: { x: 0.45, y: 0.89, z: 0.08 },
+    },
+  };
+}
+
+/** The same car standing at a given finished ride height, mods included, instead of a slider setting. */
+export function resolveAtHeight(config: VehicleConfig, rideHeight: number): ResolvedVehicle {
+  const at = (slider: number): ResolvedVehicle => resolveVehicle({ ...config, rideHeight: slider });
+  // Finished height never falls as the slider goes up, so close in on it.
+  let lo = 0;
+  let hi = 2;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    if (at(mid).config.rideHeight < rideHeight) lo = mid;
+    else hi = mid;
+  }
+  return at(hi);
+}
+
+/** Totals for the parts still attached. Bit i of `lostMask` set means `parts[i]` is gone. */
+export function runningLoads(vehicle: ResolvedVehicle, lostMask: number): RunningLoads {
+  return addParts(vehicle.bare, vehicle.parts, lostMask);
+}
+
+function addParts(bare: ResolvedVehicle['bare'], parts: readonly FittedPart[], lostMask: number): RunningLoads {
+  const on = parts.filter((_, i) => (lostMask & (1 << i)) === 0);
+  const centerOfMass = blend(bare.centerOfMass, bare.massKg, on);
+  const armor = Object.fromEntries(DAMAGE_ZONES.map((zone) => [zone, 1])) as Record<DamageZone, number>;
+  let downforce = 0;
+  let moment = 0;
+  let drag = 0;
+  let massKg = bare.massKg;
+  for (const p of on) {
+    massKg += p.massKg;
+    downforce += p.downforce;
+    moment += p.downforce * (p.position.z - centerOfMass.z);
+    drag += p.drag;
+    for (const zone of DAMAGE_ZONES) armor[zone] *= p.armor?.[zone] ?? 1;
+  }
+  return {
+    massKg,
+    centerOfMass,
+    downforce,
+    downforceArm: downforce > 0 ? moment / downforce : 0,
+    drag,
+    armor,
+    hasExhaust: on.some((p) => p.slot === 'exhaust') || !parts.some((p) => p.slot === 'exhaust'),
+  };
+}
+
+function blend(center: Vec3, massKg: number, extras: readonly { massKg: number; position: Vec3 }[]): Vec3 {
+  const out = { ...center };
+  let total = massKg;
+  for (const { massKg: m, position: p } of extras) {
+    if (m === 0) continue;
+    total += m;
+    const k = m / total;
+    out.x += (p.x - out.x) * k;
+    out.y += (p.y - out.y) * k;
+    out.z += (p.z - out.z) * k;
+  }
+  return out;
+}

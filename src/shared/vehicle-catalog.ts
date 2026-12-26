@@ -1,0 +1,238 @@
+import type { VehicleConfig, VehicleModelId, Vec3 } from './contract.ts';
+
+/**
+ * Per-model facts shared by physics (collision box, wheel placement, drivetrain), the car
+ * meshes (which must fit these dimensions) and the garage (names, stats, stock tune).
+ * All names are fictional; silhouettes are generic to their era and body style.
+ */
+export interface VehicleSpec {
+  modelId: VehicleModelId;
+  name: string;
+  /** Body style, shown under the name. */
+  style: string;
+  blurb: string;
+  /** Collision box around the bodywork, excluding wheels. x = half width, y = half height, z = half length. */
+  halfExtents: Vec3;
+  /** Height of the bonnet/waistline as a fraction of body height, for the upper-cabin collider. */
+  beltline: number;
+  wheelRadius: number;
+  wheelWidth: number;
+  /** Distance between front and rear axles. Wheels sit at z = -/+ wheelbase / 2. */
+  wheelbase: number;
+  /** Distance between left and right wheel centres. Wheels sit at x = -/+ trackWidth / 2. */
+  trackWidth: number;
+  /** Centre of mass relative to the chassis-box centre, metres. */
+  centerOfMass: Vec3;
+  enginePowerKw: number;
+  topSpeedKmh: number;
+  gearCount: number;
+  /** Share of drive torque at the front axle: 0 = RWD, 1 = FWD. */
+  frontDriveShare: number;
+  /** Default paint, sRGB hex. */
+  paint: number;
+  stock: VehicleConfig;
+}
+
+export const VEHICLE_CATALOG: Readonly<Record<VehicleModelId, VehicleSpec>> = {
+  '86_coupe': {
+    modelId: '86_coupe',
+    name: 'Kestrel 1600',
+    style: '80s boxy coupe',
+    blurb: 'Light, honest and easy to place. Folds like a lawn chair.',
+    halfExtents: { x: 0.82, y: 0.56, z: 2.08 },
+    beltline: 0.56,
+    wheelRadius: 0.3,
+    wheelWidth: 0.2,
+    wheelbase: 2.4,
+    trackWidth: 1.42,
+    centerOfMass: { x: 0, y: -0.24, z: -0.08 },
+    enginePowerKw: 118,
+    topSpeedKmh: 205,
+    gearCount: 5,
+    frontDriveShare: 0,
+    paint: 0xf2f0e6,
+    stock: {
+      modelId: '86_coupe',
+      massKg: 980,
+      suspensionStiffness: 38,
+      suspensionDamping: 7,
+      rideHeight: 0.24,
+      tireGrip: 1.45,
+      downforce: 60,
+      chassisDurability: 0.85,
+      crashBounce: 0.4,
+      airControl: 'assist',
+    },
+  },
+  v12_wedge: {
+    modelId: 'v12_wedge',
+    name: 'Stiletto V12',
+    style: '70s wedge supercar',
+    blurb: 'Knee-high and very fast. The nose finds every bump first.',
+    halfExtents: { x: 0.98, y: 0.44, z: 2.12 },
+    beltline: 0.52,
+    wheelRadius: 0.33,
+    wheelWidth: 0.3,
+    wheelbase: 2.5,
+    trackWidth: 1.62,
+    centerOfMass: { x: 0, y: -0.2, z: 0.18 },
+    enginePowerKw: 335,
+    topSpeedKmh: 295,
+    gearCount: 5,
+    frontDriveShare: 0,
+    paint: 0xf5b700,
+    stock: {
+      modelId: 'v12_wedge',
+      massKg: 1490,
+      suspensionStiffness: 62,
+      suspensionDamping: 10,
+      rideHeight: 0.17,
+      tireGrip: 1.9,
+      downforce: 190,
+      chassisDurability: 0.9,
+      crashBounce: 0.4,
+      airControl: 'assist',
+    },
+  },
+  muscle_gt: {
+    modelId: 'muscle_gt',
+    name: 'Bulwark 427',
+    style: 'Heavy muscle car',
+    blurb: 'All torque and front bumper. Shrugs off hits, argues with corners.',
+    halfExtents: { x: 0.98, y: 0.58, z: 2.42 },
+    beltline: 0.58,
+    wheelRadius: 0.35,
+    wheelWidth: 0.27,
+    wheelbase: 2.78,
+    trackWidth: 1.6,
+    centerOfMass: { x: 0, y: -0.24, z: -0.16 },
+    enginePowerKw: 320,
+    topSpeedKmh: 250,
+    gearCount: 4,
+    frontDriveShare: 0,
+    paint: 0xc8281e,
+    stock: {
+      modelId: 'muscle_gt',
+      massKg: 1780,
+      suspensionStiffness: 40,
+      suspensionDamping: 6.5,
+      rideHeight: 0.26,
+      tireGrip: 1.4,
+      downforce: 70,
+      chassisDurability: 1.3,
+      crashBounce: 0.35,
+      airControl: 'assist',
+    },
+  },
+  hyper_halo: {
+    modelId: 'hyper_halo',
+    name: 'Halo RS-1',
+    style: 'Modern hypercar',
+    blurb: 'Glued down and absurdly quick. One wrong ramp costs a fortune.',
+    halfExtents: { x: 1.0, y: 0.47, z: 2.28 },
+    beltline: 0.54,
+    wheelRadius: 0.35,
+    wheelWidth: 0.32,
+    wheelbase: 2.7,
+    trackWidth: 1.68,
+    centerOfMass: { x: 0, y: -0.23, z: 0.14 },
+    enginePowerKw: 760,
+    topSpeedKmh: 350,
+    gearCount: 7,
+    frontDriveShare: 0.35,
+    paint: 0x1f8fff,
+    stock: {
+      modelId: 'hyper_halo',
+      massKg: 1420,
+      suspensionStiffness: 74,
+      suspensionDamping: 13,
+      rideHeight: 0.16,
+      tireGrip: 2.35,
+      downforce: 340,
+      chassisDurability: 0.75,
+      crashBounce: 0.45,
+      airControl: 'assist',
+    },
+  },
+  baja_hauler: {
+    modelId: 'baja_hauler',
+    name: 'Dune Hauler',
+    style: 'Long-travel desert truck',
+    blurb: 'Built to land. Leans like a ferry and stops like one too.',
+    halfExtents: { x: 1.0, y: 0.72, z: 2.5 },
+    beltline: 0.52,
+    wheelRadius: 0.47,
+    wheelWidth: 0.34,
+    wheelbase: 3.05,
+    trackWidth: 1.78,
+    centerOfMass: { x: 0, y: -0.36, z: -0.05 },
+    enginePowerKw: 340,
+    topSpeedKmh: 205,
+    gearCount: 5,
+    frontDriveShare: 0.4,
+    paint: 0xff6a13,
+    stock: {
+      modelId: 'baja_hauler',
+      massKg: 2150,
+      suspensionStiffness: 26,
+      suspensionDamping: 5.5,
+      rideHeight: 0.58,
+      tireGrip: 1.35,
+      downforce: 20,
+      chassisDurability: 1.55,
+      crashBounce: 0.5,
+      airControl: 'assist',
+    },
+  },
+  micro_van: {
+    modelId: 'micro_van',
+    name: 'Breadbox 660',
+    style: 'Micro delivery van',
+    blurb: 'Tall, narrow and slow to start. You are the crumple zone.',
+    halfExtents: { x: 0.72, y: 0.82, z: 1.62 },
+    beltline: 0.5,
+    wheelRadius: 0.27,
+    wheelWidth: 0.17,
+    wheelbase: 1.95,
+    trackWidth: 1.28,
+    centerOfMass: { x: 0, y: -0.46, z: -0.06 },
+    enginePowerKw: 62,
+    topSpeedKmh: 165,
+    gearCount: 5,
+    frontDriveShare: 0,
+    paint: 0x7fd1c0,
+    stock: {
+      modelId: 'micro_van',
+      massKg: 860,
+      suspensionStiffness: 32,
+      suspensionDamping: 6,
+      rideHeight: 0.25,
+      tireGrip: 1.3,
+      downforce: 10,
+      chassisDurability: 0.7,
+      crashBounce: 0.6,
+      airControl: 'assist',
+    },
+  },
+};
+
+export const VEHICLE_ORDER: readonly VehicleModelId[] = [
+  '86_coupe',
+  'v12_wedge',
+  'muscle_gt',
+  'hyper_halo',
+  'baja_hauler',
+  'micro_van',
+];
+
+export function stockConfig(modelId: VehicleModelId): VehicleConfig {
+  return { ...VEHICLE_CATALOG[modelId].stock };
+}
+
+/**
+ * Hub height in chassis space when the car sits level at its configured ride height.
+ * Physics settles here; the garage and mesh code can use it before physics runs.
+ */
+export function restHubY(spec: VehicleSpec, rideHeight: number): number {
+  return -(spec.halfExtents.y + rideHeight) + spec.wheelRadius;
+}

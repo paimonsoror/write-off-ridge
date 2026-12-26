@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>UI dev page</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #6cb8f0; }
+      #scene { position: fixed; inset: 0; width: 100%; height: 100%; }
+    </style>
+  </head>
+  <body>
+    <!-- Stand-in for the game world: bright sky, ochre cliffs, pale road, a white ramp. -->
+    <svg id="scene" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#2f86d6" /><stop offset=".55" stop-color="#cfeaff" /></linearGradient>
+      </defs>
+      <path fill="url(#sky)" d="M0 0h1600v900H0z" />
+      <path fill="#d99a4e" d="M0 210l180-60 150 90 120-20 150 180-90 500H0z" />
+      <path fill="#c07f38" d="M0 380l210-70 230 130-60 460H0z" />
+      <path fill="#e3ab5f" d="M1600 160l-210 60-150 110-170 100 60 470h470z" />
+      <path fill="#7fae4a" d="M380 470h820l400 160v270H0V640z" />
+      <path fill="#8d9296" d="M690 440h230l430 460H280z" />
+      <path fill="#fff" d="M800 440h8l16 460h-40zM900 560l190-30 40 110-190 10z" />
+      <g id="car">
+        <path fill="#c8281e" stroke="#5c0f0a" stroke-width="4" d="M690 690l24-70h172l24 70v80H690z" />
+        <path fill="#1b2730" d="M724 632h152l14 46H710z" />
+        <path fill="#111" d="M700 762h44v34h-44zM856 762h44v34h-44z" />
+      </g>
+    </svg>
+    <div id="ui"></div>
+    <script type="module" src="./ui.ts"></script>
+  </body>
+</html>

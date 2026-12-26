@@ -1,0 +1,1808 @@
+@import 'tailwindcss';
+
+/* Latin subsets only. Overpass is drawn from highway lettering; the pen is the adjuster's. */
+@font-face {
+  font-family: 'Overpass';
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/overpass/files/overpass-latin-wght-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Adjuster Pen';
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/covered-by-your-grace/files/covered-by-your-grace-latin-400-normal.woff2') format('woff2');
+}
+
+@theme {
+  --font-sign: 'Overpass', 'Arial Narrow', Arial, sans-serif;
+  --font-pen: 'Adjuster Pen', 'Segoe Print', cursive;
+
+  /* Road signs: guide green for information, yellow for hazards and the main action. */
+  --color-guide: #00634a;
+  --color-guide-deep: #004534;
+  --color-warn: #ffc629;
+  --color-stop: #b3122a;
+  /* Recreation-sign brown: on real roads it points to attractions, here to stunts. */
+  --color-scenic: #66401f;
+  /* Motorist-services blue: fuel, and here the other kind of gas. */
+  --color-service: #00539b;
+
+  /* The form: green print on the garage copy, the same print on the pink claim copy. */
+  --color-print: #0a3d30;
+  --color-copy: #d3e6d6;
+  --color-copy-tint: #b9d5bf;
+  --color-pink: #f8d3d9;
+  --color-pink-tint: #eeb6c0;
+  --color-pen: #1c3fa8;
+}
+
+.wo-ui {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  font-family: var(--font-sign);
+  /* Everything below is sized in em, so the whole interface scales from this one line. */
+  font-size: clamp(13px, min(8.6px + 0.52vw, 7.2px + 1.09vh), 26px);
+  line-height: 1.25;
+  font-weight: 500;
+  color: var(--color-print);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+
+  .screen {
+    position: absolute;
+    inset: 0;
+  }
+  button,
+  input,
+  .paper {
+    pointer-events: auto;
+  }
+  button {
+    cursor: pointer;
+  }
+  [hidden] {
+    display: none !important;
+  }
+  small {
+    font-size: 0.72em;
+  }
+  :focus-visible {
+    outline: 0.2em solid var(--color-pen);
+    outline-offset: 0.15em;
+  }
+
+  kbd {
+    display: inline-block;
+    min-width: 1.7em;
+    padding: 0.22em 0.4em 0.1em;
+    font: inherit;
+    font-size: 0.82em;
+    font-weight: 700;
+    line-height: 1.2;
+    text-align: center;
+    color: #000;
+    background: #fff;
+    border: 1px solid #000;
+    border-bottom-width: 0.2em;
+    border-radius: 0.3em;
+  }
+
+  /* ---------------------------------------------------------------- signs */
+
+  .sign {
+    border-radius: 0.6em;
+    box-shadow: 0 0.15em 0.5em rgb(0 0 0 / 0.35);
+  }
+  .guide {
+    color: #fff;
+    background: var(--color-guide);
+    outline: 0.14em solid #fff;
+    outline-offset: -0.32em;
+  }
+  .scenic {
+    color: #fff;
+    background: var(--color-scenic);
+    outline: 0.14em solid #fff;
+    outline-offset: -0.32em;
+  }
+  .warn {
+    color: #000;
+    background: var(--color-warn);
+    outline: 0.14em solid #000;
+    outline-offset: -0.32em;
+  }
+
+  .act {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6em;
+    padding: 0.62em 0.95em 0.5em;
+    font-weight: 800;
+    line-height: 1.2;
+    color: #000;
+    border: 0.14em solid #000;
+    border-radius: 0.5em;
+    transition:
+      background-color 90ms,
+      transform 90ms;
+  }
+  .act:active {
+    transform: translateY(0.1em);
+  }
+  .act-plain {
+    background: #fff;
+  }
+  .act-plain:hover {
+    background: #dfe9e4;
+  }
+  .act-primary {
+    background: var(--color-warn);
+    font-size: 1.25em;
+    font-weight: 900;
+  }
+  .act-primary:hover {
+    background: #ffd65f;
+  }
+
+  /* ---------------------------------------------------------------- paper */
+
+  .paper {
+    background: var(--color-copy);
+  }
+  h1 {
+    font-weight: 900;
+    letter-spacing: -0.02em;
+    line-height: 1;
+  }
+
+  .garage {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .sheet {
+    grid-row: 1 / 3;
+    width: 29.4em;
+    /* Paper grows into tall windows instead of spreading out. */
+    font-size: clamp(1em, min(2.05vh, 1.16vw), 1.35em);
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+    padding: 0.85em 1.3em 0.55em;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-guide) transparent;
+  }
+  .sheet-head {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    column-gap: 0.8em;
+    h1 {
+      font-size: 1.9em;
+    }
+    p {
+      margin-top: 0.1em;
+    }
+    .tick {
+      justify-self: end;
+      font-size: 0.94em;
+    }
+  }
+  /* Page one of two: the open page is part of the sheet, the other a slip of paper behind it. */
+  .pages {
+    display: flex;
+    gap: 0.3em;
+    align-self: end;
+    button {
+      position: relative;
+      padding: 0.42em 0.75em 0.24em;
+      font-weight: 700;
+      line-height: 1.2;
+      background: var(--color-copy-tint);
+      border: 0.1em solid var(--color-print);
+    }
+    button:hover {
+      background: #fff;
+    }
+    button[aria-pressed='true'] {
+      font-weight: 900;
+      color: #fff;
+      background: var(--color-guide);
+    }
+  }
+  .pen-count {
+    margin-left: 0.45em;
+    padding: 0.18em 0.35em 0;
+    font-size: 0.86em;
+    font-weight: 900;
+    color: var(--color-pen);
+    background: #fff;
+  }
+  .pen-count:empty {
+    display: none;
+  }
+
+  .setup-page,
+  .mods-page {
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.5em;
+  }
+  .mods-page {
+    max-height: 47em;
+    h2 {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      font-weight: 800;
+      font-size: 1.05em;
+      border-bottom: 0.14em solid var(--color-print);
+    }
+    h2 span {
+      font-size: 0.86em;
+      font-weight: 500;
+    }
+  }
+  .builds {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    justify-content: space-between;
+    gap: 0.2em 0.6em;
+    font-size: 0.94em;
+  }
+  .slot {
+    display: grid;
+    grid-template-columns: 6.3em 1fr;
+    align-items: baseline;
+    row-gap: 0.18em;
+    legend {
+      float: left;
+      font-weight: 800;
+      font-size: 1.05em;
+    }
+    .note {
+      grid-column: 2;
+      text-align: right;
+    }
+  }
+  .slot-options {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.32em 0.3em;
+    label {
+      position: relative;
+      padding: 0.3em 0.55em 0.12em;
+      font-size: 0.94em;
+      font-weight: 700;
+      line-height: 1.2;
+      white-space: nowrap;
+      background: #fff;
+      cursor: pointer;
+      pointer-events: auto;
+    }
+    label:hover {
+      background: #ffe28a;
+    }
+    label:has(:checked) {
+      z-index: 1;
+      color: var(--color-pen);
+    }
+    /* Circled in pen, as the form asks. */
+    label:has(:checked)::after {
+      content: '';
+      position: absolute;
+      inset: -0.16em -0.22em -0.2em -0.26em;
+      border: 0.17em solid var(--color-pen);
+      border-radius: 48% 52% 55% 45% / 62% 50% 58% 46%;
+      transform: rotate(-1.6deg);
+      pointer-events: none;
+    }
+    .slot:nth-child(odd) & label:has(:checked)::after {
+      transform: rotate(1.3deg) scaleX(-1);
+    }
+    label:has(:focus-visible) {
+      outline: 0.2em solid var(--color-print);
+      outline-offset: 0.2em;
+    }
+    input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      opacity: 0;
+      cursor: pointer;
+    }
+  }
+
+  .ticks {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.2em 0.4em;
+    font-size: 0.94em;
+  }
+  .tick {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    padding: 0.15em 0;
+    font-weight: 700;
+  }
+  .tick-box {
+    position: relative;
+    width: 1.25em;
+    height: 1.25em;
+    margin-top: -0.15em;
+    background: #fff;
+    border: 0.1em solid var(--color-print);
+  }
+  .tick:not(.is-static):hover .tick-box {
+    background: var(--color-warn);
+  }
+  .tick[aria-pressed='true'],
+  .tick.is-ticked {
+    font-weight: 900;
+  }
+  /* A pen cross, slightly outside the box as people actually draw them. */
+  .tick[aria-pressed='true'] .tick-box::before,
+  .tick[aria-pressed='true'] .tick-box::after,
+  .tick.is-ticked .tick-box::before,
+  .tick.is-ticked .tick-box::after {
+    content: '';
+    position: absolute;
+    left: -0.2em;
+    top: calc(50% - 0.1em);
+    width: 1.5em;
+    height: 0.2em;
+    border-radius: 0.1em;
+    background: var(--color-pen);
+    transform: rotate(42deg);
+  }
+  .tick[aria-pressed='true'] .tick-box::after,
+  .tick.is-ticked .tick-box::after {
+    transform: rotate(-51deg);
+  }
+
+  .tunables {
+    flex: 1 0 auto;
+    max-height: 42em;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.22em;
+  }
+  .tunable {
+    display: grid;
+    grid-template-columns: 1fr auto 6.6em;
+    align-items: center;
+    column-gap: 0.7em;
+    label {
+      font-weight: 800;
+      font-size: 1.05em;
+    }
+  }
+  .was-stock {
+    font-size: 0.86em;
+    visibility: hidden;
+  }
+  .is-changed .was-stock {
+    visibility: visible;
+  }
+  .entry {
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-end;
+    gap: 0.25em;
+    padding: 0.16em 0.45em 0;
+    font-weight: 800;
+    font-size: 1.05em;
+    line-height: 1.2;
+    color: #000;
+    background: #fff;
+    small {
+      width: 3em;
+      font-size: 0.82em;
+      font-weight: 600;
+      color: var(--color-print);
+    }
+  }
+  .is-changed .entry {
+    color: var(--color-pen);
+  }
+  .note {
+    grid-column: 1 / -1;
+    font-size: 0.9em;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+
+  /* --now, --stock, --from and --span are 0..1 along the range. */
+  .slider {
+    --thumb: 0.95em;
+    --run: (100% - var(--thumb));
+    position: relative;
+    grid-column: 1 / -1;
+    height: 1.2em;
+  }
+  .slider::before {
+    content: '';
+    position: absolute;
+    inset: calc(50% - 0.14em) 0;
+    background: #fff;
+    border: 1px solid var(--color-print);
+  }
+  .slider-change {
+    position: absolute;
+    top: calc(50% - 0.14em);
+    height: 0.28em;
+    left: calc(var(--thumb) / 2 + var(--from) * var(--run));
+    width: calc(var(--span) * var(--run));
+    background: var(--color-pen);
+  }
+  .slider-stock {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--thumb) / 2 + var(--stock) * var(--run) - 0.08em);
+    width: 0.16em;
+    background: var(--color-print);
+  }
+  .slider input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    margin: 0;
+    appearance: none;
+    background: none;
+    cursor: ew-resize;
+    border-radius: 0.2em;
+  }
+  .slider input::-webkit-slider-thumb {
+    appearance: none;
+    width: var(--thumb);
+    height: 1.05em;
+    background: var(--color-guide);
+    border: 0.13em solid #fff;
+    border-radius: 0.25em;
+    box-shadow: 0 0 0 1px var(--color-print);
+  }
+  .slider input::-moz-range-thumb {
+    box-sizing: border-box;
+    width: var(--thumb);
+    height: 1.05em;
+    background: var(--color-guide);
+    border: 0.13em solid #fff;
+    border-radius: 0.25em;
+    box-shadow: 0 0 0 1px var(--color-print);
+  }
+  .is-changed .slider input::-webkit-slider-thumb {
+    background: var(--color-pen);
+  }
+  .is-changed .slider input::-moz-range-thumb {
+    background: var(--color-pen);
+  }
+
+  .air-choice {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 1em;
+    align-items: center;
+    legend {
+      float: left;
+      font-weight: 800;
+      font-size: 1.05em;
+    }
+    .note {
+      grid-column: 1 / -1;
+    }
+  }
+  .air-options {
+    display: flex;
+    justify-content: space-between;
+    label {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35em;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    label:has(:checked) {
+      font-weight: 900;
+    }
+    input {
+      appearance: none;
+      width: 1.15em;
+      height: 1.15em;
+      margin: -0.15em 0 0;
+      background: #fff;
+      border: 0.1em solid var(--color-print);
+      border-radius: 50%;
+      cursor: pointer;
+    }
+    input:hover {
+      background: var(--color-warn);
+    }
+    input:checked {
+      background: radial-gradient(var(--color-pen) 48%, #fff 56%);
+    }
+  }
+
+  .handling {
+    padding-top: 0.35em;
+    h2 {
+      font-weight: 800;
+      font-size: 1.05em;
+    }
+    dl {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0 1.3em;
+      margin-top: 0.1em;
+    }
+  }
+  .meter {
+    display: grid;
+    grid-template-columns: 7.3em 1fr;
+    align-items: center;
+    font-size: 0.93em;
+    dd {
+      display: grid;
+      grid-template-columns: 1fr 1.9em;
+      align-items: center;
+      gap: 0.3em;
+      font-weight: 700;
+      text-align: right;
+    }
+  }
+  .meter-bar {
+    position: relative;
+    height: 0.6em;
+    margin-top: -0.2em;
+    background: #fff;
+  }
+  .meter-fill {
+    position: absolute;
+    inset: 0;
+    background: var(--color-guide);
+    transform: scaleX(var(--now));
+    transform-origin: 0 50%;
+    transition: transform 120ms ease-out;
+  }
+  .meter-stock {
+    position: absolute;
+    top: -0.15em;
+    bottom: -0.15em;
+    left: calc(var(--stock) * 100% - 0.08em);
+    width: 0.16em;
+    background: var(--color-print);
+    outline: 1px solid var(--color-copy);
+  }
+
+  .car-sign {
+    align-self: start;
+    justify-self: end;
+    max-width: 25em;
+    margin: 1em;
+    padding: 1.05em 1.3em 0.9em;
+    h2 {
+      font-size: 1.9em;
+      font-weight: 800;
+      line-height: 1.05;
+    }
+    p {
+      line-height: 1.3;
+      text-wrap: pretty;
+    }
+  }
+  .car-sign-style {
+    margin-bottom: 0.4em;
+    font-weight: 700;
+  }
+  .car-sign-facts {
+    margin-top: 0.4em;
+    font-weight: 700;
+  }
+
+  .dock {
+    container-type: inline-size;
+    grid-column: 2;
+    padding: 0.9em 1em 0.9em 0;
+  }
+  .cars {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0.45em;
+  }
+  .car-card {
+    display: grid;
+    align-content: start;
+    justify-items: start;
+    padding: 0.5em 0.5em 0.35em;
+    text-align: left;
+    line-height: 1.2;
+    background: #fff;
+    border: 0.16em solid transparent;
+    transition: background-color 90ms;
+    .silhouette {
+      width: 100%;
+      height: 2.9em;
+      margin-bottom: 0.3em;
+    }
+    strong {
+      font-weight: 800;
+      font-size: 1.05em;
+      white-space: nowrap;
+    }
+  }
+  .car-card:hover {
+    background: #eef5ef;
+  }
+  .car-card[aria-pressed='true'] {
+    color: #fff;
+    background: var(--color-guide);
+    outline: 0.14em solid #fff;
+    outline-offset: -0.3em;
+    border-radius: 0.5em;
+  }
+  .car-card[aria-pressed='true']:focus-visible {
+    outline-color: var(--color-warn);
+  }
+  .car-style {
+    min-height: 2.4em;
+    font-size: 0.86em;
+  }
+  .car-stats {
+    display: flex;
+    gap: 0.55em;
+    margin-top: 0.15em;
+    font-size: 0.85em;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .dock-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1em;
+    margin-top: 0.8em;
+  }
+  .key-lines {
+    min-width: 0;
+    display: grid;
+    gap: 0.45em;
+  }
+  .keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4em 0.85em;
+    li {
+      display: flex;
+      align-items: center;
+      gap: 0.18em;
+    }
+    span {
+      margin-left: 0.25em;
+      padding-top: 0.15em;
+      font-size: 0.93em;
+    }
+  }
+  .launch {
+    flex: none;
+    min-width: 8.5em;
+    padding: 0.6em 1em 0.48em;
+    font-size: 1.6em;
+    kbd {
+      font-size: 0.5em;
+    }
+  }
+
+  @container (max-width: 53em) {
+    .is-extra {
+      display: none !important;
+    }
+    .keys {
+      column-gap: 0.7em;
+    }
+    .launch {
+      min-width: 0;
+      padding-inline: 0.8em;
+    }
+    .cars {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .car-card {
+      grid-template-columns: 1fr 4.6em;
+      padding: 0.45em 0.6em 0.3em;
+      .silhouette {
+        grid-area: 1 / 2;
+        height: 1.9em;
+        margin: 0 0 0.12em;
+      }
+      strong {
+        align-self: end;
+      }
+    }
+    .car-style {
+      min-height: 0;
+      grid-column: 1 / -1;
+    }
+    .car-stats {
+      grid-column: 1 / -1;
+    }
+  }
+
+  /* ---------------------------------------------------------------- HUD */
+
+  /* Fixed-size islands: a changed digit never lays out anything outside its own sign. */
+  .plate,
+  .zone-plaque,
+  .dial,
+  .dial-speed,
+  .gear {
+    contain: layout style;
+  }
+
+  .hud-controls {
+    position: absolute;
+    top: 0.9em;
+    left: 0.9em;
+    display: flex;
+    gap: 0.4em;
+  }
+  .act-icon {
+    padding: 0.4em 0.55em;
+    svg {
+      width: 1.6em;
+      height: 1.6em;
+    }
+  }
+  .camera {
+    position: relative;
+    display: grid;
+  }
+  .camera-tag {
+    position: absolute;
+    top: calc(100% + 0.4em);
+    right: 0;
+    padding: 0.32em 0.6em 0.16em;
+    font-weight: 800;
+    white-space: nowrap;
+    color: #fff;
+    background: #000;
+    border-radius: 0.3em;
+    opacity: 0;
+  }
+  .icon-line {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.4;
+    stroke-linecap: round;
+  }
+  .act-icon[aria-pressed='true'] .when-on,
+  .act-icon[aria-pressed='false'] .when-off {
+    display: none;
+  }
+  .act-icon[aria-pressed='true'] {
+    color: #fff;
+    background: var(--color-stop);
+  }
+
+  .hud-top {
+    position: absolute;
+    top: 0.9em;
+    left: 0;
+    right: 0;
+    /* Leaves room for the controls on the left, and keeps the sign centred. */
+    width: min(36em, 100% - 52em);
+    margin: 0 auto;
+  }
+  .progress {
+    contain: layout paint style;
+    padding: 0.75em 1.1em 0.95em;
+  }
+  .progress-text {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: baseline;
+    font-weight: 600;
+    b {
+      font-size: 1.3em;
+      font-weight: 800;
+      line-height: 1.1;
+    }
+    span:last-child {
+      text-align: right;
+    }
+  }
+  .progress-bar {
+    position: relative;
+    height: 0.75em;
+    margin-top: 0.15em;
+    background: var(--color-guide-deep);
+  }
+  .zone-strip,
+  .progress-fill,
+  .progress-marker {
+    position: absolute;
+    inset: 0;
+  }
+  .zone-strip i {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+  }
+  .zone-strip i.is-current {
+    background: #3f9b7f;
+  }
+  .zone-strip i:not(:first-child)::before {
+    content: '';
+    position: absolute;
+    z-index: 1;
+    top: -0.2em;
+    bottom: -0.2em;
+    left: -0.09em;
+    width: 0.18em;
+    background: #fff;
+  }
+  .progress-fill {
+    background: #fff;
+    inset: 0.18em 0;
+    transform-origin: 0 50%;
+    transform: scaleX(0);
+    will-change: transform;
+  }
+  .progress-marker {
+    will-change: transform;
+  }
+  .progress-marker::before {
+    content: '';
+    position: absolute;
+    top: -0.32em;
+    left: -0.35em;
+    width: 0.7em;
+    height: 1.4em;
+    background: var(--color-warn);
+    border: 0.14em solid #000;
+    border-radius: 0.2em;
+  }
+
+  /* The Totaled sign hangs from the guide sign, and stops hanging straight as the car gives up. */
+  .hanger {
+    position: relative;
+    width: 15em;
+    margin: 0 auto;
+    padding-top: 0.55em;
+  }
+  .link {
+    position: absolute;
+    top: -0.2em;
+    left: 1.6em;
+    width: 0.32em;
+    height: 1.2em;
+    background: #2a3431;
+    border-radius: 0.1em;
+  }
+  .link + .link {
+    left: auto;
+    right: 1.6em;
+  }
+  .plate-swing {
+    transform-origin: 1.7em 0;
+    will-change: transform;
+  }
+  .plate {
+    display: grid;
+    justify-items: center;
+    padding: 0.55em 0.6em 0.2em;
+    line-height: 1;
+    color: #000;
+    background: #fff;
+    border-radius: 0.6em;
+    outline: 0.14em solid #000;
+    outline-offset: -0.32em;
+    box-shadow: 0 0.15em 0.5em rgb(0 0 0 / 0.35);
+    transform-origin: 1.7em 0;
+    transition: transform 700ms cubic-bezier(0.3, 1.9, 0.5, 1);
+  }
+  .plate-label {
+    font-weight: 700;
+  }
+  .plate-figure {
+    font-size: 3.3em;
+    font-weight: 900;
+    letter-spacing: -0.02em;
+    small {
+      font-size: 0.55em;
+    }
+  }
+  .hanger[data-state='clean'] .plate {
+    color: var(--color-guide);
+    outline-color: var(--color-guide);
+  }
+  .hanger[data-state='pulling'] .plate {
+    background: var(--color-warn);
+    transform: rotate(1.2deg);
+  }
+  .hanger[data-state='severe'] .plate {
+    color: #fff;
+    background: var(--color-stop);
+    outline-color: #fff;
+    transform: rotate(6deg);
+  }
+  .hanger[data-state='severe'] .link + .link {
+    height: 0.55em;
+    transform: rotate(24deg);
+  }
+  .hit {
+    position: absolute;
+    left: calc(100% + 0.5em);
+    top: 0.95em;
+    padding: 0.28em 0.45em 0.1em;
+    font-size: 1.6em;
+    font-weight: 900;
+    line-height: 1.1;
+    color: #fff;
+    background: var(--color-stop);
+    border-radius: 0.25em;
+    opacity: 0;
+    transition: opacity 250ms;
+  }
+  .hit.is-on {
+    opacity: 1;
+    transition: none;
+  }
+
+  /* Top right: open sky in most views, clear of the car and the road ahead. */
+  .stunts {
+    position: absolute;
+    top: 0.9em;
+    right: 0.9em;
+    display: grid;
+    justify-items: end;
+    gap: 0.5em;
+  }
+  .stunt-total {
+    padding: 0.75em 1em 0.55em;
+    line-height: 1.1;
+    font-weight: 600;
+    visibility: hidden;
+    transform-origin: 100% 50%;
+    b {
+      margin-left: 0.2em;
+      font-size: 1.2em;
+      font-weight: 900;
+      line-height: 0.9;
+    }
+  }
+  .stunt-total.is-on {
+    visibility: visible;
+  }
+  .stunt-call {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: baseline;
+    column-gap: 1.2em;
+    min-width: 13em;
+    max-width: 19em;
+    padding: 0.85em 1.2em 0.5em;
+    line-height: 1.1;
+    font-weight: 700;
+    color: #fff;
+    background: var(--color-scenic);
+    outline: 0.14em solid #fff;
+    outline-offset: -0.32em;
+    transform-origin: 100% 0;
+    contain: layout style;
+    opacity: 0;
+    transition: opacity 250ms;
+  }
+  .stunt-call.is-on {
+    opacity: 1;
+    transition: none;
+  }
+  .stunt-label {
+    grid-column: 1 / -1;
+    font-size: 1.45em;
+    font-weight: 900;
+  }
+  .stunt-score {
+    font-size: 1.9em;
+    font-weight: 900;
+    line-height: 1.15;
+  }
+  .stunt-call[data-state='live'] .stunt-score {
+    display: none;
+  }
+  .stunt-call[data-state='live'],
+  .stunt-call[data-state='missed'] {
+    color: var(--color-scenic);
+    background: #fff;
+    outline-color: var(--color-scenic);
+  }
+  .stunt-call[data-state='crash'] {
+    background: var(--color-stop);
+  }
+
+  .zone-call {
+    position: absolute;
+    left: 1.3em;
+    bottom: 1.3em;
+    display: flex;
+    align-items: center;
+  }
+  .diamond {
+    position: relative;
+    z-index: 1;
+    width: 6.4em;
+    height: 6.4em;
+    flex: none;
+    display: grid;
+    place-items: center;
+    svg {
+      position: relative;
+      width: 3.5em;
+      height: 3.5em;
+    }
+  }
+  .diamond::before {
+    content: '';
+    position: absolute;
+    inset: 0.94em;
+    background: var(--color-warn);
+    border-radius: 0.5em;
+    outline: 0.14em solid #000;
+    outline-offset: -0.3em;
+    box-shadow: 0 0 0.5em rgb(0 0 0 / 0.35);
+    transform: rotate(45deg);
+  }
+  .zone-plaque {
+    display: grid;
+    margin-left: -1.6em;
+    padding: 0.7em 1.1em 0.5em 2.3em;
+    b {
+      font-size: 1.65em;
+      font-weight: 900;
+      line-height: 1.1;
+    }
+    span {
+      font-weight: 600;
+    }
+  }
+
+  .cluster {
+    position: absolute;
+    right: 1em;
+    bottom: 1em;
+    display: grid;
+    justify-items: end;
+    gap: 0.6em;
+  }
+  .notices {
+    display: grid;
+    justify-items: end;
+    gap: 0.4em;
+  }
+  .notice {
+    display: none;
+    align-items: center;
+    gap: 0.7em;
+    padding: 0.7em 0.95em 0.52em;
+    line-height: 1.1;
+    b {
+      font-weight: 800;
+    }
+  }
+  /* The dashboard has its own gauges, so the dial steps back to a corner read-out. */
+  .hud[data-camera='cockpit'] .dial {
+    font-size: 0.62em;
+  }
+  .hud[data-camera='cockpit'] .dial-number,
+  .hud[data-camera='cockpit'] .dial-speed span,
+  .hud[data-camera='cockpit'] .gear span {
+    display: none;
+  }
+
+  .notice.is-on {
+    display: flex;
+  }
+  .air span {
+    min-width: 2.4em;
+    font-size: 1.25em;
+    font-weight: 900;
+    text-align: right;
+  }
+  .heat {
+    width: 4em;
+    height: 0.65em;
+    margin-top: -0.15em;
+    background: #fff;
+    border: 1px solid #000;
+    i {
+      display: block;
+      height: 100%;
+      background: var(--color-stop);
+      transform-origin: 0 50%;
+    }
+  }
+
+  .gas {
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    align-items: center;
+    gap: 0.6em;
+    width: 16.5em;
+    padding: 0.62em 0.85em;
+    line-height: 1.1;
+    color: #fff;
+    background: var(--color-service);
+    outline: 0.14em solid #fff;
+    outline-offset: -0.32em;
+    contain: layout style;
+    transform-origin: 100% 50%;
+    b {
+      min-width: 4.4em;
+      padding-top: 0.2em;
+      font-weight: 800;
+    }
+  }
+  .gas-bar {
+    position: relative;
+    height: 0.95em;
+    background: #002f59;
+    border: 1px solid #fff;
+    overflow: hidden;
+  }
+  .gas-fill {
+    position: absolute;
+    inset: 0;
+    background: #fff;
+    transform-origin: 0 50%;
+  }
+  /* Past this mark a hard hit sets the bottle off. */
+  .gas-bar::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--touchy) * 100%);
+    width: 0.16em;
+    background: var(--color-service);
+  }
+  .gas[data-state='touchy'] .gas-fill,
+  .gas[data-state='on'] .gas-fill {
+    background: var(--color-warn);
+  }
+  .gas[data-state='on'] {
+    color: #000;
+    background: #fff;
+    outline-color: var(--color-service);
+  }
+  .gas[data-state='empty'] {
+    kbd {
+      visibility: hidden;
+    }
+    b {
+      font-weight: 600;
+    }
+  }
+
+  .dial {
+    position: relative;
+    width: 14em;
+    height: 14em;
+    > svg {
+      position: absolute;
+      inset: 0;
+    }
+  }
+  .dial-face {
+    filter: drop-shadow(0 0.1em 0.3em rgb(0 0 0 / 0.35));
+  }
+  .dial-number {
+    font-size: 15px;
+    font-weight: 700;
+    text-anchor: middle;
+  }
+  .rpm-bed,
+  .rpm-red,
+  .rpm-now {
+    fill: none;
+    stroke: #d5dcd8;
+    stroke-width: 13;
+  }
+  .rpm-red {
+    stroke: #f0a5ae;
+  }
+  .rpm-now {
+    stroke: var(--color-guide);
+    stroke-dasharray: 1 1;
+    stroke-dashoffset: 1;
+  }
+  .rpm-now.is-red {
+    stroke: var(--color-stop);
+  }
+  .needle {
+    position: absolute;
+    inset: 0;
+    will-change: transform;
+  }
+  .needle::before {
+    content: '';
+    position: absolute;
+    left: calc(50% - 0.14em);
+    top: 13%;
+    height: 45%;
+    width: 0.28em;
+    background: var(--color-stop);
+    border-radius: 0.14em;
+  }
+  .needle::after {
+    content: '';
+    position: absolute;
+    inset: calc(50% - 0.65em);
+    background: #000;
+    border-radius: 50%;
+  }
+  .dial-speed {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0.75em;
+    display: grid;
+    justify-items: center;
+    line-height: 1;
+    color: #000;
+    b {
+      font-size: 2.6em;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      line-height: 0.95;
+    }
+    span {
+      font-size: 0.86em;
+      font-weight: 700;
+    }
+  }
+  .gear {
+    position: absolute;
+    left: -1.5em;
+    bottom: 0;
+    width: 3.6em;
+    padding: 0.4em 0 0.25em;
+    display: grid;
+    justify-items: center;
+    line-height: 1;
+    color: #fff;
+    background: #000;
+    border: 0.14em solid #fff;
+    border-radius: 0.5em;
+    b {
+      font-size: 2.1em;
+      font-weight: 900;
+    }
+    span {
+      font-size: 0.86em;
+      font-weight: 600;
+    }
+  }
+
+  /* ---------------------------------------------------------------- replay */
+
+  .replay-tag {
+    position: absolute;
+    left: 1.3em;
+    bottom: 1.3em;
+    display: flex;
+    align-items: baseline;
+    gap: 0.8em;
+    padding: 0.85em 1.3em 0.6em 0.9em;
+    line-height: 1.1;
+    b {
+      padding: 0.3em 0.55em 0.1em;
+      font-weight: 900;
+      color: var(--color-scenic);
+      background: #fff;
+      border-radius: 0.2em;
+    }
+    span {
+      font-size: 1.45em;
+      font-weight: 900;
+    }
+  }
+
+  /* ---------------------------------------------------------------- claim */
+
+  .post-run {
+    --color-copy: var(--color-pink);
+  }
+  .claim {
+    display: flex;
+    flex-direction: column;
+    width: min(46em, 100%);
+    font-size: clamp(1em, min(2.05vh, 1.16vw), 1.35em);
+    height: 100%;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .claim-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.65em;
+    padding: 1.1em 1.6em 0.5em;
+  }
+  .claim-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1em;
+    h1 {
+      font-size: 1.3em;
+      letter-spacing: 0;
+    }
+    b {
+      font-weight: 800;
+    }
+  }
+  .outcome {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1em;
+    min-height: 4.8em;
+    h2 {
+      font-size: 2.35em;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      line-height: 1;
+    }
+    p {
+      margin-top: 0.4em;
+      font-size: 1.05em;
+    }
+  }
+  .stamp {
+    flex: none;
+    max-width: 9.2em;
+    padding: 0.42em 0.6em 0.22em;
+    font-size: 1.65em;
+    font-weight: 900;
+    line-height: 1;
+    text-align: center;
+    text-transform: uppercase;
+    color: var(--color-stop);
+    border: 0.17em solid;
+    border-radius: 0.3em;
+    outline: 0.07em solid;
+    outline-offset: 0.1em;
+    filter: url('#stamp-ink');
+    transform: rotate(-7deg);
+    animation: stamp 200ms 850ms cubic-bezier(0.5, 0, 0.9, 0.6) backwards;
+  }
+  .stamp-good {
+    color: var(--color-guide);
+  }
+  .stamp-fair {
+    color: var(--color-pen);
+  }
+  .seal {
+    position: relative;
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 8.8em;
+    height: 8.8em;
+    margin: -1.8em -0.3em -1.4em 0;
+    transform: rotate(-9deg);
+    animation: stamp 200ms 850ms cubic-bezier(0.5, 0, 0.9, 0.6) backwards;
+    svg {
+      position: absolute;
+      inset: 0;
+    }
+    span {
+      position: relative;
+      max-width: 5em;
+      padding-top: 0.15em;
+      font-size: 1.27em;
+      font-weight: 900;
+      line-height: 1;
+      text-align: center;
+      color: var(--color-guide-deep);
+    }
+  }
+  .seal-foil {
+    fill: var(--color-warn);
+    stroke: #c98f00;
+    stroke-width: 1.5;
+  }
+  .seal-ring {
+    fill: none;
+    stroke: var(--color-guide-deep);
+    stroke-width: 3.5;
+  }
+  .course {
+    display: flex;
+    align-items: center;
+    gap: 0.9em;
+    font-weight: 700;
+    span {
+      padding-top: 0.15em;
+    }
+  }
+  .course-bar {
+    position: relative;
+    flex: 1;
+    height: 0.7em;
+    background: #fff;
+    border: 1px solid var(--color-print);
+    i {
+      display: block;
+      height: 100%;
+      background: var(--color-guide);
+    }
+  }
+
+  .assessment {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    align-items: stretch;
+    gap: 1.4em;
+  }
+  .claim table {
+    width: 100%;
+    caption {
+      padding-bottom: 0.2em;
+      text-align: left;
+      font-weight: 700;
+    }
+    th {
+      padding: 0.32em 0 0.14em;
+      text-align: left;
+      font-weight: 600;
+    }
+    td {
+      text-align: right;
+      font-size: 1.12em;
+      font-weight: 800;
+      color: #000;
+    }
+    tbody tr {
+      border-bottom: 1px solid var(--color-pink-tint);
+    }
+    .is-zero td {
+      font-weight: 500;
+    }
+    tfoot tr {
+      vertical-align: baseline;
+      border-top: 0.16em solid var(--color-print);
+    }
+  }
+  .assessment table {
+    tfoot th {
+      font-size: 1.3em;
+      font-weight: 900;
+    }
+    tfoot td {
+      padding-top: 0.12em;
+      font-size: 2.5em;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+    }
+  }
+  .plan-box {
+    display: grid;
+    align-items: center;
+    background: var(--color-pink-tint);
+  }
+  .plan {
+    width: 100%;
+  }
+  .pen {
+    fill: none;
+    stroke: var(--color-pen);
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 1 1;
+    animation: draw 420ms calc(150ms + var(--order) * 22ms) ease-in-out backwards;
+  }
+
+  .ledger {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    align-items: end;
+    gap: 1.4em;
+  }
+  .incidents {
+    align-self: start;
+    table-layout: fixed;
+    tbody th {
+      font-size: 0.95em;
+      line-height: 1.15;
+    }
+    .where {
+      width: 4.3em;
+      font-size: 1em;
+      font-weight: 500;
+      color: inherit;
+    }
+    td:last-child {
+      width: 3.2em;
+    }
+    tfoot th {
+      position: relative;
+      font-weight: 900;
+      small {
+        margin-left: 0.6em;
+        font-size: 0.9em;
+        font-weight: 600;
+      }
+      .pen-note {
+        margin-left: 0.4em;
+      }
+    }
+    tfoot td {
+      font-weight: 900;
+    }
+  }
+  .fields {
+    display: grid;
+    gap: 0.2em;
+  }
+  .field {
+    display: grid;
+    grid-template-columns: 6.9em 1fr;
+    align-items: baseline;
+    dd {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      padding: 0.26em 0.5em 0.06em;
+      font-weight: 800;
+      color: #000;
+      background: #fff;
+    }
+  }
+  .pen-note {
+    font: 400 1.4em/0.7 var(--font-pen);
+    color: var(--color-pen);
+    white-space: nowrap;
+  }
+
+  /* Nothing to report: the figures take the full width and the incidents shrink to a line. */
+  .ledger.is-quiet {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5em;
+    .fields {
+      grid-row: 1;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 0.4em;
+    }
+    .field {
+      grid-column: span 2;
+      grid-template-columns: 1fr;
+      background: #fff;
+      padding-top: 0.35em;
+      dt {
+        padding: 0 0.6em;
+        font-size: 0.86em;
+      }
+      dd {
+        padding-top: 0;
+      }
+    }
+    .field:nth-child(n + 4) {
+      grid-column: span 3;
+    }
+  }
+  .no-incidents b {
+    font-weight: 800;
+  }
+
+  .adjuster {
+    span {
+      font-size: 0.86em;
+    }
+    q {
+      display: block;
+      font: 400 1.75em/1.05 var(--font-pen);
+      color: var(--color-pen);
+      quotes: none;
+    }
+  }
+
+  /* Shown again after a replay: no second drawing-in or stamping. */
+  .is-settled .pen,
+  .is-settled .stamp,
+  .is-settled .seal {
+    animation: none;
+  }
+
+  .claim-foot {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 0.7em;
+    padding: 0.6em 1.6em 1.2em;
+    background: var(--color-copy);
+  }
+
+  /* ---------------------------------------------------------------- flash */
+
+  .flash {
+    position: absolute;
+    inset: 27% 0 auto;
+    display: grid;
+    justify-items: center;
+    z-index: 2;
+    padding: 0 1em;
+    text-align: center;
+    text-wrap: balance;
+    span {
+      font-size: 5.4em;
+      font-weight: 900;
+      line-height: 1;
+      letter-spacing: -0.02em;
+      color: #fff;
+      -webkit-text-stroke: 0.16em var(--color-guide-deep);
+      paint-order: stroke fill;
+    }
+    .is-short {
+      font-size: 10em;
+    }
+    .is-long {
+      font-size: 2.6em;
+      letter-spacing: 0;
+    }
+  }
+
+  /* ---------------------------------------------------------------- small windows */
+
+  @media (max-width: 900px) {
+    .garage {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(7em, 1fr) minmax(0, 1.3fr) auto;
+    }
+    .car-sign {
+      grid-area: 1 / 1;
+      justify-self: stretch;
+      max-width: none;
+      margin: 0.5em;
+      padding: 0.8em 1.1em 0.6em;
+      p:not(.car-sign-style) {
+        display: none;
+      }
+    }
+    .car-sign-style {
+      margin: 0;
+    }
+    .sheet {
+      grid-area: 3 / 1;
+      width: auto;
+      font-size: 1em;
+      padding: 0.8em 1em;
+      justify-content: flex-start;
+    }
+    .note {
+      white-space: normal;
+    }
+    .dock {
+      grid-area: 4 / 1;
+      padding: 0.5em 1em 0.8em;
+      border-top: 0.14em solid var(--color-print);
+    }
+    .cars {
+      display: flex;
+      overflow-x: auto;
+    }
+    .car-card {
+      flex: 0 0 13em;
+    }
+    .keys {
+      display: none;
+    }
+    .launch {
+      flex: 1;
+    }
+
+    .hud-controls kbd {
+      display: none;
+    }
+    .hud-top {
+      top: 4.1em;
+      left: 0.9em;
+      right: 0.9em;
+      width: auto;
+      margin: 0;
+    }
+    .stunt-call {
+      position: absolute;
+      top: 13.6em;
+      right: 0;
+      width: max-content;
+      min-width: 11em;
+    }
+    .ledger {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .dial {
+      width: 10.5em;
+      height: 10.5em;
+    }
+    .dial-speed {
+      bottom: 0.4em;
+      b {
+        font-size: 2em;
+      }
+    }
+    .diamond {
+      display: none;
+    }
+    .zone-plaque {
+      margin: 0;
+      padding-left: 1.1em;
+    }
+    .outcome,
+    .claim-head {
+      flex-wrap: wrap;
+    }
+    .assessment {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  /* The subtitle is the one line the sheet can spare. */
+  @media (max-height: 690px) {
+    .sheet-head p,
+    .sheet-head .tick {
+      display: none;
+    }
+  }
+
+  @media (max-width: 660px) {
+    .claim {
+      width: 100%;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .pen,
+    .stamp,
+    .seal {
+      animation: none;
+    }
+    .plate,
+    .act,
+    .meter-fill,
+    .hit {
+      transition: none;
+    }
+  }
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes stamp {
+  from {
+    opacity: 0;
+    transform: rotate(-3deg) scale(1.9);
+  }
+}
