@@ -57,22 +57,53 @@ export const MOD_SLOTS: readonly ModSlot[] = ['tires', 'suspension', 'aero', 'bo
 /** Mod id per slot. A missing slot is the factory part. */
 export type ModLoadout = Partial<Record<ModSlot, string>>;
 
+/** What a lifted throttle sets off in the pipes. */
+export type Overrun = 'none' | 'pops' | 'gunfire' | 'bangs' | 'hiss';
+
+/** The pipes: what makes one exhaust recognisable with your eyes closed, on any engine. */
+export interface ExhaustVoice {
+  /** Everything above this is muffled at full throttle, Hz. */
+  openHz: number;
+  /** Where the pipes ring (or, below 0 dB, swallow sound). */
+  tones: readonly { hz: number; q: number; db: number }[];
+  /** 0 - 1. Clean to torn. */
+  grit: number;
+  /** 0 - 1. Hiss of gas leaving with every firing stroke, centred on `breathHz`. */
+  breath: number;
+  breathHz: number;
+  /** 0 - 1. A second beat an octave under the firing rate, like a truck. */
+  sub: number;
+  /** 0 - 1. Uneven beat that stays at any speed. The car's own burble fades as it revs. */
+  lope: number;
+  /** -1 left to 1 right: where the outlet is. */
+  pan: number;
+  overrun: Overrun;
+}
+
 /** What the engine sounds like. The car sets a base and the exhaust mod reshapes it. */
 export interface EngineSound {
-  /** Sets the firing rhythm: 3 buzzes, 4 drones, 8 burbles, 12 screams. */
-  cylinders: number;
+  /**
+   * How hard each cylinder is heard over one full cycle, in firing order. The length is the number of
+   * cylinders. An even row hums; an uneven one rumbles, because the pattern repeats more slowly.
+   */
+  firing: readonly number[];
+  /** 0 - 1. How much every stroke differs from the last. At 0 it is an organ pipe, not an engine. */
+  rough: number;
   idleRpm: number;
   redlineRpm: number;
-  /** 0 - 1.5, 1 = a normal road car. */
+  /** Seconds the revs lag behind the throttle. Heavy old engines swell, racing engines snap. */
+  flywheel: number;
+  /** 0 - 3, 1 = a normal road car. */
   loudness: number;
-  /** 0 - 1. Muffled to raw. */
+  /** 0 - 1. Soft puffs to sharp cracks. */
   rasp: number;
   /** 0 - 1. Uneven, lumpy beat at low rpm. */
   burble: number;
-  /** 0 - 1. Pops and bangs when lifting off the throttle. */
+  /** 0 - 1. How much of the exhaust's overrun you get when lifting off the throttle. */
   crackle: number;
   /** 0 - 1. Turbo or supercharger whistle that climbs with rpm. */
   whine: number;
+  voice: ExhaustVoice;
 }
 
 /** A nitrous system. Absent when none is fitted. */
@@ -277,6 +308,8 @@ export type RiderPart = (typeof RIDER_PARTS)[number];
 export interface RiderState {
   /** False: seated, and the view poses them on the machine. True: off it, and `parts` says where they are. */
   isThrown: boolean;
+  /** Thrown, and both rider and machine have come to rest. */
+  isSettled: boolean;
   /** World pose of each limb's centre, long axis along local Y. Only meaningful while thrown. */
   parts: readonly Pose[];
 }
@@ -464,6 +497,55 @@ export interface StageResult {
   points: number;
 }
 
+export type StagePhase = 'in_run' | 'flight' | 'aftermath' | 'over';
+
+export interface ScoreLine {
+  label: string;
+  points: number;
+}
+
+export interface StageReport extends StageResult {
+  /** What the points were for, biggest first. */
+  lines: readonly ScoreLine[];
+  isCleanSweep: boolean;
+  /** Speed leaving the ramp, or 0 if it never did. */
+  lipKmh: number;
+  hasLandedOnWheels: boolean;
+  /** Full flips and rolls before touching down. */
+  turns: number;
+  /** Targets skipped over after touching down. */
+  bounced: number;
+  /** Bystanders knocked about. */
+  propsHit: number;
+}
+
+/** How an attempt is going, for the dashboard. */
+export interface StageProgress {
+  phase: StagePhase;
+  /** Metres of ramp left; negative once in the air. */
+  toLipMeters: number;
+  /** Targets behind the car so far. Final from `aftermath` on. */
+  cleared: number;
+  jumpMeters: number;
+}
+
+/** The highest-scoring attempt at a stage, in any vehicle. */
+export interface StageRecord {
+  points: number;
+  cleared: number;
+  jumpMeters: number;
+  modelId: VehicleModelId;
+}
+
+export interface StageChoice {
+  /** The stage picked last, or null for the downhill run. */
+  selected: string | null;
+  /** By stage id. Missing means never attempted. */
+  records: Readonly<Partial<Record<string, StageRecord>>>;
+  /** The downhill run, with its bests over all vehicles. */
+  downhill: { lengthMeters: number; bestMeters: number | null; bestTotaled: number | null };
+}
+
 // ---------------------------------------------------------------- run outcome + UI
 
 export type RunOutcome =
@@ -509,6 +591,8 @@ export interface HudFrame extends RunTelemetry {
   /** The most recent scored stunt. A new object identity means a new stunt. */
   lastStunt: StuntEvent | null;
   stuntPoints: number;
+  /** Only in survival mode. */
+  stage?: StageProgress;
 }
 
 export interface RunSummary {
@@ -529,6 +613,8 @@ export interface RunSummary {
   previousBestStuntPoints: number | null;
   /** True when there is a stunt or crash to watch again. */
   canReplay: boolean;
+  /** Only in survival mode, where these are the results that count. */
+  stage?: { report: StageReport; previousBest: StageRecord | null };
 }
 
 export type CameraMode = 'chase' | 'far' | 'hood' | 'cockpit' | 'trackside';
@@ -546,6 +632,8 @@ export interface UiCallbacks {
   /** Garage edits; the game previews the car live. */
   onConfigChange(config: VehicleConfig): void;
   onLaunch(config: VehicleConfig): void;
+  /** Choose where the next launch goes: a survival stage, or null for the downhill run. */
+  onStageChange(stageId: string | null): void;
   /** Restart the run with the same config. */
   onRestart(): void;
   /** End the run now and show the summary. */
@@ -570,10 +658,11 @@ export interface ScreenArea {
 }
 
 export interface GameUi {
-  showGarage(config: VehicleConfig): void;
+  showGarage(config: VehicleConfig, stages: StageChoice): void;
   /** What the open garage leaves clear for the car. Measures the page, so not for every frame. */
   carArea(): ScreenArea;
-  showHud(zones: readonly TrackZone[], trackLengthMeters: number): void;
+  /** With a stage, the dashboard is about the jump; otherwise about the way down. */
+  showHud(zones: readonly TrackZone[], trackLengthMeters: number, stage?: StageLayout): void;
   /** Called every frame while racing; must not allocate heavily or force layout. */
   updateHud(frame: HudFrame): void;
   showPostRun(summary: RunSummary): void;

@@ -14,6 +14,11 @@ export function metres(value: number): string {
   return `${group(Math.floor(Math.max(0, value)))} m`;
 }
 
+/** Jumps are judged to the nearest metre, so they are shown that way too. */
+export function jumpLength(value: number): string {
+  return `${group(Math.round(Math.max(0, value)))} m`;
+}
+
 /** 102.34 -> "1:42.3" */
 export function lapTime(seconds: number): string {
   const tenths = Math.floor(Math.max(0, seconds) * 10 + 1e-6);

@@ -11,6 +11,8 @@ export interface InkStyle {
   /** Outline strength, and extra weight on things close by. */
   outline: number;
   weight: number;
+  /** Width of the pen itself. Posters are drawn with a fatter one than the game. */
+  width: number;
   /** Lines along folds in a surface, as opposed to around it. */
   crease: number;
   /** Extra colour, 0 = as painted. */
@@ -21,11 +23,11 @@ export interface InkStyle {
 
 export const STYLES = {
   /** Clean line: thin outlines, softer steps, no texture. */
-  light: { cel: 0.7, shade: 0.35, hatch: 0, scuffs: 0, outline: 0.75, weight: 0.35, crease: 0.35, punch: 0.04, dots: 0 },
+  light: { cel: 0.7, shade: 0.35, hatch: 0, scuffs: 0, outline: 0.75, weight: 0.35, width: 1, crease: 0.35, punch: 0.04, dots: 0 },
   /** Pen and brush. */
-  inked: { cel: 1, shade: 0.8, hatch: 0.8, scuffs: 0.55, outline: 1, weight: 1, crease: 0.75, punch: 0.12, dots: 0 },
+  inked: { cel: 1, shade: 0.8, hatch: 0.8, scuffs: 0.55, outline: 1, weight: 1, width: 1, crease: 0.75, punch: 0.12, dots: 0 },
   /** Pulp cover: brush lines, near-black shade, printed dots. */
-  pulp: { cel: 1, shade: 1, hatch: 0, scuffs: 0.8, outline: 1, weight: 1.9, crease: 1, punch: 0.28, dots: 1 },
+  pulp: { cel: 1, shade: 1, hatch: 0, scuffs: 0.8, outline: 1, weight: 1.9, width: 1, crease: 1, punch: 0.28, dots: 1 },
 } as const satisfies Record<string, InkStyle>;
 
 export type StyleName = keyof typeof STYLES;

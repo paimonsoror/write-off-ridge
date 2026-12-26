@@ -1,4 +1,4 @@
-import type { DamageState, ImpactEvent, PropState, StageLayout, StageResult, Vec3, VehicleState } from '../shared/contract.ts';
+import type { DamageState, ImpactEvent, PropState, ScoreLine, StageLayout, StagePhase, StageReport, Vec3, VehicleState } from '../shared/contract.ts';
 
 /** What each part of a jump is worth. */
 export const SCORE = {
@@ -19,6 +19,8 @@ export const SCORE = {
   /** Per full flip or roll on the way over; half if it didn't end on the wheels. */
   perTurn: 600,
   /** Per bystander knocked about, and per point of damage: falling short is a show too. */
+  /** Per metre the rider goes on without the machine. */
+  perRiderMeter: 8,
   perProp: 25,
   perDamagePoint: 4,
 } as const;
@@ -46,25 +48,7 @@ const FORGIVE = Math.PI / 3;
 /** Cosine of the lean at which a car still counts as the right way up. */
 const UPRIGHT = 0.5;
 
-export type StagePhase = 'in_run' | 'flight' | 'aftermath' | 'over';
-
-export interface ScoreLine {
-  label: string;
-  points: number;
-}
-
-export interface StageReport extends StageResult {
-  /** What the points were for, biggest first. */
-  lines: readonly ScoreLine[];
-  isCleanSweep: boolean;
-  hasLandedOnWheels: boolean;
-  /** Full flips and rolls before touching down. */
-  turns: number;
-  /** Targets skipped over after touching down. */
-  bounced: number;
-  /** Bystanders knocked about. */
-  propsHit: number;
-}
+export type { ScoreLine, StagePhase, StageReport } from '../shared/contract.ts';
 
 /**
  * Follows one attempt at a stage. Each frame: `onImpact` for every drained impact, then `update`.
@@ -81,6 +65,7 @@ export class StageJudge {
   hasSurvived = false;
   private readonly layout: StageLayout;
   private touchM: number | null = null;
+  private lipKmh = 0;
   private contactM = 0;
   private bounced = 0;
   private sinceTouch = 0;
@@ -91,6 +76,8 @@ export class StageJudge {
   private hasLandedOnWheels = false;
   private wheelTime = 0;
   private damage = 0;
+  /** Furthest point the rider reached after coming off. */
+  private riderM: number | null = null;
   private readonly propsHit = new Set<number>();
 
   constructor(layout: StageLayout) {
@@ -101,8 +88,8 @@ export class StageJudge {
     this.phase = 'in_run';
     this.cursor = this.elapsed = this.cleared = this.jumpMeters = 0;
     this.hasSurvived = false;
-    this.touchM = null;
-    this.contactM = this.bounced = 0;
+    this.touchM = this.riderM = null;
+    this.contactM = this.bounced = this.lipKmh = 0;
     this.sinceTouch = this.restFor = this.lostFor = this.pitch = this.roll = this.wheelTime = this.damage = 0;
     this.hasLandedOnWheels = false;
     this.propsHit.clear();
@@ -128,6 +115,10 @@ export class StageJudge {
       this.sinceTouch += dt;
       this.checkLanding(dt, vehicle);
     }
+    if (vehicle.rider?.isThrown) {
+      const { distance } = this.layout.locate(vehicle.rider.parts[0]!.position, this.riderM ?? this.cursor);
+      this.riderM = Math.max(this.riderM ?? 0, distance);
+    }
     if (this.isOver(dt, vehicle, damage)) this.phase = 'over';
     return this.phase === 'over';
   }
@@ -148,6 +139,7 @@ export class StageJudge {
     if (turns > 0) add(turns === 1 ? 'Flip on the way' : `${turns} flips on the way`, SCORE.perTurn * turns * (this.hasLandedOnWheels ? 1 : 0.5));
     if (this.hasLandedOnWheels) add('Landed on the wheels', SCORE.onWheels);
     if (this.hasSurvived) add(`Drove away, ${Math.round(this.damage)}% totaled`, SCORE.survived + SCORE.condition * (1 - this.damage / 100));
+    add(`Rider went on for ${Math.round(this.riderMeters)} m`, SCORE.perRiderMeter * this.riderMeters);
     add('Property damage', SCORE.perProp * this.propsHit.size);
     if (!this.hasSurvived) add('Scrap value', SCORE.perDamagePoint * this.damage);
     lines.sort((a, b) => b.points - a.points);
@@ -159,11 +151,18 @@ export class StageJudge {
       points: lines.reduce((sum, line) => sum + line.points, 0),
       lines,
       isCleanSweep,
+      lipKmh: this.lipKmh,
       hasLandedOnWheels: this.hasLandedOnWheels,
       turns,
       bounced: this.bounced,
       propsHit: this.propsHit.size,
     };
+  }
+
+  /** How much further than the machine's own landing the rider got, once off it and past the lip. */
+  private get riderMeters(): number {
+    if (this.riderM === null) return 0;
+    return Math.max(0, this.riderM - (this.touchM ?? this.layout.lipMeters));
   }
 
   /** Something touched something. The first time that is past the lip, the jump has been measured. */
@@ -192,6 +191,7 @@ export class StageJudge {
 
   private fly(dt: number, v: VehicleState): void {
     if (this.cursor < this.layout.lipMeters) return;
+    if (this.phase === 'in_run') this.lipKmh = v.speedKmh;
     this.phase = 'flight';
     this.measure(this.cursor);
     const { x, y, z } = v.angularVelocity;
@@ -211,13 +211,16 @@ export class StageJudge {
   private isOver(dt: number, v: VehicleState, damage: DamageState): boolean {
     const { layout } = this;
     const isUpright = upY(v) > UPRIGHT;
-    const isSound = isUpright && !damage.isWrecked;
+    const { rider } = v;
+    const isSound = isUpright && !damage.isWrecked && !rider?.isThrown;
     this.lostFor = this.lostFor > 0 || layout.isOutOfBounds(v.position, this.cursor) ? this.lostFor + dt : 0;
     if (this.lostFor > 0) {
       // Went in without touching anything first.
       if (this.touchM === null && this.phase === 'flight') this.touch(v.position);
       return this.lostFor > LOST_S;
     }
+    // Nobody leaves while the rider is still going.
+    if (rider?.isThrown) return rider.isSettled;
     const spin = Math.hypot(v.angularVelocity.x, v.angularVelocity.y, v.angularVelocity.z);
     // Not `isAirborne`: a car parked on top of a container has no wheel on the ground either.
     this.restFor = v.speedKmh < REST_KMH && spin < REST_SPIN ? this.restFor + dt : 0;

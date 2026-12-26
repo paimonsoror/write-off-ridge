@@ -2,20 +2,23 @@ import type {
   DamageState,
   ImpactEvent,
   LostPartEvent,
+  Pose,
   PropState,
   Quat,
+  RiderState,
   SurfaceKind,
   Vec3,
   VehicleState,
   WheelState,
 } from '../shared/contract.ts';
-import { DAMAGE_ZONES } from '../shared/contract.ts';
+import { DAMAGE_ZONES, RIDER_PARTS } from '../shared/contract.ts';
 
 const SURFACES: readonly SurfaceKind[] = ['asphalt', 'ramp', 'bump', 'grass', 'rock', 'concrete', 'metal', 'prop'];
 const WHEEL_FLOATS = 13;
 const BODY_FLOATS = 27;
 const DAMAGE_FLOATS = 4 + DAMAGE_ZONES.length;
 const FRAME_FLOATS = 1 + BODY_FLOATS + 4 * WHEEL_FLOATS + DAMAGE_FLOATS;
+const RIDER_FLOATS = 7 * RIDER_PARTS.length;
 const SLOW_MOTION = 0.38;
 /** Impacts at least this severe get slow motion around them. */
 const HIGHLIGHT_SEVERITY = 0.45;
@@ -46,12 +49,18 @@ interface TimedProp {
 export class ReplayRecorder {
   private frames = new Float32Array(FRAME_FLOATS * 4096);
   private count = 0;
+  private hasRider = false;
+  /** A thrown rider's limbs, one block a frame from the throw on. Seated riders need none: the view poses them. */
+  private limbs = new Float32Array(0);
+  private thrownFrom = Infinity;
   readonly impacts: TimedImpact[] = [];
   readonly props: TimedProp[] = [];
   readonly lostParts: TimedPart[] = [];
 
   reset(): void {
     this.count = 0;
+    this.hasRider = false;
+    this.thrownFrom = Infinity;
     this.impacts.length = 0;
     this.props.length = 0;
     this.lostParts.length = 0;
@@ -62,11 +71,8 @@ export class ReplayRecorder {
   }
 
   record(time: number, v: VehicleState, damage: DamageState, movedProps: readonly PropState[]): void {
-    if ((this.count + 1) * FRAME_FLOATS > this.frames.length) {
-      const grown = new Float32Array(this.frames.length * 2);
-      grown.set(this.frames);
-      this.frames = grown;
-    }
+    if (v.rider) this.recordRider(v.rider);
+    this.frames = withRoom(this.frames, (this.count + 1) * FRAME_FLOATS);
     const f = this.frames;
     let i = this.count++ * FRAME_FLOATS;
     f[i++] = time;
@@ -95,6 +101,31 @@ export class ReplayRecorder {
 
     for (const p of movedProps) {
       this.props.push({ time, state: { id: p.id, position: { ...p.position }, rotation: { ...p.rotation } } });
+    }
+  }
+
+  private recordRider(rider: RiderState): void {
+    this.hasRider = true;
+    if (!rider.isThrown) return;
+    this.thrownFrom = Math.min(this.thrownFrom, this.count);
+    let i = (this.count - this.thrownFrom) * RIDER_FLOATS;
+    this.limbs = withRoom(this.limbs, i + RIDER_FLOATS);
+    for (const part of rider.parts) i = put4(this.limbs, put3(this.limbs, i, part.position), part.rotation);
+  }
+
+  private sampleRider(lo: number, hi: number, t: number, rider: RiderState): void {
+    rider.isThrown = lo >= this.thrownFrom;
+    if (!rider.isThrown) return;
+    const f = this.limbs;
+    let a = (lo - this.thrownFrom) * RIDER_FLOATS;
+    let b = (hi - this.thrownFrom) * RIDER_FLOATS;
+    for (const { position, rotation } of rider.parts) {
+      position.x = f[a]! + (f[b]! - f[a]!) * t;
+      position.y = f[a + 1]! + (f[b + 1]! - f[a + 1]!) * t;
+      position.z = f[a + 2]! + (f[b + 2]! - f[a + 2]!) * t;
+      mixQuat(f, a + 3, b + 3, t, rotation);
+      a += 7;
+      b += 7;
     }
   }
 
@@ -128,6 +159,8 @@ export class ReplayRecorder {
     const mix3 = (v: Vec3) => { v.x = mix(); v.y = mix(); v.z = mix(); };
 
     const { vehicle: v, damage: d } = out;
+    v.rider = this.hasRider ? out.rider : undefined;
+    if (v.rider) this.sampleRider(lo, hi, t, v.rider);
     mix3(v.position);
     mixQuat(f, a, b, t, v.rotation);
     a += 4;
@@ -174,6 +207,8 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
 export interface ReplayState {
   vehicle: VehicleState;
+  /** Handed to the vehicle whenever the recording has somebody on it. */
+  rider: RiderState;
   damage: Mutable<DamageState> & { zones: Record<(typeof DAMAGE_ZONES)[number], number> };
 }
 
@@ -184,6 +219,7 @@ export function createReplayState(): ReplayState {
     health: 1, isDetached: false, contactPoint: zero(), surface: 'asphalt',
   });
   return {
+    rider: { isThrown: false, isSettled: false, parts: RIDER_PARTS.map((): Pose => ({ position: zero(), rotation: { x: 0, y: 0, z: 0, w: 1 } })) },
     vehicle: {
       position: zero(), rotation: { x: 0, y: 0, z: 0, w: 1 }, linearVelocity: zero(), angularVelocity: zero(),
       forwardSpeed: 0, speedKmh: 0, gear: 1, rpm01: 0, throttle: 0, brake: 0, steer: 0, handbrake: false,
@@ -273,6 +309,13 @@ export class ReplayPlayer {
     }
     return [...latest.values()];
   }
+}
+
+function withRoom(f: Float32Array<ArrayBuffer>, length: number): Float32Array<ArrayBuffer> {
+  if (length <= f.length) return f;
+  const grown = new Float32Array(Math.max(length, f.length * 2, RIDER_FLOATS * 600));
+  grown.set(f);
+  return grown;
 }
 
 function put3(f: Float32Array, i: number, v: Vec3): number {

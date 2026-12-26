@@ -4,6 +4,8 @@
   /* The wrecked word is 3.575 times as wide as it is tall. */
   --title: min(80vw, 128vh);
   --print: max(2.6rem, 2.5em);
+  --ink: #051a16;
+  /* --frame, --frame-hatched and --rule are drawings from ./art, set by index.ts. */
 }
 #boot[hidden] {
   display: none;
@@ -12,17 +14,17 @@
   display: inline-block;
   min-width: 1.7em;
   margin: 0 0.12em;
-  padding: 0.26em 0.5em 0.12em;
+  padding: 0.06em 0.3em 0;
   font: inherit;
   font-size: 0.8em;
   font-weight: 800;
   line-height: 1.15;
   text-align: center;
-  color: #000;
+  color: var(--ink);
   background: #fff;
-  border: 1.5px solid #000;
-  border-bottom-width: 0.22em;
-  border-radius: 0.32em;
+  border: 0.2em solid transparent;
+  border-image: var(--frame) 26 / 0.62em / 0.1em;
+  border-radius: 0.4em;
 }
 
 .boot-title,
@@ -75,6 +77,10 @@
   z-index: 3;
   will-change: transform;
 }
+#boot .boot-chip svg {
+  height: 100%;
+  overflow: visible;
+}
 .boot-spark {
   background: #ffe791;
   transform-origin: 0 50%;
@@ -88,16 +94,15 @@
   white-space: nowrap;
   left: var(--edge);
   bottom: calc(var(--print) + var(--title) * 0.052);
-  padding: 0.72em 1.05em 0.6em;
+  padding: 0.47em 0.8em 0.35em;
   font: 900 1.62em/1.2 'Overpass', 'Arial Narrow', Arial, sans-serif;
-  color: #000;
+  color: var(--ink);
   cursor: pointer;
   background: #ffc629;
-  border: 0;
+  border: 0.25em solid transparent;
+  border-image: var(--frame-hatched) 26 / 0.95em / 0.12em;
   border-radius: 0.5em;
-  outline: 0.13em solid #000;
-  outline-offset: -0.3em;
-  box-shadow: 0 0.12em 0 #000;
+  outline: 0;
   transition: background-color 90ms;
 }
 .boot-title:hover .boot-start,
@@ -105,8 +110,7 @@
   background: #ffdb70;
 }
 #boot .boot-start:active {
-  translate: 0 0.12em;
-  box-shadow: none;
+  translate: -0.06em 0.1em;
 }
 /* Focus is put here for screen readers; the ring waits until someone uses the keyboard to move. */
 #boot .boot-start:focus-visible:not([data-quiet]) {
@@ -142,6 +146,13 @@
   background: #f8d3d9;
   /* Hides the gap when the screen shakes. */
   box-shadow: 0 2rem #f8d3d9;
+}
+.boot-print::before {
+  content: '';
+  position: absolute;
+  inset: -0.2rem 0 auto;
+  height: 0.42rem;
+  background: var(--rule) 0 0 / 100% 100%;
 }
 .boot-print p {
   margin: 0;
@@ -279,6 +290,11 @@
   margin-top: 0.5em;
   font-size: 1.25em;
 }
+#boot .boot-worn {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
 .boot-stamp {
   flex: none;
   padding: 0.3em 0.5em 0.2em;
@@ -286,8 +302,12 @@
   font-weight: 900;
   line-height: 1;
   color: #b3122a;
-  border: 0.12em solid;
-  border-radius: 0.2em;
+  text-transform: uppercase;
+  border: 0.15em solid;
+  border-radius: 0.26em;
+  outline: 0.06em solid;
+  outline-offset: 0.09em;
+  filter: url('#boot-worn');
   transform: rotate(-7deg);
 }
 
@@ -318,7 +338,11 @@
   .boot-error {
     flex-direction: column-reverse;
     align-items: flex-start;
-    gap: 1em;
+    gap: 1.4em;
+  }
+  .boot-stamp {
+    margin-top: 0.5em;
+    font-size: 1.9em;
   }
 }
 

@@ -222,7 +222,7 @@ function makeState(id: RideModelId, x: number, kmh: number): VehicleState {
     linearVelocity: { x: 0, y: 0, z: -speed }, angularVelocity: { x: 0, y: 0, z: 0 },
     forwardSpeed: speed, speedKmh: kmh, gear: Math.min(3, spec.gearCount), rpm01: 0.62, throttle: 0.7, brake: 0, steer: 0, handbrake: false, brakeHeat01: 0,
     isAirborne: false, airTimeSeconds: 0, isUpsideDown: false, isBoosting: false, wheels,
-    rider: { isThrown: false, parts: Array.from({ length: 11 }, () => ({ position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } })) },
+    rider: { isThrown: false, isSettled: false, parts: Array.from({ length: 11 }, () => ({ position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } })) },
   };
 }
 

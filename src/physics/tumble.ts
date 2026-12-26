@@ -57,7 +57,7 @@ export class Tumble {
     // Speed over the ground: just falling into a hole isn't a tumble.
     if (Math.hypot(v.x, v.z) < T.TUMBLE_START_SPEED) return false;
     if (sim.isTripping) return true;
-    return ground !== null && ground.localNormal.y < T.TUMBLE_START_TILT;
+    return ground !== null && ground.localNormal.y < sim.tumbleTilt;
   }
 
   /** Coming round onto its wheels ends a tumble only if the car is rolling the way they point. */

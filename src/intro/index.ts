@@ -1,5 +1,8 @@
 import './intro.css';
 import { fling, play, rest, settle, startWipe } from './motion.ts';
+import frameArt from './art/frame.svg?raw';
+import hatchedFrameArt from './art/frame-hatched.svg?raw';
+import ruleArt from './art/rule.svg?raw';
 import signArt from './art/sign.svg?raw';
 import wreckedArt from './art/word-wrecked.svg?raw';
 
@@ -22,9 +25,9 @@ export interface Intro {
    * Leave for the garage. Resolves when the screen is clear. `swap` runs while the screen is
    * covered, which is the moment to put the garage behind it.
    */
-  hide(swap?: () => void): Promise<void>;
+  hide(swap?: () => void | Promise<void>): Promise<void>;
   /** Cover the screen, run `swap` while covered, then reveal. */
-  transition(swap: () => void): Promise<void>;
+  transition(swap: () => void | Promise<void>): Promise<void>;
   /** Loading failed: a clear, in-character message plus what to do. */
   showError(message: string): void;
   setMuted(muted: boolean): void;
@@ -46,6 +49,9 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
     if (!element) throw new Error(`#boot has no ${selector}`);
     return element;
   };
+  for (const [name, art] of [['--frame', frameArt], ['--frame-hatched', hatchedFrameArt], ['--rule', ruleArt]] as const) {
+    boot.style.setProperty(name, `url("data:image/svg+xml,${encodeURIComponent(art.trim())}")`);
+  }
   const photo = part('.boot-photo');
   const form = part('.boot-form');
   const run = part('.boot-run');
@@ -72,7 +78,7 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
     // Stop a bumper's width short: the last of it is the crash.
     const shown = progress * 0.97;
     run.style.transform = placeWord(shown);
-    fill.style.transform = `scaleX(${progress.toFixed(4)})`;
+    fill.style.transform = `translateX(${((progress - 1) * 100).toFixed(2)}%)`;
     const whole = Math.round(progress * 100);
     percent.textContent = `${whole}%`;
     label.textContent = text;
@@ -253,7 +259,7 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
     title = muteButton = null;
   }
 
-  async function hide(swap?: () => void): Promise<void> {
+  async function hide(swap?: () => void | Promise<void>): Promise<void> {
     if (phase === 'leaving' || phase === 'gone') return;
     phase = 'leaving';
     hasStarted = true;
@@ -265,15 +271,15 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
     }
     await wipe(() => {
       clear();
-      swap?.();
+      return swap?.();
     });
   }
 
   // -------------------------------------------------------------- wipes
 
-  let active: { isCovering: boolean; swaps: (() => void)[]; done: Promise<void> } | null = null;
+  let active: { isCovering: boolean; swaps: (() => void | Promise<void>)[]; done: Promise<void> } | null = null;
 
-  async function wipe(swap: () => void): Promise<void> {
+  async function wipe(swap: () => void | Promise<void>): Promise<void> {
     if (active?.isCovering) {
       active.swaps.push(swap);
       return active.done;
@@ -281,9 +287,9 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
     if (active) await active.done;
     const job = { isCovering: true, swaps: [swap], done: Promise.resolve() };
     active = job;
-    job.done = startWipe(container, isCalm(), () => {
+    job.done = startWipe(container, isCalm(), async () => {
       job.isCovering = false;
-      for (const each of job.swaps) each();
+      for (const each of job.swaps) await each();
     }).finally(() => {
       if (active === job) active = null;
     });
@@ -306,13 +312,15 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
         <p>Turn on hardware acceleration in your browser's settings, close other heavy tabs, then try again.</p>
         <button type="button" class="boot-start">Try again</button>
       </div>
-      <strong class="boot-stamp" aria-hidden="true">Claim denied</strong>`;
+      <strong class="boot-stamp" aria-hidden="true">Claim denied</strong>
+      <svg class="boot-worn" aria-hidden="true"><filter id="boot-worn"><feTurbulence type="fractalNoise" baseFrequency="0.09 0.22" numOctaves="3" seed="4"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -9 6.1"/><feComposite in="SourceGraphic" operator="in"/></filter></svg>`;
     panel.querySelector('p')!.textContent = message;
     const button = panel.querySelector('button')!;
     button.addEventListener('click', () => location.reload());
     run.remove();
     if (!photo.isConnected) boot.append(photo);
-    form.replaceChildren(panel);
+    const edge = form.querySelector('.boot-edge')!;
+    form.replaceChildren(edge, panel);
     form.classList.add('is-error');
     boot.append(form);
     button.focus({ preventScroll: true });

@@ -10,13 +10,12 @@ import type {
   RunSummary,
   RunTelemetry,
   TrackLayout,
+  Vec3,
   VehicleConfig,
   VehicleState,
 } from '../shared/contract.ts';
 import { CAMERA_MODES, MOD_SLOTS, clampConfig } from '../shared/contract.ts';
 import type { TrackView, VehicleView } from '../shared/view-contract.ts';
-import { createPhysics } from '../physics/index.ts';
-import { createTrackLayout, createTrackView } from '../track/index.ts';
 import { createGameUi } from '../ui/index.ts';
 import { VEHICLE_CATALOG, VEHICLE_ORDER } from '../shared/vehicle-catalog.ts';
 import { resolveVehicle, type ResolvedVehicle } from '../mods/index.ts';
@@ -25,14 +24,16 @@ import { AdaptiveQuality } from './adaptive-quality.ts';
 import { createAutopilot, type Autopilot } from './autopilot.ts';
 import { GameAudio } from './audio.ts';
 import { CameraRig } from './camera-rig.ts';
+import { createHighway, createStage, disposeCourse, resetCourse, type Course, type StageRun } from './course.ts';
 import { KeyboardInput } from './input.ts';
 import { createLook } from '../look/index.ts';
 import type { Look } from '../look/index.ts';
 import { createRenderer } from './renderer.ts';
 import { ReplayPlayer, ReplayRecorder, createReplayState, type ReplaySink } from './replay.ts';
-import { RunJudge } from './run-judge.ts';
+import type { RunJudge } from './run-judge.ts';
 import { SaveData } from './save-data.ts';
-import { StuntTracker } from './stunt-tracker.ts';
+import { Subject } from './subject.ts';
+import { PLUNGE_M, StuntTracker } from './stunt-tracker.ts';
 import { TITLE_SHOTS } from './title-shots.ts';
 
 type Phase = 'title' | 'garage' | 'countdown' | 'racing' | 'ending' | 'summary' | 'replay';
@@ -53,9 +54,18 @@ const WRECK_SLOW_MOTION_S = 1;
 const TITLE_LIFT = 0.25;
 /** How long the engine revs after picking a car or exhaust. */
 const REV_S = 2.6;
+/** Time slows down for a moment as a jump comes down, long enough to see on what. */
+const TOUCHDOWN_SLOW_S = 0.9;
+const TOUCHDOWN_RATE = 0.35;
+/** And when somebody leaves the saddle. */
+const THROW_SLOW_S = 1.1;
+/** The stage judge already waits for the wreck to settle. */
+const STAGE_ENDING_S = 1.3;
 const REPLAY_LEAD_S = 1.6;
 const REPLAY_TAIL_S = 1.4;
 const REPLAY_MAX_S = 14;
+const STAGE_REPLAY_TAIL_S = 5;
+const STAGE_REPLAY_MAX_S = 18;
 const IDLE_INPUT: DriverInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 const HOLD_INPUT: DriverInput = { throttle: 0, brake: 1, steer: 0, handbrake: true };
 const STOP_INPUT: DriverInput = { throttle: 0, brake: 0.7, steer: 0, handbrake: false };
@@ -69,11 +79,9 @@ export class Game {
   onTitleConfirm: (() => void) | null = null;
   onMutedChange: ((muted: boolean) => void) | null = null;
   /** Covers the screen while the scene changes between garage, road and results. */
-  coverScreen: (swap: () => void) => Promise<void> = async (swap) => swap();
+  coverScreen: (swap: () => void | Promise<void>) => Promise<void> = async (swap) => swap();
 
   readonly renderer: THREE.WebGLRenderer;
-  readonly physics: PhysicsEngine;
-  readonly track: TrackLayout;
   readonly quality: AdaptiveQuality;
 
   private readonly stage: HTMLElement;
@@ -82,7 +90,15 @@ export class Game {
   private readonly look: Look | null;
   /** Kept so the shaders every car shares stay loaded while cars are swapped. */
   private readonly warmCars: VehicleView[] = [];
-  private readonly trackView: TrackView;
+  /** The downhill run, which is also where the garage stands. */
+  private readonly highway: Course;
+  /** The survival stage visited last, kept for another go. */
+  private stageCourse: Course | null = null;
+  /** Where the car is now. */
+  private course: Course;
+  /** Where the next launch goes. */
+  private stageId: string | null;
+  private slowFor = 0;
   private readonly rig: CameraRig;
   private readonly input: KeyboardInput;
   private readonly audio: GameAudio;
@@ -103,6 +119,11 @@ export class Game {
   private cameraMode: CameraMode;
   private readonly stunts = new StuntTracker();
   private readonly recorder = new ReplayRecorder();
+  private readonly subject = new Subject();
+  /** What the cameras look at: the vehicle, or the rider it has thrown. */
+  private seen: VehicleState;
+  /** When the rider came off, on the run's clock, and where. */
+  private thrown: { atS: number; from: Vec3; distanceMeters: number; isDown: boolean } | null = null;
   private replay: ReplayPlayer | null = null;
   private replayCamera: CameraMode = 'trackside';
   private replayCursor = 0;
@@ -116,7 +137,6 @@ export class Game {
   private titleLeft = 0;
   private titleDriver: Autopilot | null = null;
   private outcome: RunOutcome = 'retired';
-  private readonly judge: RunJudge;
 
   private readonly telemetry: RunTelemetry;
   private readonly hud: HudFrame;
@@ -135,12 +155,9 @@ export class Game {
       onProgress(fraction, label);
       await nextFrame();
     };
-    await breathe(0.2, 'Surveying the mountain');
-    const track = createTrackLayout();
-    await breathe(0.3, 'Pouring the concrete');
-    const physics = await createPhysics(track);
-    await breathe(0.4, 'Planting the palm trees');
-    const game = new Game(stage, uiRoot, track, physics, isInked);
+    const renderer = createRenderer(stage);
+    const highway = await createHighway(renderer, (label, fraction) => breathe(fraction, label));
+    const game = new Game(stage, uiRoot, renderer, highway, isInked);
     // The graphics driver compiles shaders on its own threads while the cars are being built.
     const warming = [game.compileShaders()];
     // The first build of each car is the slow one; do it now rather than mid-game.
@@ -160,28 +177,25 @@ export class Game {
     return game;
   }
 
-  private constructor(stage: HTMLElement, uiRoot: HTMLElement, track: TrackLayout, physics: PhysicsEngine, isInked: boolean) {
+  private constructor(stage: HTMLElement, uiRoot: HTMLElement, renderer: THREE.WebGLRenderer, highway: Course, isInked: boolean) {
     this.stage = stage;
-    this.track = track;
-    this.physics = physics;
+    this.course = this.highway = highway;
+    const { track, physics } = highway;
+    this.seen = physics.vehicle;
     this.config = this.save.config;
     this.fitted = resolveVehicle(this.config);
-    this.judge = new RunJudge(track);
+    this.stageId = this.save.stageId;
     this.cameraMode = this.save.camera;
 
-    this.renderer = createRenderer(stage);
+    this.renderer = renderer;
     this.look = isInked ? createLook(this.renderer) : null;
-    this.trackView = createTrackView(track, this.renderer);
-    this.scene.add(this.trackView.root);
-    this.scene.environment = this.trackView.environment;
-    const { color, near, far } = this.trackView.fog;
-    this.scene.fog = new THREE.Fog(color, near, far);
+    this.showCourse();
 
     this.rig = new CameraRig(this.renderer.domElement, track, () =>
       this.phase === 'replay' ? this.replayCursor : this.judge.cursor,
     );
     this.quality = new AdaptiveQuality(this.renderer, () => this.resize());
-    this.audio = new GameAudio(this.save.muted);
+    this.audio = new GameAudio(this.save.muted, this.fitted.sound);
 
     this.telemetry = {
       speedKmh: 0,
@@ -211,6 +225,10 @@ export class Game {
       onLaunch: (config) => {
         this.config = clampConfig(config);
         this.launchFromGarage();
+      },
+      onStageChange: (id) => {
+        this.stageId = id;
+        this.save.stageId = id;
       },
       onRestart: () => this.launch(),
       onFinishRun: () => this.finishRun('retired'),
@@ -296,16 +314,72 @@ export class Game {
 
   private launchFromGarage(): void {
     this.unlockAudio();
-    this.cover(() => this.launch());
+    this.cover(async () => {
+      await this.travel(this.stageId);
+      this.launch();
+    });
+  }
+
+  get track(): TrackLayout {
+    return this.course.track;
+  }
+
+  get physics(): PhysicsEngine {
+    return this.course.physics;
+  }
+
+  private get trackView(): TrackView {
+    return this.course.view;
+  }
+
+  private get judge(): RunJudge {
+    return this.course.judge;
+  }
+
+  /** Null on the downhill run. */
+  get stageRun(): StageRun | null {
+    return this.course.stage;
+  }
+
+  /** Go to a survival stage, building it if need be, or to the downhill run. Call it with the screen covered. */
+  private async travel(id: string | null): Promise<void> {
+    if (id === null) return this.setCourse(this.highway);
+    if (this.stageCourse?.stage!.layout.stage.id !== id) {
+      this.setCourse(this.highway);
+      if (this.stageCourse) disposeCourse(this.stageCourse);
+      this.stageCourse = null;
+      this.stageCourse = await createStage(id, this.renderer);
+    }
+    this.setCourse(this.stageCourse);
+    this.ensureView(this.config);
+    await this.compileShaders();
+  }
+
+  private setCourse(course: Course): void {
+    if (course === this.course) return;
+    this.scene.remove(this.course.view.root);
+    this.course = course;
+    this.rig.setCourse(course.track, course.stage?.cameras ?? null);
+    this.showCourse();
+  }
+
+  private showCourse(): void {
+    const { root, environment, fog } = this.course.view;
+    this.scene.add(root);
+    this.scene.environment = environment;
+    this.scene.fog = new THREE.Fog(fog.color, fog.near, fog.far);
   }
 
   /** Change scenes behind a wipe. Ignores requests that arrive while one is under way. */
-  private cover(swap: () => void): void {
+  private cover(swap: () => void | Promise<void>): void {
     if (this.isCovering) return;
     this.isCovering = true;
-    void this.coverScreen(() => {
-      this.isCovering = false;
-      swap();
+    void this.coverScreen(async () => {
+      try {
+        await swap();
+      } finally {
+        this.isCovering = false;
+      }
     });
   }
 
@@ -314,9 +388,14 @@ export class Game {
     this.rig.drivingLift = 0;
     this.input.isDriving = false;
     this.audio.silence();
+    this.setCourse(this.highway);
     this.resetRun();
     this.preview(this.config);
-    this.ui.showGarage({ ...this.config });
+    this.ui.showGarage({ ...this.config }, {
+      selected: this.stageId,
+      records: this.save.stageRecords,
+      downhill: { lengthMeters: this.highway.track.lengthMeters, ...this.save.bestOverall },
+    });
     this.rig.startOrbit({ radius: 9.4, height: 1.7, spin: 0.16, angle: Math.PI * 0.82 });
     this.frameGarage();
   }
@@ -367,13 +446,14 @@ export class Game {
     this.audio.start();
     this.revFor = 0;
     this.resetRun();
+    this.quality.startRun();
     this.phase = 'countdown';
     this.countdown = 0;
     this.countdownShown = 0;
     this.input.isDriving = true;
     this.useDrivingCamera(this.cameraMode, this.physics.vehicle);
     this.ui.setCamera(this.cameraMode);
-    this.ui.showHud(this.track.zones, this.track.lengthMeters);
+    this.ui.showHud(this.track.zones, this.track.lengthMeters, this.stageRun?.layout);
   }
 
   private resetRun(config = this.config, start?: RollingStart): void {
@@ -383,10 +463,16 @@ export class Game {
     this.fitted = resolveVehicle(config);
     this.audio.setEngine(this.fitted.sound);
     this.ensureView(config).repair();
-    this.trackView.resetProps();
-    this.judge.reset();
+    resetCourse(this.course);
+    this.slowFor = 0;
+    this.rig.isSoaring = false;
     if (start) this.judge.cursor = start.distanceMeters;
     this.stunts.reset();
+    this.subject.reset();
+    this.seen = this.physics.vehicle;
+    this.thrown = null;
+    // Survival ramps throw cars further down than the mountain's edge does.
+    this.stunts.plungeMeters = this.stageRun ? Infinity : PLUNGE_M;
     this.recorder.reset();
     this.replay = null;
     this.summary = null;
@@ -404,10 +490,18 @@ export class Game {
     this.outcome = outcome;
     this.endingFor = 0;
     this.restFor = 0;
-    if (outcome === 'finished') this.ui.flash('Finish', 1800);
+    if (this.stageRun) {
+      if (outcome !== 'retired') this.flashResult(this.stageRun);
+    } else if (outcome === 'finished') this.ui.flash('Finish', 1800);
     else if (outcome === 'wrecked') this.ui.flash('Totaled', 1800);
     else if (outcome === 'stranded') this.ui.flash('Stranded', 1400);
     else if (outcome === 'overboard') this.ui.flash('Over the edge', 1800);
+  }
+
+  private flashResult({ judge, layout }: StageRun): void {
+    const { cleared, isCleanSweep } = judge.result();
+    const { count, unit } = layout.stage;
+    this.ui.flash(isCleanSweep ? `All ${count} ${unit.many}` : `${cleared} of ${count} ${unit.many}`, 1800);
   }
 
   private showSummary(): void {
@@ -432,13 +526,20 @@ export class Game {
       previousBestStuntPoints: best.bestStuntPoints,
       canReplay: this.pickHighlight() !== null,
     };
-    this.save.submit(
-      modelId,
-      this.telemetry.distanceMeters,
-      this.telemetry.totaledPercent,
-      this.outcome === 'finished',
-      this.stunts.points,
-    );
+    if (this.stageRun) {
+      const report = this.stageRun.judge.result();
+      const { id } = report.stage;
+      this.summary.stage = { report, previousBest: this.save.stageRecords[id] ?? null };
+      this.save.submitStage(id, { points: report.points, cleared: report.cleared, jumpMeters: report.jumpMeters, modelId });
+    } else {
+      this.save.submit(
+        modelId,
+        this.telemetry.distanceMeters,
+        this.telemetry.totaledPercent,
+        this.outcome === 'finished',
+        this.stunts.points,
+      );
+    }
     this.presentSummary(this.summary);
   }
 
@@ -457,6 +558,11 @@ export class Game {
     this.rig.startDriving(mode, state);
   }
 
+  /** Views fixed to the machine are no use once nobody is on it. */
+  private leaveSaddle(state: VehicleState, mode: CameraMode): void {
+    if (mode === 'cockpit' || mode === 'hood') this.useDrivingCamera('chase', state);
+  }
+
   private cycleCamera(): void {
     if (this.phase === 'title' || this.phase === 'garage' || this.phase === 'summary') return;
     const isReplay = this.phase === 'replay';
@@ -467,12 +573,21 @@ export class Game {
       this.cameraMode = next;
       this.save.camera = next;
     }
-    this.useDrivingCamera(next, isReplay ? this.replay!.state.vehicle : this.physics.vehicle);
+    this.useDrivingCamera(next, this.seen);
+    if (this.seen !== (isReplay ? this.replay!.state.vehicle : this.physics.vehicle)) this.leaveSaddle(this.seen, next);
     this.ui.setCamera(next);
   }
 
   /** The best stunt of the run, or failing that the hardest hit. */
   private pickHighlight(): { start: number; end: number; label: string } | null {
+    if (this.stageRun?.lipS != null) {
+      // On a stage the jump is the story, from the last of the ramp until the dust settles.
+      const { lipS, touchS, judge, layout } = this.stageRun;
+      const start = lipS - REPLAY_LEAD_S;
+      const { count, unit } = layout.stage;
+      const label = `Cleared ${judge.result().cleared} of ${count} ${unit.many}`;
+      return { start, end: Math.min((touchS ?? this.clock) + STAGE_REPLAY_TAIL_S, this.clock, start + STAGE_REPLAY_MAX_S), label };
+    }
     const stunt = this.stunts.ranked()[0];
     if (stunt) {
       const start = stunt.startS - REPLAY_LEAD_S;
@@ -496,11 +611,13 @@ export class Game {
     this.replay.catchUp(this.quietSink(view));
 
     const { vehicle } = this.replay.state;
+    this.subject.reset();
+    this.seen = this.subject.follow(0, vehicle);
     this.replayCursor = this.track.locate(vehicle.position).distance;
     this.phase = 'replay';
     this.replayCamera = 'trackside';
     this.useDrivingCamera('trackside', vehicle);
-    this.rig.frameShot(this.focusOf(clip.start, clip.end));
+    if (!this.stageRun) this.rig.frameShot(this.focusOf(clip.start, clip.end));
     this.ui.setCamera('trackside');
     this.ui.showReplay(clip.label);
   }
@@ -562,11 +679,14 @@ export class Game {
       onProps: (props) => this.trackView.syncProps(props),
     });
     const { vehicle, damage } = replay.state;
-    this.replayCursor = this.track.locate(vehicle.position, this.replayCursor).distance;
+    const was = this.seen;
+    const seen = (this.seen = this.subject.follow(dt * replay.rate, vehicle));
+    if (was !== seen) this.leaveSaddle(seen, this.replayCamera);
+    this.replayCursor = this.track.locate(seen.position, this.replayCursor).distance;
     view.update(dt * replay.rate, vehicle, damage);
     this.audio.update(vehicle, !damage.isWrecked);
-    this.trackView.update(dt, vehicle.position, this.replayCursor);
-    this.rig.update(dt, vehicle);
+    this.trackView.update(dt, seen.position, this.replayCursor);
+    this.rig.update(dt, seen);
     if (replay.isOver) this.exitReplay();
   }
 
@@ -583,17 +703,17 @@ export class Game {
       if (this.phase === 'title') this.playTitle(dt);
       else if (this.phase === 'garage') this.playRev(dt);
       else this.simulate(dt);
-      const state = this.physics.vehicle;
-      this.trackView.update(dt, state.position, this.judge.cursor);
-      this.rig.update(dt, state);
+      this.trackView.update(dt, this.seen.position, this.judge.cursor);
+      this.rig.update(dt, this.seen);
     }
     (this.look ?? this.renderer).render(this.scene, this.rig.camera);
   }
 
   private simulate(frameDt: number): void {
     // A short slow-motion beat sells the final hit.
-    const slowed = this.phase === 'ending' && this.outcome === 'wrecked' && this.endingFor < WRECK_SLOW_MOTION_S;
-    const dt = slowed ? frameDt * 0.35 : frameDt;
+    const slowed = !this.stageRun && this.phase === 'ending' && this.outcome === 'wrecked' && this.endingFor < WRECK_SLOW_MOTION_S;
+    this.slowFor = Math.max(0, this.slowFor - frameDt);
+    const dt = slowed ? frameDt * 0.35 : this.slowFor > 0 ? frameDt * TOUCHDOWN_RATE : frameDt;
 
     this.physics.step(dt, this.chooseInput(frameDt));
 
@@ -601,11 +721,13 @@ export class Game {
     const view = this.ensureView();
     const isRecording = this.phase === 'racing' || this.phase === 'ending';
     if (isRecording) this.clock += dt;
+    this.watchRider(dt, vehicle);
     for (const hit of this.physics.drainImpacts()) {
       view.applyImpact(hit);
       if (isRecording) {
         this.recorder.recordImpact(this.clock, hit);
         this.stunts.onImpact(hit, this.clock, this.judge.distance);
+        if (this.phase === 'racing') this.stageRun?.judge.onImpact(hit);
       }
       this.audio.impact(hit);
       if (hit.kind !== 'scrape') this.rig.kick(hit.severity);
@@ -624,7 +746,13 @@ export class Game {
     }
 
     if (this.phase === 'racing') {
-      const outcome = this.judge.update(dt, vehicle, damage);
+      const longestAir = this.judge.longestAirSeconds;
+      let outcome = this.judge.update(dt, vehicle, damage);
+      if (this.stageRun) {
+        // A car parked on a container has no wheel on the ground, but it is not flying.
+        if (this.stageRun.touchS !== null) this.judge.longestAirSeconds = longestAir;
+        outcome = this.followStage(this.stageRun, dt);
+      }
       this.telemetry.isFinished = outcome === 'finished';
       if (this.judge.flippedFor > 0.6 && !this.hasShownRightingHint) {
         this.hasShownRightingHint = this.isRightingHintUp = true;
@@ -647,8 +775,48 @@ export class Game {
       this.restFor = isStill ? this.restFor + frameDt : 0;
       const isTumbling = this.outcome === 'wrecked' || this.outcome === 'overboard';
       const isDone = isTumbling && this.endingFor > WRECK_MIN_S && this.restFor > WRECK_REST_S;
-      if (isDone || this.endingFor >= ENDING_S[this.outcome]) this.showSummary();
+      const longest = this.stageRun && this.outcome !== 'retired' ? STAGE_ENDING_S : ENDING_S[this.outcome];
+      if (isDone || this.endingFor >= longest) this.showSummary();
     }
+  }
+
+  /** Hands the camera over when somebody comes off, and measures how far they got. */
+  private watchRider(dt: number, vehicle: VehicleState): void {
+    this.seen = this.subject.follow(dt, vehicle);
+    if (!vehicle.rider?.isThrown) return;
+    const { position } = this.seen;
+    if (!this.thrown) {
+      this.thrown = { atS: this.clock, from: { ...position }, distanceMeters: this.judge.distance, isDown: false };
+      this.slowFor = THROW_SLOW_S;
+      this.leaveSaddle(this.seen, this.cameraMode);
+      this.ui.flash('Unseated', 1400);
+    }
+    if (this.thrown.isDown || !vehicle.rider.isSettled) return;
+    this.thrown.isDown = true;
+    const { atS, from, distanceMeters } = this.thrown;
+    const meters = Math.hypot(position.x - from.x, position.y - from.y, position.z - from.z);
+    this.stunts.onRiderDown(atS, this.clock, meters, distanceMeters);
+  }
+
+  /** One frame of an attempt. Returns the outcome once it is over. */
+  private followStage(run: StageRun, dt: number): RunOutcome | null {
+    const { vehicle, damage, movedProps } = this.physics;
+    const { judge, layout, progress } = run;
+    const isOver = judge.update(dt, vehicle, damage, movedProps);
+    if (run.lipS === null && judge.cursor >= layout.lipMeters) run.lipS = this.clock;
+    if (run.touchS === null && judge.phase !== 'in_run' && judge.phase !== 'flight') {
+      run.touchS = this.clock;
+      this.slowFor = TOUCHDOWN_SLOW_S;
+    }
+    this.rig.isSoaring = judge.phase === 'flight';
+    progress.phase = judge.phase;
+    progress.toLipMeters = layout.lipMeters - judge.cursor;
+    progress.cleared = judge.cleared;
+    progress.jumpMeters = judge.jumpMeters;
+    if (!isOver) return null;
+    if (layout.isOutOfBounds(vehicle.position, judge.cursor)) return 'overboard';
+    if (judge.hasSurvived) return 'finished';
+    return damage.isWrecked ? 'wrecked' : 'stranded';
   }
 
   private chooseInput(dt: number): DriverInput {
@@ -680,6 +848,7 @@ export class Game {
     t.speedKmh = vehicle.speedKmh;
     t.gear = vehicle.gear;
     t.distanceMeters = judge.distance;
+    t.trackLengthMeters = this.track.lengthMeters;
     t.currentZone = this.track.zoneAt(judge.cursor).name;
     t.totaledPercent = damage.totaledPercent;
     t.isWrecked = damage.isWrecked;
@@ -696,6 +865,7 @@ export class Game {
     hud.liveStunt = this.stunts.live;
     hud.lastStunt = this.stunts.last;
     hud.stuntPoints = this.stunts.points;
+    hud.stage = this.stageRun?.progress;
     this.ui.updateHud(hud);
   }
 
@@ -747,8 +917,8 @@ export class Game {
     this.view?.dispose();
     for (const car of this.warmCars) car.dispose();
     this.look?.dispose();
-    this.trackView.dispose();
-    this.physics.dispose();
+    disposeCourse(this.highway);
+    if (this.stageCourse) disposeCourse(this.stageCourse);
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

@@ -10,7 +10,7 @@ const SETTLE_REST_S = 0.6;
 const MIN_TUMBLE_TURNS = 0.6;
 const HEAVY_HIT_POINTS = 14;
 /** The road never drops this far under one jump, so anything more means the car went over the edge. */
-const PLUNGE_M = 20;
+export const PLUNGE_M = 20;
 
 const COUNT_WORDS = ['', '', 'Double ', 'Triple ', 'Quadruple '];
 
@@ -23,6 +23,8 @@ export class StuntTracker {
   /** Name of what is happening right now, or null. */
   live: string | null = null;
   points = 0;
+  /** A drop this deep is a fall off the mountain rather than a jump. */
+  plungeMeters = PLUNGE_M;
 
   private phase: 'driving' | 'air' | 'tumble' = 'driving';
   private pitch = 0;
@@ -37,6 +39,7 @@ export class StuntTracker {
   private wheelsFor = 0;
   private restFor = 0;
   private airTime = 0;
+  private hop = 0;
   private entryKmh = 0;
   private recentKmh = 0;
   /** Hardest hit taken mid-air or mid-tumble; reported on its own if no real tumble follows. */
@@ -97,7 +100,9 @@ export class StuntTracker {
     }
 
     this.rotate(dt, v);
-    this.airTime = Math.max(this.airTime, v.airTimeSeconds);
+    // Parked on top of something is not flying, though no wheel is on the ground.
+    this.hop = v.isAirborne && Math.abs(v.speedKmh) > 8 ? this.hop + dt : 0;
+    this.airTime = Math.max(this.airTime, this.hop);
     const isUpright = upY(v) > 0.55;
     this.wheelsFor = grounded >= 2 && isUpright ? this.wheelsFor + dt : 0;
     const spin = Math.hypot(v.angularVelocity.x, v.angularVelocity.y, v.angularVelocity.z);
@@ -115,6 +120,13 @@ export class StuntTracker {
     else if (this.restFor > SETTLE_REST_S) this.finish(nowS, false, damage);
   }
 
+  /** The rider has come to rest, this far from where they let go. */
+  onRiderDown(thrownS: number, nowS: number, meters: number, distanceM: number): void {
+    const flown = Math.round(meters);
+    if (flown < 3) return;
+    this.add('crash', `Thrown ${flown} m`, 150 + flown * 10, false, thrownS, nowS, distanceM);
+  }
+
   /** Close whatever is in progress; call when the run is over. */
   flush(nowS: number, damage: DamageState): void {
     if (this.phase !== 'driving') this.finish(nowS, false, damage);
@@ -122,7 +134,7 @@ export class StuntTracker {
 
   private finish(nowS: number, isOnWheels: boolean, damage: DamageState): void {
     const fell = Math.round(this.startY - this.lastY);
-    const plunge = fell >= PLUNGE_M ? fell : 0;
+    const plunge = fell >= this.plungeMeters ? fell : 0;
     if (this.phase === 'air' && isOnWheels && !plunge) {
       const name = this.trickName(true);
       if (name) {
@@ -184,7 +196,7 @@ export class StuntTracker {
   private toDriving(): void {
     this.phase = 'driving';
     this.pitch = this.roll = this.yaw = this.turned = 0;
-    this.wheelsFor = this.restFor = this.airTime = 0;
+    this.wheelsFor = this.restFor = this.airTime = this.hop = 0;
     this.live = null;
     this.heavyHit = null;
   }

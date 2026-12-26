@@ -83,12 +83,12 @@ if (params.get('aa') === '0') {
 localStorage.clear();
 const uiRoot = document.querySelector<HTMLElement>('#ui')!;
 uiRoot.hidden = params.get('ui') !== '1';
-const game = await Game.create(document.querySelector<HTMLElement>('#stage')!, uiRoot);
+// Without its own ink, so this page can switch strengths and time the passes.
+const game = await Game.create(document.querySelector<HTMLElement>('#stage')!, uiRoot, undefined, false);
 const inside = game as unknown as Inside;
 const { renderer } = game;
 renderer.setAnimationLoop(null);
 
-// Until the game calls the look itself, stand between it and the renderer.
 const look = createLook(renderer);
 const threeRender = renderer.render.bind(renderer);
 /** Wraps every pass while the GPU is being timed. */

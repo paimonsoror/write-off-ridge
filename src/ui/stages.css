@@ -1,0 +1,432 @@
+/* Survival mode: the fork in the road, the board of stages, the jump dashboard and its claim. */
+.wo-ui {
+  .picture-slot,
+  .picture-frame {
+    display: block;
+    height: 100%;
+    min-height: 0;
+  }
+  .picture-frame {
+    position: relative;
+    overflow: hidden;
+  }
+  /* Scenery runs on past the drawing's own edges; the frame decides where it stops. */
+  .picture {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+
+  /* ---------------------------------------------------------------- where to */
+
+  .destinations {
+    grid-area: 1 / 2;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 33em));
+    justify-content: center;
+    gap: 0.9em;
+    padding: 1.7em 1em 0;
+  }
+  .destination-slot {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .destination {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.35em;
+    padding: 0.75em 0.85em 0.6em;
+    line-height: 1.15;
+    text-align: left;
+    strong {
+      font-size: 1.5em;
+      font-weight: 900;
+      line-height: 1.05;
+    }
+    .picture-frame {
+      aspect-ratio: 300 / 62;
+      height: auto;
+      border-radius: 0.2em;
+    }
+  }
+  .destination[aria-pressed='true'] {
+    outline-color: var(--color-warn);
+    outline-width: 0.24em;
+  }
+  .destination:not([aria-pressed='true']):hover {
+    filter: brightness(1.12);
+  }
+  .destination:focus-visible {
+    outline: 0.28em solid #fff;
+    outline-offset: 0.1em;
+  }
+  .destination-line {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.8em;
+    font-weight: 600;
+    white-space: nowrap;
+    b {
+      font-weight: 800;
+    }
+    > :first-child {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+  /* The tab a highway sign wears for its exit number. */
+  .this-launch {
+    position: absolute;
+    right: 0.9em;
+    bottom: calc(100% - 0.32em);
+    padding: 0.42em 0.7em 0.3em;
+    font-size: 0.93em;
+    font-weight: 900;
+    line-height: 1;
+    color: #000;
+    background: var(--color-warn);
+    border: 0.14em solid #000;
+    border-radius: 0.4em 0.4em 0 0;
+    visibility: hidden;
+  }
+  .destination[aria-pressed='true'] .this-launch {
+    visibility: visible;
+  }
+  .browse {
+    position: absolute;
+    top: 0.65em;
+    right: 0.75em;
+    padding: 0.42em 0.7em 0.26em;
+    font-size: 0.95em;
+  }
+
+  /* ---------------------------------------------------------------- the board */
+
+  .stage-board {
+    container-type: inline-size;
+    grid-area: 1 / 2 / 4 / 3;
+    z-index: 1;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 0.5em;
+    padding: 0.7em 1em 0 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .stage-board-head {
+    display: flex;
+    align-items: center;
+    gap: 0.9em;
+    h2 {
+      font-size: 1.9em;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      line-height: 1;
+      white-space: nowrap;
+    }
+    p {
+      flex: 1;
+      line-height: 1.15;
+      text-wrap: balance;
+    }
+    .act {
+      flex: none;
+    }
+  }
+  .stage-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(4, minmax(min-content, 1fr));
+    gap: 0.5em;
+  }
+  .stage-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(3em, 1fr) auto;
+    gap: 0.28em;
+    min-height: 0;
+    padding: 0.5em 0.6em 0.4em;
+    line-height: 1.15;
+    text-align: left;
+    background: #fff;
+    transition: background-color 90ms;
+  }
+  .stage-card:hover {
+    background: #fff3c9;
+  }
+  .stage-card[aria-pressed='true'] {
+    color: #fff;
+    background: var(--color-scenic);
+    outline: 0.14em solid #fff;
+    outline-offset: -0.3em;
+    border-radius: 0.5em;
+  }
+  .stage-card:focus-visible {
+    outline: 0.22em solid var(--color-pen);
+    outline-offset: 0;
+  }
+  .stage-card-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.6em;
+    font-weight: 600;
+    white-space: nowrap;
+    strong {
+      font-size: 1.2em;
+      font-weight: 900;
+    }
+  }
+  .stage-brief {
+    font-size: 0.93em;
+    text-wrap: pretty;
+  }
+  .pen-best {
+    font: 400 1.3em/0.8 var(--font-pen);
+    color: var(--color-pen);
+  }
+  .stage-card[aria-pressed='true'] .pen-best {
+    color: #fff;
+  }
+  @container (max-width: 48em) {
+    .is-roomy {
+      display: none;
+    }
+  }
+
+  /* ---------------------------------------------------------------- the jump */
+
+  /* The lip and the landing appear under the top sign, so Totaled moves to the corner the zones left empty. */
+  .is-stage .hud-top {
+    position: static;
+  }
+  .is-stage .hanger {
+    position: absolute;
+    left: 1.3em;
+    bottom: 1.3em;
+    margin: 0;
+    padding: 0;
+    .link {
+      display: none;
+    }
+    .hit {
+      top: 0.3em;
+    }
+  }
+
+  /* Brown like the other attractions; turned inside out while the count is still running. */
+  .stage-sign {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    column-gap: 0.9em;
+    position: absolute;
+    top: 0.9em;
+    left: calc(50% - 10.7em);
+    width: 21.4em;
+    padding: 0.7em 1.1em 0.85em;
+    color: #fff;
+    background: var(--color-scenic);
+    outline: 0.14em solid #fff;
+    outline-offset: -0.32em;
+    contain: layout paint style;
+  }
+  .stage-figure {
+    min-width: 1.15em;
+    font-size: 5em;
+    font-weight: 900;
+    letter-spacing: -0.04em;
+    line-height: 0.84;
+    text-align: right;
+    padding-top: 0.1em;
+    transform-origin: 60% 50%;
+  }
+  .stage-lines {
+    display: grid;
+    line-height: 1.12;
+    white-space: nowrap;
+    b {
+      font-size: 1.4em;
+      font-weight: 900;
+    }
+    span {
+      font-weight: 600;
+    }
+  }
+  .stage-bar {
+    position: relative;
+    grid-column: 1 / -1;
+    height: 0.7em;
+    margin-top: 0.4em;
+    background: rgb(0 0 0 / 0.35);
+    overflow: hidden;
+  }
+  .stage-bar-fill {
+    position: absolute;
+    inset: 0;
+    background: #fff;
+    transform: scaleX(0);
+    transform-origin: 0 50%;
+    will-change: transform;
+  }
+  /* One notch for each target once there is something to count. */
+  .stage-sign:not([data-state='ramp']) .stage-bar::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(90deg, transparent 0 calc(100% / var(--count) - 0.12em), var(--notch) 0 calc(100% / var(--count)));
+    --notch: var(--color-scenic);
+  }
+  .stage-sign[data-state='flight'] {
+    color: var(--color-scenic);
+    background: #fff;
+    outline-color: var(--color-scenic);
+    .stage-bar {
+      background: #e2d6cc;
+    }
+    .stage-bar-fill {
+      background: var(--color-scenic);
+    }
+    .stage-bar::after {
+      --notch: #fff;
+    }
+  }
+  .stage-sign[data-state='swept'] {
+    color: #000;
+    background: var(--color-warn);
+    outline-color: #000;
+    .stage-bar-fill {
+      background: #000;
+    }
+    .stage-bar::after {
+      --notch: var(--color-warn);
+    }
+  }
+
+  /* ---------------------------------------------------------------- the claim */
+
+  .incident-sketch {
+    aspect-ratio: 300 / 54;
+    border: 0.12em solid #000;
+    .pen {
+      stroke-width: 1.3;
+    }
+  }
+  .jump-sheet {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    gap: 1.4em;
+  }
+  .jump-facts {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.5em;
+    .plan-box {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 0.4em;
+      padding-right: 0.8em;
+    }
+    .plan {
+      flex: 1;
+      min-width: 0;
+    }
+    p {
+      display: grid;
+      justify-items: end;
+      font-weight: 700;
+      line-height: 1.05;
+    }
+    p b {
+      font-size: 1.75em;
+      font-weight: 900;
+      color: #000;
+    }
+    .field {
+      grid-template-columns: 8.6em 1fr;
+    }
+  }
+  .claim .score {
+    align-self: start;
+    tfoot th {
+      font-size: 1.3em;
+      font-weight: 900;
+      line-height: 1.05;
+      small {
+        display: block;
+        font-weight: 600;
+      }
+      .pen-note {
+        margin-left: 0.4em;
+        font-size: 1.5em;
+      }
+    }
+    tfoot td {
+      padding-top: 0.12em;
+      font-size: 2.3em;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+    }
+  }
+  .points-total {
+    position: relative;
+    display: inline-block;
+  }
+  .pen-ring {
+    position: absolute;
+    inset: -0.12em -0.3em 0.02em;
+    width: calc(100% + 0.6em);
+    height: calc(100% + 0.1em);
+    overflow: visible;
+  }
+  /* A sweep's seal is a sticker, slapped half over the sketch that earned it. */
+  .is-jump .seal {
+    z-index: 1;
+    width: 9.8em;
+    height: 9.8em;
+    margin: -1em -0.5em -2.9em 0;
+    span {
+      font-size: 1.45em;
+    }
+  }
+  .is-jump .act-primary {
+    font-size: 1.12em;
+  }
+
+  @media (max-width: 600px) {
+    .stage-grid {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: none;
+      grid-auto-rows: minmax(9em, auto);
+      overflow-y: auto;
+    }
+  }
+  @media (max-width: 900px) {
+    .stage-sign {
+      top: 4.1em;
+    }
+    .destinations {
+      grid-area: 1 / 1;
+      padding: 1.5em 0.5em 0;
+      gap: 0.5em;
+      .picture-frame {
+        display: none;
+      }
+    }
+    .browse {
+      top: auto;
+      bottom: 0.6em;
+    }
+    .stage-board {
+      grid-area: 1 / 1 / 5 / 2;
+      padding: 0.8em 1em;
+    }
+  }
+}

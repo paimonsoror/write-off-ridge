@@ -114,31 +114,50 @@ export const MODS: readonly ModSpec[] = [
     id: 'touring', slot: 'exhaust', name: 'Library Pass',
     gist: 'Whisper quiet, slightly less power.',
     blurb: 'Whisper quiet, so you can hear yourself scream. Costs a little power.',
-    exhaust: { style: 'touring', power: 0.97, sound: { loudness: 0.52, rasp: -0.28, burble: -0.2, crackle: -0.3, whine: 1.2 } },
+    exhaust: { style: 'touring', power: 0.97, sound: {
+      loudness: 0.95, crackle: -1, whine: 0.06,
+      voice: { openHz: 330, tones: [{ hz: 90, q: 0.9, db: 4 }], grit: 0, breath: 0.12, breathHz: 3200, sub: 0, lope: 0, pan: 0, overrun: 'none' },
+    } },
   },
   {
     id: 'sport', slot: 'exhaust', name: 'Cat-Back Sport',
     gist: 'A bit more power, pops when you lift.',
     blurb: 'A bit more power and a proper note, with a pop when you lift.',
-    exhaust: { style: 'sport', power: 1.03, sound: { loudness: 1.15, rasp: 0.14, burble: 0.05, crackle: 0.25, whine: 1 } },
+    exhaust: { style: 'sport', power: 1.03, sound: {
+      loudness: 0.68, crackle: 0.45, whine: 0,
+      // Nasal and tight: the pipe rings in the middle and the bottom is tuned out.
+      voice: { openHz: 3000, tones: [{ hz: 900, q: 1.5, db: 14 }, { hz: 170, q: 0.6, db: -13 }, { hz: 2100, q: 1.8, db: 9 }], grit: 0.6, breath: 0.3, breathHz: 1200, sub: 0, lope: 0, pan: 0, overrun: 'pops' },
+    } },
   },
   {
     id: 'straight', slot: 'exhaust', name: 'Straight Pipe',
     gist: 'More power, no manners.',
     blurb: 'Lighter, stronger and rude about it. The neighbours have written letters.',
-    exhaust: { style: 'straight', power: 1.06, sound: { loudness: 1.4, rasp: 0.42, burble: 0.1, crackle: 0.5, whine: 0.9 } },
+    exhaust: { style: 'straight', power: 1.06, sound: {
+      loudness: 0.58, crackle: 0.8, whine: 0,
+      // Torn sheet metal: all edge, no body.
+      voice: { openHz: 10000, tones: [{ hz: 2500, q: 1.3, db: 15 }, { hz: 4600, q: 1.6, db: 9 }, { hz: 220, q: 0.7, db: -9 }], grit: 1, breath: 0.85, breathHz: 3600, sub: 0, lope: 0, pan: 0, overrun: 'gunfire' },
+    } },
   },
   {
     id: 'side_pipes', slot: 'exhaust', name: 'Side Pipes',
     gist: 'Good pull and a deep bark. Hangs low.',
     blurb: 'Strong pull and a deep bark by your ear, but they hang where the bumps are.',
-    exhaust: { style: 'side', power: 1.05, sound: { loudness: 1.28, rasp: 0.25, burble: 0.3, crackle: 0.35, whine: 0.9 } },
+    exhaust: { style: 'side', power: 1.05, sound: {
+      loudness: 1.05, crackle: 0.6, whine: 0,
+      // A bark from one side: chesty, uneven, nothing on top.
+      voice: { openHz: 1300, tones: [{ hz: 170, q: 0.7, db: 10 }, { hz: 640, q: 0.8, db: 12 }, { hz: 1100, q: 0.9, db: -10 }], grit: 0.6, breath: 0.3, breathHz: 420, sub: 0, lope: 0.55, pan: -0.6, overrun: 'bangs' },
+    } },
   },
   {
     id: 'stacks', slot: 'exhaust', name: 'Big Rig Stacks',
     gist: 'Truck-stop rumble. Gone in a rollover.',
     blurb: 'Two chimneys and a truck-stop rumble. Top-heavy, and gone at the first rollover.',
-    exhaust: { style: 'stacks', power: 1.02, sound: { loudness: 1.32, rasp: 0.08, burble: 0.45, crackle: 0.3, whine: 1.3 } },
+    exhaust: { style: 'stacks', power: 1.02, sound: {
+      loudness: 1.3, crackle: 0.7, whine: 0.55,
+      // A truck: half the pitch, chuffing, with a turbo on top and air brakes when you lift.
+      voice: { openHz: 700, tones: [{ hz: 72, q: 1.4, db: 12 }, { hz: 480, q: 0.9, db: -10 }, { hz: 1500, q: 2.5, db: 6 }], grit: 0.5, breath: 0.55, breathHz: 1700, sub: 1, lope: 0.4, pan: 0, overrun: 'hiss' },
+    } },
   },
   {
     id: 'pocket_shot', slot: 'nitrous', name: 'Pocket Shot',

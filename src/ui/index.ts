@@ -1,4 +1,5 @@
 import './ui.css';
+import './stages.css';
 import type { CameraMode, GameUi, UiCallbacks } from '../shared/contract.ts';
 import { h } from './dom.ts';
 import { createFlash } from './flash.ts';
@@ -10,7 +11,10 @@ import { createReplay } from './replay.ts';
 export function createGameUi(container: HTMLElement, callbacks: UiCallbacks): GameUi {
   const garage = createGarage(callbacks);
   const hud = createHud(callbacks);
-  const postRun = createPostRun(callbacks);
+  const postRun = createPostRun(callbacks, () => {
+    garage.startOnStages();
+    callbacks.onTweak();
+  });
   const replay = createReplay(callbacks);
   const flash = createFlash();
   const root = h('div', { class: 'wo-ui' }, flash.root);
@@ -28,15 +32,15 @@ export function createGameUi(container: HTMLElement, callbacks: UiCallbacks): Ga
   let camera: CameraMode | null = null;
 
   return {
-    showGarage(config) {
+    showGarage(config, stages) {
       flash.clear();
-      garage.show(config);
       open(garage.root);
+      garage.show(config, stages);
     },
     carArea: () => garage.carArea(),
-    showHud(zones, trackLengthMeters) {
+    showHud(zones, trackLengthMeters, stage) {
       flash.clear();
-      hud.show(zones, trackLengthMeters);
+      hud.show(zones, trackLengthMeters, stage);
       open(hud.root);
     },
     updateHud: (frame) => hud.update(frame),

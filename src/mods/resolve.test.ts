@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MOD_SLOTS } from '../shared/contract.ts';
+import { MAX_LOUDNESS } from './engine-sounds.ts';
 import type { ModLoadout, VehicleConfig } from '../shared/contract.ts';
 import { stockConfig, VEHICLE_CATALOG, VEHICLE_ORDER } from '../shared/vehicle-catalog.ts';
 import { BODY_FIT } from './body-fit.ts';
@@ -130,15 +131,15 @@ test('armour covers its own zones, each side its own', () => {
   assert.ok(off.left === 1 && off.right < 1);
 });
 
-test('an exhaust that falls off leaves the engine louder and raspier', () => {
+test('an exhaust that falls off leaves the engine louder and rougher', () => {
   for (const id of VEHICLE_ORDER) {
     for (const { id: exhaust } of modsFor('exhaust')) {
       const { sound, soundOpen, outlets, outletsOpen } = resolveVehicle({ ...stockConfig(id), mods: { exhaust } });
-      assert.ok(soundOpen.rasp >= sound.rasp && soundOpen.loudness >= Math.min(1.5, sound.loudness), `${id} ${exhaust}`);
-      assert.ok(soundOpen.loudness > sound.loudness || sound.loudness === 1.5, `${id} ${exhaust}`);
+      assert.ok(soundOpen.loudness > sound.loudness && soundOpen.voice.grit >= sound.voice.grit, `${id} ${exhaust}`);
       for (const s of [sound, soundOpen]) {
-        assert.ok(s.loudness > 0 && s.loudness <= 1.5);
-        for (const v of [s.rasp, s.burble, s.crackle, s.whine]) assert.ok(v >= 0 && v <= 1);
+        assert.ok(s.loudness > 0 && s.loudness <= MAX_LOUDNESS);
+        const { grit, breath, sub, lope } = s.voice;
+        for (const v of [s.rasp, s.burble, s.crackle, s.whine, grit, breath, sub, lope]) assert.ok(v >= 0 && v <= 1);
       }
       for (const o of [...outlets, ...outletsOpen]) {
         const { x, y, z } = o.direction;

@@ -43,6 +43,7 @@ export function createLook(renderer: THREE.WebGLRenderer): Look {
     uniforms.uInkTone.value.set(style.cel, style.shade, style.hatch, style.scuffs);
     uniforms.uInkPrint.value.x = style.dots;
     pass.pen.set(style.outline, style.weight, style.crease, style.punch);
+    pass.width = style.width;
   };
   setStyle(STYLES.inked);
   fit();

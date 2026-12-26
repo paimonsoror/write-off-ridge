@@ -228,8 +228,9 @@ export function createCoursePlan(seed: number): CoursePlan {
   prop('barrel', 704, -3.1);
 
   bump(728, 0.14, 1.8);
-  bump(744, 0.15, 1.2, -4 * m, 4);
-  bump(752, 0.15, 1.2, 4 * m, 4);
+  // Left then right rocks a light car. Any taller and it rolls at 100 km/h on luck alone.
+  bump(744, 0.11, 1.2, -4 * m, 4);
+  bump(752, 0.11, 1.2, 4 * m, 4);
   bump(772, 0.16, 2);
 
   // -------------------------------------------------------------- Launch Ramps

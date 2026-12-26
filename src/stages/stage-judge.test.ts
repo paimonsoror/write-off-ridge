@@ -209,4 +209,34 @@ describe('StageJudge', () => {
     assert.equal(judge.result().points, 0);
     assert.equal(judge.result().cleared, 0);
   });
+
+  /** A machine lying where it landed while its rider, 11 parts of them, is somewhere further on. */
+  const riderless = (s: number, riderS: number, isSettled = false): VehicleState => ({
+    ...car({ s, kmh: 0, grounded: true }),
+    rider: { isThrown: true, isSettled, parts: Array.from({ length: 11 }, () => ({ position: { x: 0, y: 1, z: -riderS } })) },
+  }) as unknown as VehicleState;
+
+  it('waits for a thrown rider, pays for the distance, and does not call it surviving', () => {
+    const judge = new StageJudge(layout);
+    flyTo(judge, 154);
+    judge.update(DT, car({ s: 154, grounded: true }), damage());
+    for (let t = 0; t < 5; t += DT) assert.equal(judge.update(DT, riderless(156, 156 + t * 10), damage(4)), false, 'the rider is still going');
+    assert.equal(judge.update(DT, riderless(156, 206, true), damage(4)), true);
+    const r = judge.result();
+    assert.equal(r.hasSurvived, false);
+    assert.equal(r.cleared, 5, 'the machine sets the count');
+    const line = r.lines.find((l) => l.label.startsWith('Rider went on'))!;
+    assert.equal(line.label, 'Rider went on for 51 m');
+    assert.ok(Math.abs(line.points - 51 * SCORE.perRiderMeter) <= 5);
+  });
+
+  it('starts from nothing again after a reset', () => {
+    const judge = new StageJudge(layout);
+    judge.update(DT, riderless(120, 180, true), damage());
+    judge.reset();
+    flyTo(judge, 154);
+    judge.update(DT, car({ s: 154, grounded: true }), damage());
+    settle(judge, { s: 190 });
+    assert.ok(!judge.result().lines.some((l) => l.label.startsWith('Rider')));
+  });
 });

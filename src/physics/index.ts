@@ -23,6 +23,8 @@ import type { ShellHit } from './damage.ts';
 import { clamp, lerp } from './math.ts';
 import { Smash } from './smash.ts';
 import { shellFriction, Tumble } from './tumble.ts';
+import { clampRideConfig, createRideBody, deriveRideParams, isRide } from './rides/machine.ts';
+import { Ride } from './rides/ride.ts';
 import * as T from './tuning.ts';
 import { deriveParams, Vehicle } from './vehicle.ts';
 import { buildCourse, createCarBody, mix, mixRotation, OBSTACLES_ONLY } from './world.ts';
@@ -83,6 +85,7 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
   private readonly damageModel = new DamageModel();
   private readonly smash = new Smash();
   private readonly tumble = new Tumble();
+  private readonly ride = new Ride();
   private readonly boltOns = new BoltOns((handle) => this.surfaces.get(handle) ?? 'asphalt');
   /** Something solid was close enough for this step to look out for it. */
   private isNearSolid = false;
@@ -145,7 +148,8 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
 
   reset(config: VehicleConfig, start?: RollingStart): void {
     if (this.isDisposed) return;
-    const params = deriveParams(clampConfig(config));
+    const hasRider = isRide(config.modelId);
+    const params = hasRider ? deriveRideParams(clampRideConfig(config)) : deriveParams(clampConfig(config));
     this.world?.free();
     const world = RAPIER.World.restoreSnapshot(this.snapshot);
     this.world = world;
@@ -156,7 +160,7 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
     const { position: at, rotation } = start ? roadPose(this.track, start) : this.track.spawn;
     const height = params.spec.halfExtents.y + params.config.rideHeight - sag;
     const { x, y, z, w } = rotation;
-    this.car = createCarBody(
+    this.car = (hasRider ? createRideBody : createCarBody)(
       world,
       params,
       {
@@ -167,6 +171,9 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
       rotation,
     );
     this.sim.attach(world, this.car.body, params, sag);
+    if (hasRider) this.ride.attach(world, this.sim, this.car.body);
+    else this.ride.detach();
+    this.vehicle.rider = hasRider ? this.ride.state : undefined;
     if (start) this.sim.rollAt(clamp(start.speedKmh, 0, 500) / 3.6);
     this.damageModel.reset(params);
     this.smash.reset();
@@ -243,10 +250,11 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
   // -------------------------------------------------------------- stepping
 
   private fixedStep(input: DriverInput): void {
-    const { sim } = this;
+    const { sim, ride } = this;
     const body = this.car!.body;
     this.savePrevious();
-    sim.update(T.FIXED_DT, input, this.damage);
+    sim.update(T.FIXED_DT, ride.filter(input), this.damage);
+    if (ride.isActive) ride.balance(T.FIXED_DT);
     body.linvel(this.velocityBefore);
     body.angvel(this.spinBefore);
     this.stepWorld();
@@ -271,6 +279,7 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
       this.hits, this.hitCount, this.isNearSolid, this.damageModel, this.tumble,
     );
     this.dropLostGuards();
+    if (ride.isActive) ride.update(T.FIXED_DT);
     this.hasFastProp = false;
     for (const prop of this.props) {
       prop.sync();
@@ -386,6 +395,7 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
   }
 
   private readonly onPair = (other: RAPIER.Collider): void => {
+    if (this.ride.doll.owns(other)) return;
     this.otherCollider = other;
     this.world!.contactPair(this.car!.colliders[this.carColliderIndex]!, other, this.onManifold);
   };
@@ -518,6 +528,8 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
     out.nitrous01 = sim.nitrous.isFitted ? sim.nitrous.gas01 : undefined;
     out.isBoosting = sim.nitrous.isBoosting;
     out.isUpsideDown = 1 - 2 * (q.x * q.x + q.z * q.z) < 0;
+
+    this.ride.publish(alpha);
 
     const { restY, bumpTravel } = sim.params;
     for (let i = 0; i < 4; i++) {

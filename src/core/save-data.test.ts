@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import { beforeEach, describe, it } from 'node:test';
+import { SaveData } from './save-data.ts';
+
+const KEY = 'write-off-ridge:v1';
+const disk = new Map<string, string>();
+Object.assign(globalThis, {
+  localStorage: { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v) },
+});
+
+const attempt = { points: 4000, cleared: 31, jumpMeters: 107, modelId: '86_coupe' } as const;
+
+it('finds the best downhill results over all cars', () => {
+  disk.clear();
+  const save = new SaveData();
+  assert.deepEqual(save.bestOverall, { bestMeters: null, bestTotaled: null });
+  save.submit('86_coupe', 3200, 14, true, 0);
+  save.submit('micro_van', 900, 100, false, 0);
+  assert.deepEqual(save.bestOverall, { bestMeters: 3200, bestTotaled: 14 });
+});
+
+describe('survival records', () => {
+  beforeEach(() => disk.clear());
+
+  it('keeps the best attempt and the chosen stage between visits', () => {
+    const first = new SaveData();
+    first.stageId = 'forty_cars';
+    first.submitStage('forty_cars', attempt);
+    first.submitStage('forty_cars', { ...attempt, points: 3000, cleared: 40 });
+    const later = new SaveData();
+    assert.equal(later.stageId, 'forty_cars');
+    assert.deepEqual(later.stageRecords, { forty_cars: attempt });
+  });
+
+  it('starts clean from a save made before survival mode', () => {
+    disk.set(KEY, JSON.stringify({ muted: true, records: {} }));
+    const save = new SaveData();
+    assert.equal(save.stageId, null);
+    assert.deepEqual(save.stageRecords, {});
+    assert.equal(save.muted, true);
+  });
+
+  it('drops stages and numbers that make no sense', () => {
+    disk.set(KEY, JSON.stringify({
+      stageId: 'moon_landing',
+      stageRecords: {
+        moon_landing: attempt,
+        low_tide: { ...attempt, points: 'lots' },
+        fourteen_buses: { ...attempt, modelId: 'tank' },
+        forty_cars: { ...attempt, cleared: 99 },
+      },
+    }));
+    const save = new SaveData();
+    assert.equal(save.stageId, null);
+    assert.deepEqual(save.stageRecords, { forty_cars: { ...attempt, cleared: 40 } });
+  });
+});

@@ -60,8 +60,8 @@ export interface ExhaustEffect {
   style: ExhaustStyle;
   /** Engine power multiplier. */
   power: number;
-  /** `loudness` and `whine` multiply the car's own sound, the rest add to it. */
-  sound: Readonly<Omit<EngineSound, 'cylinders' | 'idleRpm' | 'redlineRpm'>>;
+  /** `loudness` multiplies the car's own, `crackle` and `whine` add to it, and the voice replaces it. */
+  sound: Readonly<Pick<EngineSound, 'loudness' | 'crackle' | 'whine' | 'voice'>>;
 }
 
 interface ModBase<S extends ModSlot> {

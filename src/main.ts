@@ -32,9 +32,14 @@ try {
     Object.assign(window, { __game: game });
     if (debug === 'autopilot') {
       const { createAutopilot } = await import('./core/autopilot.ts');
-      const pilot = createAutopilot(game.track);
-      const { physics } = game;
-      game.driver = () => pilot.drive(physics.vehicle);
+      const { flatOut } = await import('./stages/index.ts');
+      const running = game;
+      const pilot = createAutopilot(running.track);
+      const input = { throttle: 0, brake: 0, steer: 0, handbrake: false };
+      game.driver = () => {
+        const { vehicle } = running.physics;
+        return running.stageRun ? flatOut(vehicle, running.stageRun.judge, input) : pilot.drive(vehicle);
+      };
     }
   }
   if (debug === null || debug === 'title') await intro.showTitle();

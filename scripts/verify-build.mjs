@@ -1,10 +1,13 @@
 // Pre-deploy gate for the production bundle. Start `npm run preview` first, then:
-//   node scripts/verify-build.mjs [http://localhost:4173]
-// Checks assets, console, launch by click and keyboard, restart leaks, then frame rate on its own.
+//   node scripts/verify-build.mjs [http://localhost:4173] [play|fps]
+// `play` checks assets, console, launch by click and keyboard, survival stages and restart leaks.
+// `fps` measures frame rate and needs a quiet computer. Leave it out for both, one after the other.
 import { mkdirSync } from 'node:fs';
 import { launchBrowser } from './browser.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4173';
+const part = process.argv[3] ?? 'all';
+if (!['all', 'play', 'fps'].includes(part)) throw new Error(`Unknown part: ${part}`);
 const shots = '.shots/verify';
 mkdirSync(shots, { recursive: true });
 const problems = [];
@@ -16,7 +19,7 @@ const note = (label, ok, detail = '') => {
 const EXPECTED_TYPE = { js: /javascript/, css: /css/, svg: /svg/, woff2: /font|octet/, woff: /font|octet/, wasm: /wasm/, png: /png/, webp: /webp/, glb: /gltf|octet/, jpg: /jpeg/ };
 
 /** Opens a page and records anything that would be a red line in the console or network tab. */
-async function open(browser, path, size, ready = (page) => page.getByRole('button', { name: /launch/i }).first()) {
+async function open(browser, path, size, ready = (page) => page.getByRole('button', { name: /^launch/i }).first()) {
   const page = await browser.newPage({ viewport: size });
   const issues = [];
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) issues.push(`${m.type()}: ${m.text()}`); });
@@ -50,7 +53,7 @@ async function checkPlainLoad(browser) {
   await page.waitForTimeout(3000);
   await page.screenshot({ path: `${shots}/title.png` });
   await page.keyboard.press('Enter');
-  const launch = page.getByRole('button', { name: /launch/i }).first();
+  const launch = page.getByRole('button', { name: /^launch/i }).first();
   await launch.waitFor({ timeout: 5000 });
   await page.waitForTimeout(1500);
   await page.screenshot({ path: `${shots}/garage.png` });
@@ -72,7 +75,7 @@ async function checkPlainLoad(browser) {
 
 async function checkPlayerInput(browser) {
   const { page, issues } = await open(browser, '/?debug', { width: 1280, height: 720 });
-  await page.getByRole('button', { name: /launch/i }).first().click();
+  await page.getByRole('button', { name: /^launch/i }).first().click();
   await phase(page, 'racing');
   await page.keyboard.down('KeyW');
   await page.waitForTimeout(3500);
@@ -141,6 +144,37 @@ async function checkCamerasAndReplay(browser) {
   await page.close();
 }
 
+/** Two stages, picked by clicking: jump, get marked, watch it again, and home to the mountain. */
+async function checkSurvival(browser) {
+  const { page, issues } = await open(browser, '/?debug=autopilot', { width: 1280, height: 720 });
+  for (const name of ['Fourteen Buses', 'Low Tide']) {
+    await page.getByRole('button', { name: /all 8 jumps/i }).click();
+    await page.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^launch/i }).click();
+    await phase(page, 'racing');
+    await fastForward(page, 60 * 60);
+    const report = await page.evaluate(() => {
+      const { summary } = window.__game;
+      const r = summary?.stage?.report;
+      return r && { name: r.stage.name, cleared: r.cleared, meters: Math.round(r.jumpMeters), points: r.points, canReplay: summary.canReplay };
+    });
+    note(`${name}: a jump is flown and marked`, report?.name === name && report.meters > 20 && report.points > 0 && report.canReplay, JSON.stringify(report));
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: `${shots}/survival-${name.replace(/ /g, '-').toLowerCase()}.png` });
+    await page.keyboard.press('KeyV');
+    await phase(page, 'replay');
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Escape');
+    await phase(page, 'summary');
+    await page.getByRole('button', { name: /tweak/i }).first().click();
+    await phase(page, 'garage');
+  }
+  note('the garage is back on the mountain', await page.evaluate(() => window.__game.stageRun === null));
+  note('no console errors in survival', issues.length === 0, issues.join(' | '));
+  await page.close();
+}
+
 async function checkLeaks(browser) {
   const { page, issues } = await open(browser, '/?debug=autopilot', { width: 640, height: 400 });
   await page.keyboard.press('Enter');
@@ -157,7 +191,8 @@ async function checkLeaks(browser) {
   note('12 restarts leave GPU memory flat', restarted.geometries <= first.geometries + 2 && restarted.textures <= first.textures + 1,
     `geometries ${first.geometries}->${restarted.geometries}, textures ${first.textures}->${restarted.textures}`);
 
-  // Cycle the six cars twice: the second lap must not cost more than the first.
+  // Cycle the six cars six times. Scenery drifting in and out of view moves the count a little, so
+  // compare the most either half needed: a real leak grows with every lap.
   // Hold the camera still first: scenery turning into view loads its geometry and looks like a leak.
   await page.evaluate(() => { window.__game.enterGarage(); window.__game.rig.frameOrbit({ spin: 0 }); });
   await page.waitForTimeout(1500);
@@ -170,8 +205,13 @@ async function checkLeaks(browser) {
     await frame(); await frame();
     return { geometries: g.renderer.info.memory.geometries, textures: g.renderer.info.memory.textures };
   });
-  const lap1 = await lap();
-  const lap2 = await lap();
+  const most = async () => {
+    const laps = [await lap(), await lap(), await lap()];
+    return { geometries: Math.max(...laps.map((l) => l.geometries)), textures: Math.max(...laps.map((l) => l.textures)) };
+  };
+  await lap();
+  const lap1 = await most();
+  const lap2 = await most();
   note('switching cars leaves GPU memory flat', lap2.geometries <= lap1.geometries && lap2.textures <= lap1.textures,
     `geometries ${lap1.geometries}->${lap2.geometries}, textures ${lap1.textures}->${lap2.textures}`);
   note('no console errors during restarts', issues.length === 0, issues.join(' | '));
@@ -216,15 +256,20 @@ async function checkFrameRate(browser, size, seconds, camera = 'chase') {
 const browser = await launchBrowser();
 const guard = (name, job) => job.catch((e) => note(name, false, e.message.split('\n')[0]));
 try {
-  await Promise.all([
-    guard('plain load', checkPlainLoad(browser)),
-    guard('player input', checkPlayerInput(browser)),
-    guard('leak check', checkLeaks(browser)),
-    guard('cameras and replay', checkCamerasAndReplay(browser)),
-  ]);
-  // Alone on the GPU, otherwise the numbers mean nothing.
-  await guard('frame rate 720p', checkFrameRate(browser, { width: 1280, height: 720 }, 14, 'cockpit'));
-  await guard('frame rate 1080p', checkFrameRate(browser, { width: 1920, height: 1080 }, 18));
+  if (part !== 'fps') {
+    await Promise.all([
+      guard('plain load', checkPlainLoad(browser)),
+      guard('player input', checkPlayerInput(browser)),
+      guard('survival', checkSurvival(browser)),
+      guard('leak check', checkLeaks(browser)),
+      guard('cameras and replay', checkCamerasAndReplay(browser)),
+    ]);
+  }
+  if (part !== 'play') {
+    // Alone on the GPU, otherwise the numbers mean nothing.
+    await guard('frame rate 720p', checkFrameRate(browser, { width: 1280, height: 720 }, 14, 'cockpit'));
+    await guard('frame rate 1080p', checkFrameRate(browser, { width: 1920, height: 1080 }, 18));
+  }
 } finally {
   await browser.close();
 }

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { CameraMode, TrackLayout, Vec3, VehicleState } from '../shared/contract.ts';
 import type { CameraMount } from '../shared/view-contract.ts';
+import { stageCameraAt, stageShot } from '../stages/index.ts';
+import type { StageCamera } from '../stages/index.ts';
 
 const BASE_FOV = 60;
 const MAX_FOV = 80;
@@ -10,6 +12,9 @@ const CHASE = {
   chase: { distance: 6.6, height: 2.35, lookAhead: 5, lookUp: 0.7 },
   far: { distance: 11.5, height: 4.4, lookAhead: 6, lookUp: 0.4 },
 } as const;
+
+/** Added to the chase views over a big jump: up, back and tipped down, to see what is being jumped. */
+const SOAR = { distance: 3.2, height: 3.4, lookAhead: 9, lookUp: -2.6 };
 
 /** Trackside cameras alternate between these: low by the rail, standing height, on a pole. */
 const TRACKSIDE_HEIGHTS = [1.1, 2.6, 5.2];
@@ -43,11 +48,18 @@ export class CameraRig {
   readonly camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.25, FAR_PLANE);
   /** Shift driving views up by this fraction of the screen height, clear of an overlay. */
   drivingLift = 0;
+  /** Set while the car is in the middle of a survival jump. */
+  isSoaring = false;
+  private soar = 0;
   /** Set by the game whenever the car changes. */
   mounts: { readonly cockpit: CameraMount; readonly hood: CameraMount } | null = null;
 
   private readonly canvas: HTMLElement;
-  private readonly track: TrackLayout;
+  private track: TrackLayout;
+  /** Fixed cameras to use for the trackside view, or null to set them up along the road as the car goes. */
+  private tripods: readonly StageCamera[] | null = null;
+  private tripod: StageCamera | null = null;
+  private tripodFov = 50;
   private readonly cursor: () => number;
   private view: RigView = 'orbit';
   private orbit: Required<OrbitOptions> = { radius: 7, height: 2, spin: 0.15, angle: 0.7, screenShift: 0, screenLift: 0 };
@@ -125,6 +137,8 @@ export class CameraRig {
     this.sway.set(0, 0, 0);
     this.direction.set(0, 0, -1).applyQuaternion(this.quat.copy(state.rotation as THREE.Quaternion));
     this.spot = null;
+    this.tripod = null;
+    this.soar = this.isSoaring ? 1 : 0;
     this.enter(mode);
     this.camera.fov = this.fovFor(state);
     this.camera.updateProjectionMatrix();
@@ -133,6 +147,14 @@ export class CameraRig {
   /** Park the trackside camera near a known point, so a replay looks straight at the action. */
   frameShot(distance: number): void {
     this.placeSpot(distance);
+  }
+
+  /** Follow a car somewhere else. */
+  setCourse(track: TrackLayout, tripods: readonly StageCamera[] | null): void {
+    this.track = track;
+    this.tripods = tripods;
+    this.tripod = null;
+    this.spot = null;
   }
 
   /** Shake from an impact, severity 0..1. */
@@ -224,12 +246,14 @@ export class CameraRig {
       this.direction.lerp(forward, ease(5.5, dt)).normalize();
     }
 
-    this.goal.copy(this.anchor).addScaledVector(this.direction, -shape.distance);
-    this.goal.y += shape.height;
+    this.soar += ((this.isSoaring ? 1 : 0) - this.soar) * ease(this.isSoaring ? 2.2 : 4, dt);
+    const { soar } = this;
+    this.goal.copy(this.anchor).addScaledVector(this.direction, -shape.distance - SOAR.distance * soar);
+    this.goal.y += shape.height + SOAR.height * soar;
     this.goal.y = Math.max(this.goal.y, this.groundHeight(this.goal) + 1.1);
     this.camera.position.copy(this.goal);
-    this.look.copy(this.anchor).addScaledVector(this.direction, shape.lookAhead);
-    this.look.y += shape.lookUp;
+    this.look.copy(this.anchor).addScaledVector(this.direction, shape.lookAhead + SOAR.lookAhead * soar);
+    this.look.y += shape.lookUp + SOAR.lookUp * soar;
     this.camera.lookAt(this.look);
   }
 
@@ -280,6 +304,7 @@ export class CameraRig {
 
   private updateTrackside(state: VehicleState): void {
     const at = this.cursor();
+    if (this.tripods) return this.updateTripod(this.tripods, at, state);
     const speed = Math.max(0, state.speedKmh / 3.6);
     if (state.position.y < this.track.frameAt(at).position.y - 5) {
       if (!this.spot?.isEdge) this.placeSpot(at + THREE.MathUtils.clamp(speed * 0.8, 5, 30), true);
@@ -288,6 +313,18 @@ export class CameraRig {
     }
     this.camera.position.copy(this.spot!.position);
     this.camera.lookAt(state.position.x, state.position.y + 0.2, state.position.z);
+  }
+
+  private updateTripod(tripods: readonly StageCamera[], at: number, state: VehicleState): void {
+    const tripod = stageCameraAt(tripods, at);
+    const shot = stageShot(tripod, state.position, this.track.groundHeight(state.position, at));
+    this.camera.position.copy(shot.position as THREE.Vector3);
+    this.camera.lookAt(shot.target.x, shot.target.y, shot.target.z);
+    this.tripodFov = shot.fov;
+    if (tripod === this.tripod) return;
+    this.tripod = tripod;
+    this.camera.fov = shot.fov;
+    this.camera.updateProjectionMatrix();
   }
 
   private placeSpot(distance: number, isEdge = false): void {
@@ -303,6 +340,7 @@ export class CameraRig {
 
   private fovFor(state: VehicleState): number {
     if (this.view === 'orbit' || this.view === 'tracking') return 46;
+    if (this.view === 'trackside' && this.tripods) return this.tripodFov;
     if (this.view === 'trackside') {
       // Long lens far away, wide as the car goes by.
       const range = this.camera.position.distanceTo(state.position as THREE.Vector3);

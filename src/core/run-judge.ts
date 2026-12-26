@@ -34,7 +34,7 @@ export class RunJudge {
     this.flippedFor = 0;
   }
 
-  /** Follow the car without scoring (countdown, coasting after the end). */
+  /** Follow the car, or its rider once thrown, without scoring (countdown, coasting after the end). */
   follow(vehicle: VehicleState): void {
     this.cursor = this.track.locate(vehicle.position, this.cursor).distance;
   }

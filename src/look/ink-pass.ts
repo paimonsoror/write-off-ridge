@@ -159,6 +159,8 @@ void main() {
 /** Draws the scene off screen, then onto the canvas with its edges inked. */
 export class InkPass {
   readonly pen = new THREE.Vector4();
+  /** Line width, 1 = as in the game. */
+  width = 1;
   private readonly target: THREE.WebGLRenderTarget;
   private readonly inked: THREE.WebGLRenderTarget;
   private readonly material: THREE.ShaderMaterial;
@@ -218,11 +220,11 @@ export class InkPass {
     this.target.setSize(width, height);
     this.inked.setSize(width, height);
     (this.material.uniforms['uTexel']!.value as THREE.Vector2).set(1 / width, 1 / height);
-    this.material.uniforms['uWide']!.value = Math.max(1, height / 1080);
   }
 
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, sunDirection: THREE.Vector3): void {
     const { info } = renderer;
+    this.material.uniforms['uWide']!.value = Math.max(1, (this.target.height / 1080) * this.width);
     const wasAuto = info.autoReset;
     renderer.setRenderTarget(this.target);
     renderer.render(scene, camera);

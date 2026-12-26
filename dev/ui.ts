@@ -2,10 +2,13 @@
  * Every UI screen on mock data.
  *   ?screen=garage&car=baja_hauler&preset=bouncy_baja|stiff_track|tumbleweed|custom&air_mode=manual|off
  *     &mods=slot:id,slot:id|<build name>&page=mods
+ *     &stage=<stage id>&best&board&rides=<ride id>
  *   ?screen=hud&total=55&zone=3&speed=180&air=1.4&heat=0.9&gear=3&rpm=0.9&hit=6.2&muted&live
  *     &gas=0.7&boost
  *     &stunt=live|landed|missed|crash&camera=cockpit
+ *     &stage=<stage id>&phase=in_run|flight|aftermath&lip=84&cleared=23&jump=87
  *   ?screen=post&outcome=finished|wrecked|stranded|retired&total=3.4&car=muscle_gt&best&stunts=5&again
+ *     &stage=<stage id>&cleared=31&jump=101&lip=128&best=<points>
  *   ?screen=replay&camera=trackside
  *   ?screen=hud&flash=3
  */
@@ -17,15 +20,19 @@ import type {
   HudFrame,
   RunOutcome,
   RunSummary,
+  StagePhase,
+  StageRecord,
   StuntEvent,
   TrackZone,
   VehicleModelId,
 } from '../src/shared/contract.ts';
 import { stockConfig } from '../src/shared/vehicle-catalog.ts';
+import { createStageLayout, STAGES } from '../src/stages/index.ts';
 import { BUILDS } from '../src/ui/builds.ts';
 import { createGameUi } from '../src/ui/index.ts';
 import { presetConfig } from '../src/ui/tuning.ts';
 import type { PresetId } from '../src/ui/tuning.ts';
+import { CARS, createVehiclePicker, RIDES } from '../src/ui/vehicle-picker.ts';
 
 const query = new URLSearchParams(location.search);
 const text = (key: string, fallback: string) => query.get(key) ?? fallback;
@@ -82,6 +89,7 @@ const record = (name: string) => (value?: unknown) => {
 const ui = createGameUi(document.querySelector<HTMLElement>('#ui')!, {
   onConfigChange: record('config'),
   onLaunch: record('launch'),
+  onStageChange: record('stage'),
   onRestart: record('restart'),
   onFinishRun: record('finish'),
   onTweak: record('tweak'),
@@ -107,11 +115,27 @@ if (screen === 'garage') {
   const airControl = text('air_mode', 'assist') as AirControl;
   const named = BUILDS.find(({ label }) => label === text('mods', ''));
   const mods = named?.mods ?? Object.fromEntries(text('mods', '').split(',').filter(Boolean).map((pair) => pair.split(':')));
+  const records: Record<string, StageRecord> = {
+    forty_cars: { points: 2480, cleared: 31, jumpMeters: 101, modelId: 'hyper_halo' },
+    fourteen_buses: { points: 5870, cleared: 14, jumpMeters: 152, modelId: 'v12_wedge' },
+    claims_backlog: { points: 640, cleared: 3, jumpMeters: 66, modelId: 'micro_van' },
+  };
   ui.showGarage(
     preset === 'custom'
       ? { ...stockConfig(car), mods, airControl, massKg: 1500, rideHeight: 0.5, tireGrip: 0.9, downforce: 240, chassisDurability: 1.4 }
       : { ...presetConfig(preset as PresetId, car), mods, airControl },
+    {
+      selected: query.get('stage'),
+      records: query.has('best') ? records : {},
+      downhill: { lengthMeters: 3200, bestMeters: query.has('best') ? 2310.6 : null, bestTotaled: null },
+    },
   );
+  if (query.has('board')) document.querySelector<HTMLElement>('.browse')!.click();
+  if (query.has('rides')) {
+    const picker = createVehiclePicker<string>([CARS, RIDES], (id) => picker.set(id));
+    picker.set(text('rides', '') || 'moped');
+    document.querySelector('.picker')!.replaceWith(picker.root);
+  }
   if (text('page', '') === 'mods') document.querySelector<HTMLElement>('.pages button:last-child')!.click();
 }
 
@@ -140,7 +164,18 @@ if (screen === 'hud') {
     lastStunt: HUD_STUNTS[text('stunt', '')] ?? null,
     stuntPoints: query.has('stunt') ? 3420 : 0,
   };
-  ui.showHud(ZONES, LENGTH);
+  if (query.has('stage')) {
+    // ?screen=hud&stage=<id>&phase=in_run|flight|aftermath&lip=84&cleared=23&jump=87
+    const layout = createStageLayout(text('stage', 'forty_cars'));
+    frame.stage = {
+      phase: text('phase', 'in_run') as StagePhase,
+      toLipMeters: num('lip', 84),
+      cleared: num('cleared', 0),
+      jumpMeters: num('jump', 0),
+    };
+    ui.showHud(layout.zones, layout.lengthMeters, layout);
+    ui.updateHud({ ...frame, stage: { ...frame.stage, phase: 'in_run' } });
+  } else ui.showHud(ZONES, LENGTH);
   ui.updateHud({ ...frame, totaledPercent: Math.max(0, total - num('hit', 0)), currentZone: ZONES[0].name });
   ui.updateHud(frame);
   if (query.has('flash')) ui.flash(text('flash', '3'), 60000);
@@ -206,6 +241,39 @@ if (screen === 'post') {
     previousBestStuntPoints: query.has('best') ? 2100 : null,
     canReplay: stunts.length > 0,
   };
+  const stage = STAGES.find(({ id }) => id === query.get('stage'));
+  if (stage) {
+    // ?screen=post&stage=<id>&cleared=31&jump=101&lip=128&outcome=...&total=34&best
+    const cleared = num('cleared', Math.round(stage.count * 0.7));
+    const isCleanSweep = cleared === stage.count;
+    const hasSurvived = outcome === 'finished';
+    const lines = [
+      { label: `Cleared ${cleared} of ${stage.count} ${stage.unit.many}`, points: Math.round((400 * cleared) / stage.count) * 5 },
+      ...(hasSurvived ? [{ label: `Drove away, ${Math.round(total)}% totaled`, points: 1740 }] : []),
+      ...(isCleanSweep ? [{ label: 'Clean sweep', points: 1000 }] : [{ label: 'Bounced over 3 more', points: 75 }]),
+      { label: `Flew ${num('jump', 101)} m`, points: 765 },
+      { label: '2 flips on the way', points: 1200 },
+      ...(hasSurvived ? [{ label: 'Landed on the wheels', points: 500 }] : [{ label: 'Scrap value', points: 400 }]),
+      { label: 'Property damage', points: 325 },
+    ].sort((a, b) => b.points - a.points);
+    summary.stage = {
+      report: {
+        stage,
+        cleared,
+        jumpMeters: num('jump', 101),
+        hasSurvived,
+        points: lines.reduce((sum, { points }) => sum + points, 0),
+        lines: num('jump', 101) > 0 ? lines : [],
+        isCleanSweep,
+        lipKmh: num('lip', 128),
+        hasLandedOnWheels: hasSurvived,
+        turns: 2,
+        bounced: 3,
+        propsHit: 13,
+      },
+      previousBest: query.has('best') ? { points: num('best', 0) || 3120, cleared: 28, jumpMeters: 96, modelId: 'muscle_gt' } : null,
+    };
+  }
   ui.showPostRun(summary);
   if (query.has('again')) {
     ui.showReplay(STUNTS[0].label);

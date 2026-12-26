@@ -235,6 +235,13 @@ export class Vehicle {
 
   readonly nitrous = new NitrousSystem();
 
+  /** Set for machines with a rider: front wheel angle, + = right, for a steering input. */
+  steering: ((steer: number) => number) | null = null;
+  /** How fast it can be flipped in the air compared with a car. */
+  trickRate = 1;
+  /** Bodywork touching the ground at speed starts a tumble when tilted beyond this (cosine). */
+  tumbleTilt = T.TUMBLE_START_TILT;
+
   private isReversing = false;
   private shiftTimer = 0;
   /** Seconds since the brakes were last on. */
@@ -415,7 +422,7 @@ export class Vehicle {
     this.steer = moveToward(this.steer, wantSteer, rate * dt);
 
     const pulled = clamp(this.steer + damage.steeringPull * T.PULL_STEER_SHARE, -1.2, 1.2);
-    let angle = pulled * this.steerLimit(speed);
+    let angle = this.steering ? this.steering(pulled) : pulled * this.steerLimit(speed);
     if (this.forwardSpeed > 5 && this.groundedCount > 0) {
       const v = this.linvel;
       const side = v.x * this.right.x + v.y * this.right.y + v.z * this.right.z;
@@ -861,8 +868,8 @@ export class Vehicle {
       return;
     }
     if (this.isAirborne) {
-      const pitch = this.throttle - this.brake;
-      const roll = -this.steer;
+      const pitch = (this.throttle - this.brake) * this.trickRate;
+      const roll = -this.steer * this.trickRate;
       if (this.handbrake) {
         this.isTricking = true;
         this.turnAt(pitch * T.TRICK_PITCH_RATE, roll * T.TRICK_ROLL_RATE, T.TRICK_ACCEL, T.TRICK_RELEASE_DAMPING);

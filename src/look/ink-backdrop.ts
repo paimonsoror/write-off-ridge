@@ -51,7 +51,9 @@ varying vec3 vTint;
 varying vec3 vDirection;
 void main() {
   float l = dot(vTint, INK_LUMA);
-  float q = 0.34 + 0.2 * step(0.44, l) + 0.24 * step(0.6, l) + 0.2 * step(0.72, l);
+  // The light steps are for clouds; a hill that far off is one flat wash.
+  float isCloud = step(0.66, vTint.r / max(vTint.b, 1e-3));
+  float q = 0.34 + 0.2 * step(0.44, l) + (0.24 * step(0.6, l) + 0.2 * step(0.72, l)) * isCloud;
   gl_FragColor = vec4(vTint * mix(1.0, q / max(l, 1e-3), 0.75 * uInkTone.x), 1.0);
   ${OUTPUT}
 }`;

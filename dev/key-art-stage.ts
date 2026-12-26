@@ -1,23 +1,34 @@
 /**
- * A photo studio on the real course. Each picture averages many renders, each with the lens, sun,
- * sky and shutter moved a little, which gives real depth of field, panning blur, soft shadows and
- * sky occlusion from the game's own cars and scenery.
+ * A drawing table on the real course: the game's own cars, mods, riders and scenery, posed by hand
+ * and drawn once, large and sharp, by the same inked look the game uses. Motion is brush strokes,
+ * not blur. Pictures repeat exactly.
  */
 import * as THREE from 'three';
 import type {
   DamageState,
   DamageZone,
   ImpactEvent,
+  ModLoadout,
+  Pose,
+  RideModelId,
   SurfaceKind,
   Vec3,
   VehicleModelId,
   VehicleState,
   WheelState,
 } from '../src/shared/contract.ts';
-import { restHubY, stockConfig, VEHICLE_CATALOG } from '../src/shared/vehicle-catalog.ts';
+import { createLook, STYLES } from '../src/look/index.ts';
+import type { InkStyle, Look } from '../src/look/index.ts';
+import { resolveVehicle } from '../src/mods/index.ts';
+import { RIDE_CATALOG } from '../src/shared/ride-catalog.ts';
+import { restHubY, stockConfig } from '../src/shared/vehicle-catalog.ts';
 import type { VehicleView } from '../src/shared/view-contract.ts';
 import { createTrackLayout, createTrackView } from '../src/track/index.ts';
+import { SUN_DIRECTION } from '../src/track/sky.ts';
 import { createVehicleView } from '../src/vehicles/index.ts';
+import { createRideView } from '../src/vehicles/rides/index.ts';
+import { canvasOf, cutOut, drawStreaks } from './key-art-strokes.ts';
+import type { Point, Streaks } from './key-art-strokes.ts';
 
 export type Triple = readonly [number, number, number];
 
@@ -34,8 +45,14 @@ export interface HitPlan {
 }
 
 export interface CarPlan {
-  model: VehicleModelId;
-  /** Metres right, up and forward of the anchor, at the moment of the picture. */
+  model: VehicleModelId | RideModelId;
+  mods?: ModLoadout;
+  /** Bolt-ons that tear off: which, seconds before the picture, and metres per second right, up, forward. */
+  torn?: readonly (readonly [part: string, ago: number, velocity: Triple])[];
+  boost?: boolean;
+  /** Speed lines trailing behind. */
+  streaks?: Streaks;
+  /** Metres right, up and forward of the anchor, at the moment of the picture. Up is measured to the middle of the body, or from the road if grounded. */
   at: Triple;
   /** Degrees: nose up, nose left, right side up. */
   turn: Triple;
@@ -68,10 +85,6 @@ export interface CameraPlan {
   fov: number;
   /** Degrees, clockwise tilt of the picture. */
   roll?: number;
-  /** Aperture radius in metres. */
-  lens?: number;
-  /** Point that is sharp; the first car if absent. */
-  focus?: Triple;
 }
 
 export interface ShotPlan {
@@ -79,14 +92,11 @@ export interface ShotPlan {
   anchor: number;
   cars: readonly CarPlan[];
   camera: CameraPlan;
-  /** Seconds the shutter is open. */
-  shutter?: number;
-  /** 0 = camera stands still, 1 = camera pans with the first car. */
-  pan?: number;
   seed?: number;
   /** Lens moved off-centre, as fractions of the frame: + = subject moves right / up. */
   shift?: readonly [number, number];
-  exposure?: number;
+  /** Changes to the pen for this picture. */
+  ink?: Partial<InkStyle>;
   /** Flip left to right. Only for cars with no lettering in view. */
   mirror?: boolean;
   /** Direction toward the sun: right, up, forward. The course default lights cars from behind. */
@@ -105,8 +115,6 @@ const NORMALS: Record<DamageZone, Triple> = {
   wheels: [0, 1, 0],
 };
 
-const NO_DAMAGE: DamageState['zones'] = { front: 0, rear: 0, left: 0, right: 0, roof: 0, wheels: 0 };
-
 /** Everything random in the car effects goes through Math.random; seeding it makes pictures repeatable. */
 function seedRandom(seed: number): void {
   let a = seed >>> 0;
@@ -118,20 +126,17 @@ function seedRandom(seed: number): void {
   };
 }
 
-const halton = (i: number, base: number): number => {
-  let f = 1;
-  let r = 0;
-  for (let n = i; n > 0; n = Math.floor(n / base)) {
-    f /= base;
-    r += f * (n % base);
-  }
-  return r;
-};
+/** What a car and a ridden machine have in common. */
+type View = Pick<VehicleView, 'root' | 'effects' | 'update' | 'applyImpact' | 'losePart' | 'dispose'> & { showStatic(ground: Pose, config: never): void };
+
+/** A fatter pen than the game's: these are posters. */
+const PRINT: InkStyle = { ...STYLES.inked, width: 1.35, weight: 1.35, punch: 0.18 };
+/** Pictures are drawn this many times larger, then reduced. */
+const OVERSIZE = 2;
 
 interface Actor {
-  view: VehicleView;
-  twin: VehicleView | null;
-  glow: THREE.PointLight | null;
+  view: View;
+  plan: CarPlan;
   /** Advance to `t` seconds relative to the picture. */
   stepTo(t: number): void;
 }
@@ -141,13 +146,13 @@ export class Studio {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly track;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.1, 3000);
+  private readonly camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.25, 3000);
   private readonly sun: THREE.DirectionalLight;
-  private readonly fill: THREE.HemisphereLight;
-  private readonly dome = new THREE.DirectionalLight(0xe4f0ff, 1);
+  private readonly look: Look;
+  private readonly usualSun = SUN_DIRECTION.clone();
 
   constructor(container: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.shadowMap.enabled = true;
@@ -158,20 +163,15 @@ export class Studio {
     this.track = createTrackView(this.layout, this.renderer);
     this.scene.add(this.track.root);
     this.scene.environment = this.track.environment;
+    const { fog } = this.track;
+    this.scene.fog = new THREE.Fog(fog.color, fog.near, fog.far);
     let sun: THREE.DirectionalLight | null = null;
-    let fill: THREE.HemisphereLight | null = null;
     this.track.root.traverse((o) => {
       if (o instanceof THREE.DirectionalLight) sun = o;
-      if (o instanceof THREE.HemisphereLight) fill = o;
     });
-    if (!sun || !fill) throw new Error('The track no longer has a sun and a sky light');
+    if (!sun) throw new Error('The track no longer has a sun');
     this.sun = sun;
-    this.fill = fill;
-    this.dome.castShadow = true;
-    this.dome.shadow.mapSize.set(2048, 2048);
-    this.dome.shadow.normalBias = 0.05;
-    Object.assign(this.dome.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 160 });
-    this.scene.add(this.dome, this.dome.target);
+    this.look = createLook(this.renderer);
   }
 
   /** Local frame at a distance along the course: x right, y up, z forward. */
@@ -189,12 +189,16 @@ export class Studio {
 
   private cast(plan: CarPlan, anchor: number): Actor {
     const frame = this.frame(anchor);
-    const spec = VEHICLE_CATALOG[plan.model];
-    const config = stockConfig(plan.model);
-    const ride = plan.ride ?? config.rideHeight;
-    const view = createVehicleView(plan.model);
+    const ride = plan.model in RIDE_CATALOG ? RIDE_CATALOG[plan.model as RideModelId] : null;
+    const fitted = ride ? null : resolveVehicle({ ...stockConfig(plan.model as VehicleModelId), mods: plan.mods ?? {} });
+    const spec = ride ?? fitted!.spec;
+    const config = ride ? ride.stock : fitted!.config;
+    const height = plan.ride ?? config.rideHeight;
+    const view: View = ride ? createRideView(plan.model as RideModelId, plan.mods) : createVehicleView(plan.model as VehicleModelId, plan.mods);
     this.scene.add(view.root, view.effects);
-    const target = frame.at(plan.at);
+    const [right, up, forward] = plan.at;
+    // Cars on the ground stand on their own wheels, however tall.
+    const target = frame.at([right, plan.grounded ? up + spec.halfExtents.y + height : up, forward]);
     const velocity = frame.along(plan.velocity ?? [0, 0, 0]);
     const pose = frame.turn
       .clone()
@@ -203,9 +207,9 @@ export class Studio {
     const airborne = !plan.grounded;
     // Tells the effects where the ground is.
     const floor = frame.at([plan.at[0], plan.floor ?? 0, plan.at[2]]);
-    view.showStatic({ position: floor, rotation: frame.turn }, { ...config, rideHeight: ride });
+    view.showStatic({ position: floor, rotation: frame.turn }, { ...config, rideHeight: height } as never);
 
-    const hubY = restHubY(spec, ride);
+    const hubY = restHubY(spec as Parameters<typeof restHubY>[0], height);
     const droop = (i: number): number => (typeof plan.droop === 'object' ? plan.droop[i]! : (plan.droop ?? 0));
     const lead = plan.lead ?? 1;
     const speed = velocity.length();
@@ -238,24 +242,20 @@ export class Studio {
       isAirborne: airborne,
       airTimeSeconds: airborne ? 1 : 0,
       isUpsideDown: false,
+      isBoosting: plan.boost ?? false,
+      nitrous01: 0.6,
       wheels,
+      ...(ride && {
+        rider: { isThrown: false, isSettled: false, parts: Array.from({ length: 11 }, () => ({ position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } })) },
+      }),
     };
     const zones: Record<DamageZone, number> = { front: 0, rear: 0, left: 0, right: 0, roof: 0, wheels: 0 };
     const damage: DamageState = { totaledPercent: 0, zones, isWrecked: false, steeringPull: 0, enginePowerFactor: 1 };
-    // Fire lights what is around it; the game leaves that out.
-    const glow = plan.burning ? new THREE.PointLight(0xff8a2a, 15, 7, 1.8) : null;
-    if (glow) this.scene.add(glow);
-    // A still catches far less fire than a moving picture seems to, so an unseen twin adds its flames.
-    const twin = plan.burning ? createVehicleView(plan.model) : null;
-    if (twin) {
-      twin.root.visible = false;
-      this.scene.add(twin.root, twin.effects);
-    }
-    const nose = new THREE.Vector3();
     const position = new THREE.Vector3();
     const rotation = new THREE.Quaternion();
     const swing = new THREE.Quaternion();
     const pending = [...(plan.hits ?? [])].sort((a, b) => b.ago - a.ago);
+    const tearing = [...(plan.torn ?? [])].sort((a, b) => b[1] - a[1]);
     let now = -lead;
 
     const place = (t: number): void => {
@@ -264,7 +264,6 @@ export class Studio {
       rotation.copy(pose);
       const w = spin.length();
       if (w > 0) rotation.multiply(swing.setFromAxisAngle(new THREE.Vector3().copy(spin).divideScalar(w), w * t));
-      glow?.position.copy(nose.set(0, spec.halfExtents.y + 0.5, -spec.halfExtents.z * 0.75).applyQuaternion(rotation)).add(position);
       Object.assign(state.position, { x: position.x, y: position.y, z: position.z });
       Object.assign(state.rotation, { x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w });
       wheels.forEach((wheel, i) => {
@@ -298,46 +297,53 @@ export class Studio {
 
     return {
       view,
-      twin,
-      glow,
+      plan,
       stepTo: (t) => {
         while (now < t - 1e-6) {
           const dt = Math.min(1 / 60, t - now);
           now += dt;
           place(now);
           while (pending[0] && now >= -pending[0].ago) hit(pending.shift()!);
+          while (tearing[0] && now >= -tearing[0][1]) {
+            const [partId, , push] = tearing.shift()!;
+            const names = fitted?.parts.map((p) => p.id) ?? [];
+            if (!names.includes(partId)) throw new Error(`${plan.model} has no part ${partId}, only ${names.join(', ')}`);
+            view.losePart({ partId, worldPoint: { x: position.x, y: position.y, z: position.z }, velocity: frame.along(push).add(velocity) });
+          }
           damage.isWrecked = plan.burning ?? damage.totaledPercent >= 99.9;
           if (plan.burning) damage.totaledPercent = Math.max(damage.totaledPercent, 92);
           view.update(dt, state, damage);
-          const whole = wheels.map((w) => ({ ...w, isDetached: false })) as unknown as VehicleState['wheels'];
-          twin?.update(dt, { ...state, wheels: whole }, { ...damage, zones: { ...NO_DAMAGE } });
         }
       },
     };
   }
 
-  /** Four floats a pixel: linear light, or for `cars` the premultiplied display values. */
-  shoot(shot: ShotPlan, width: number, height: number, samples: number, layer: Layer = 'all'): Float32Array {
+  /** The finished picture. `cars` is a cut-out on clear paper, speed lines included; `plate` is everything else. */
+  shoot(shot: ShotPlan, width: number, height: number, layer: Layer = 'all'): HTMLCanvasElement {
     seedRandom(shot.seed ?? 7);
-    const { renderer, camera, scene, sun, dome } = this;
-    renderer.setSize(width, height, false);
+    const { renderer, camera, scene, sun, look, track } = this;
+    renderer.setSize(width * OVERSIZE, height * OVERSIZE, false);
+    look.setStyle({ ...PRINT, ...shot.ink });
     const frame = this.frame(shot.anchor);
-    const shutter = shot.shutter ?? 0;
     const cars = shot.cars.map((plan) => this.cast(plan, shot.anchor));
     const first = shot.cars[0]!;
-    const focusAt = frame.at(shot.camera.focus ?? first.at);
-    const panVelocity = frame.along(first.velocity ?? [0, 0, 0]).multiplyScalar(shot.pan ?? 0);
-    const from = frame.at(shot.camera.from);
-    const to = frame.at(shot.camera.to);
 
     camera.fov = shot.camera.fov;
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    const pristine = camera.projectionMatrix.clone();
-    const focus = frame.at([first.at[0], 0, first.at[2]]);
-    this.track.update(0.6, focus, shot.anchor);
+    camera.up.set(0, 1, 0);
+    camera.position.copy(frame.at(shot.camera.from));
+    camera.lookAt(frame.at(shot.camera.to));
+    camera.rotateZ(-(shot.camera.roll ?? 0) * DEG);
+    camera.updateMatrixWorld();
+    const p = camera.projectionMatrix;
+    p.elements[8] -= (shot.shift?.[0] ?? 0) * 2;
+    p.elements[9] -= (shot.shift?.[1] ?? 0) * 2;
+    camera.projectionMatrixInverse.copy(p).invert();
 
-    // The game spreads its shadow map over 140 m of road; the studio only needs the set.
+    const focus = frame.at([first.at[0], 0, first.at[2]]);
+    track.update(0.6, focus, shot.anchor);
+    // The game spreads its shadow map over 140 m of road; a picture only needs the set.
     Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 44, bottom: -30 });
     sun.shadow.camera.updateProjectionMatrix();
     if (sun.shadow.mapSize.x !== 4096) {
@@ -345,98 +351,88 @@ export class Studio {
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
     }
-    const sunDirection = shot.sun ? frame.along(shot.sun).normalize() : sun.position.clone().sub(sun.target.position).normalize();
+    const sunDirection = shot.sun ? frame.along(shot.sun).normalize() : this.usualSun.clone();
+    // The painted sun and the glints on the sea follow.
+    SUN_DIRECTION.copy(sunDirection);
     sun.target.position.copy(focus);
-    this.fill.intensity = 0.95;
+    sun.position.copy(sunDirection).multiplyScalar(130).add(focus);
+    sun.target.updateMatrixWorld();
+    sun.updateMatrixWorld();
+    for (const car of cars) car.stepTo(0);
 
-    for (const car of cars) {
-      const visible = layer !== 'plate';
-      car.view.root.visible = visible;
-      car.view.effects.visible = visible;
-      if (car.twin) car.twin.effects.visible = visible;
-      car.stepTo(-shutter / 2);
-    }
-    this.track.root.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.layers.set(layer === 'cars' ? 3 : 0);
-    });
-    renderer.toneMappingExposure = shot.exposure ?? 1;
+    const draw = (): HTMLCanvasElement => {
+      look.render(scene, camera);
+      const [canvas, ctx] = canvasOf(width, height);
+      ctx.drawImage(renderer.domElement, 0, 0, width, height);
+      return canvas;
+    };
+    const show = (course: boolean, actors: boolean): void => {
+      track.root.traverse((o) => {
+        if (o instanceof THREE.Mesh) o.layers.set(course ? 0 : 3);
+      });
+      for (const { view } of cars) view.root.visible = view.effects.visible = actors;
+    };
+    const cars2d = (): HTMLCanvasElement => {
+      show(false, true);
+      const [onBlack, onWhite] = [0x000000, 0xffffff].map((paper) => {
+        renderer.setClearColor(paper, 0);
+        return draw();
+      }) as [HTMLCanvasElement, HTMLCanvasElement];
+      renderer.setClearColor(0x000000, 0);
+      return cutOut(onBlack, onWhite);
+    };
 
-    const total = new Float32Array(width * height * 4);
-    const bytes = new Uint8Array(width * height * 4);
-    const toLinear = new Float32Array(256).map((_, i) => {
-      const c = i / 255;
-      // Soft edges and smoke are blended as displayed, so a cut-out is averaged that way too.
-      if (layer === 'cars') return c;
-      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-    });
-    const gl = renderer.getContext();
-    const right = new THREE.Vector3();
-    const up = new THREE.Vector3();
-    const direction = new THREE.Vector3();
-    const shiftX = shot.shift?.[0] ?? 0;
-    const shiftY = shot.shift?.[1] ?? 0;
-    const lens = shot.camera.lens ?? 0;
-
-    for (let i = 0; i < samples; i++) {
-      const t = ((i + 0.5) / samples - 0.5) * shutter;
-      for (const car of cars) car.stepTo(t);
-
-      camera.up.set(0, 1, 0);
-      camera.position.copy(from).addScaledVector(panVelocity, t);
-      camera.lookAt(direction.copy(to).addScaledVector(panVelocity, t));
-      camera.rotateZ(-(shot.camera.roll ?? 0) * DEG);
-      camera.updateMatrixWorld();
-      right.setFromMatrixColumn(camera.matrixWorld, 0);
-      up.setFromMatrixColumn(camera.matrixWorld, 1);
-      direction.setFromMatrixColumn(camera.matrixWorld, 2).negate();
-      const depth = direction.dot(from.clone().negate().add(focusAt));
-
-      // A point on a round aperture; the shear keeps the focal plane still.
-      const radius = lens * Math.sqrt(halton(i + 1, 2));
-      const angle = halton(i + 1, 3) * Math.PI * 2;
-      const lx = Math.cos(angle) * radius;
-      const ly = Math.sin(angle) * radius;
-      camera.position.addScaledVector(right, lx).addScaledVector(up, ly);
-      camera.updateMatrixWorld();
-      const jx = (halton(i + 1, 5) - 0.5) / width;
-      const jy = (halton(i + 1, 7) - 0.5) / height;
-      const p = camera.projectionMatrix.copy(pristine);
-      p.elements[8] = (p.elements[8] ?? 0) - lx * (p.elements[0]! / depth) - (shiftX + jx) * 2;
-      p.elements[9] = (p.elements[9] ?? 0) - ly * (p.elements[5]! / depth) - (shiftY + jy) * 2;
-      camera.projectionMatrixInverse.copy(p).invert();
-
-      // Half-degree sun, and one direction of open sky per sample.
-      sun.position
-        .copy(sunDirection)
-        .add(right.set(halton(i + 1, 2) - 0.5, halton(i + 1, 3) - 0.5, halton(i + 1, 5) - 0.5).multiplyScalar(0.02))
-        .normalize()
-        .multiplyScalar(130)
-        .add(focus);
-      const sin = Math.sqrt(halton(i + 1, 3) * 0.92);
-      const spinAround = halton(i + 1, 2) * Math.PI * 2;
-      dome.target.position.copy(focus);
-      dome.position.set(Math.cos(spinAround) * sin, Math.sqrt(1 - sin * sin), Math.sin(spinAround) * sin).multiplyScalar(80).add(focus);
-      for (const light of [sun, dome]) {
-        light.target.updateMatrixWorld();
-        light.updateMatrixWorld();
+    const [out, ctx] = canvasOf(width, height);
+    if (layer === 'plate') {
+      show(true, false);
+      ctx.drawImage(draw(), 0, 0);
+    } else {
+      const cutout = cars2d();
+      this.streak(ctx, cars, shot.anchor);
+      if (layer === 'cars') ctx.drawImage(cutout, 0, 0);
+      else {
+        // Behind the cars, in front of everything else.
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.drawImage(cutout, 0, 0);
+        ctx.globalCompositeOperation = 'destination-over';
+        show(true, true);
+        ctx.drawImage(draw(), 0, 0);
       }
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    for (const { view } of cars) {
+      scene.remove(view.root, view.effects);
+      view.dispose();
+    }
+    return out;
+  }
 
-      camera.layers.set(0);
-      renderer.render(scene, camera);
-      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
-      for (let k = 0; k < bytes.length; k += 4) {
-        total[k] = total[k]! + toLinear[bytes[k]!]!;
-        total[k + 1] = total[k + 1]! + toLinear[bytes[k + 1]!]!;
-        total[k + 2] = total[k + 2]! + toLinear[bytes[k + 2]!]!;
-        total[k + 3] = total[k + 3]! + bytes[k + 3]! / 255;
-      }
+  private streak(ctx: CanvasRenderingContext2D, cars: readonly Actor[], anchor: number): void {
+    const frame = this.frame(anchor);
+    const { width, height } = ctx.canvas;
+    const onPaper = (v: THREE.Vector3): Point => {
+      v.project(this.camera);
+      return [((v.x + 1) / 2) * width, ((1 - v.y) / 2) * height];
+    };
+    for (const { streaks, at, velocity } of cars.map((car) => car.plan)) {
+      if (!streaks) continue;
+      const back = frame.along(velocity ?? [0, 0, 1]).normalize().negate();
+      const middle = frame.at(at);
+      const side = new THREE.Vector3().crossVectors(back, new THREE.Vector3(0, 1, 0)).normalize();
+      const up = new THREE.Vector3().crossVectors(side, back);
+      const lines = Array.from({ length: streaks.count }, (_, i): readonly [Point, Point] => {
+        // Evenly spread over the tube, never quite regular.
+        const angle = i * 2.39996 + Math.random() * 0.5;
+        const out = Math.sqrt((i + 0.6) / streaks.count);
+        const from = middle
+          .clone()
+          .addScaledVector(side, Math.cos(angle) * out * streaks.spread[0])
+          .addScaledVector(up, Math.sin(angle) * out * streaks.spread[1])
+          .addScaledVector(back, (streaks.gap ?? 2) + Math.random() * 1.6);
+        const to = from.clone().addScaledVector(back, streaks.length * (0.45 + 0.55 * Math.random()));
+        return [onPaper(from), onPaper(to)];
+      });
+      drawStreaks(ctx, lines, streaks.weight ?? 1);
     }
-    for (let k = 0; k < total.length; k++) total[k] = total[k]! / samples;
-    for (const car of cars) {
-      car.view.dispose();
-      car.twin?.dispose();
-      car.glow?.removeFromParent();
-    }
-    return total;
   }
 }

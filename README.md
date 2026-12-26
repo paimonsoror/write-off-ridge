@@ -1,14 +1,16 @@
 # Write-Off Ridge
 
-![A burning coupe cartwheels down a coast road while a yellow supercar sails over it.](public/assets/social-card.jpg)
+![An insurance adjuster with a clipboard rides a tricycle down a coast road, past a burning muscle car in mid-air.](public/assets/social-card.jpg)
 
 Tune a car, launch it down a 3.2 km mountain highway full of ramps, gaps and concrete pillars, and try to reach the bottom without writing it off. Finishing is hard. Finishing under 5% totaled is something to brag about. Failing should be worth watching again.
+
+Or skip the mountain: **survival mode** sends you off a ski jump over forty parked cars, fourteen buses, a stranded fishing fleet or a freight train, and counts what you clear.
 
 Runs entirely in the browser. No server, no accounts, no downloads.
 
 ## Play
 
-Pick a car, change its setup, press **Launch**.
+Pick a car, change its setup, choose the downhill run or one of eight survival jumps, and press **Launch**.
 
 | Key | On the road | In the air |
 |---|---|---|
@@ -25,13 +27,14 @@ Pick a car, change its setup, press **Launch**.
 On your roof? Hold left or right to roll back over.
 
 - **Six cars**, each with its own interior, engine note and way of falling apart
+- **Eight survival stages**, scored on what you clear, how far you fly, tricks, the landing and what is left of the car
 - **Setup sliders** for weight, springs, damping, ride height, grip, downforce, chassis strength and crash bounce
 - **Mods**: tires, suspension, wings, body kits, exhausts and nitrous. They change how the car drives and sounds, and most of them can be torn off
 - **Air control** that levels the car for you, hands it to you, or leaves it to physics
 - **Five cameras**, including the driver's seat, and slow-motion replays of your best stunt
 - **A hand-inked look**, with outlines and pen hatching drawn live
 
-On the way: a survival mode (how many parked cars can you clear?) and bikes, a quad, scooters and a tricycle, with riders.
+On the way: bikes, a quad, scooters and a tricycle, with riders who don't always stay on.
 
 ## Run it locally
 
@@ -57,7 +60,7 @@ npm test
 | `src/vehicles` | Car models built in code, their interiors, dents, loose panels, smoke and fire. `rides` holds the bikes and riders, not in the game yet |
 | `src/mods` | What each part does, how it sounds and when it breaks off |
 | `src/look` | The inked, cel-shaded drawing style |
-| `src/stages` | Survival mode's stages, not in the game yet |
+| `src/stages` | Survival mode: the stages, their scenery and the scoring |
 | `src/core` | Game loop, cameras, sound, stunts and replays |
 | `src/ui` | Garage, dashboard and the damage claim |
 | `src/intro` | Loading and title screens |
@@ -70,6 +73,7 @@ Useful while developing:
 
 ```sh
 node scripts/playtest.ts --drivers expert,rookie   # simulated drivers, no browser
+node scripts/stage-playtest.ts                     # the same for the survival stages
 node scripts/verify-build.mjs                      # checks a running preview in Chrome
 ```
 

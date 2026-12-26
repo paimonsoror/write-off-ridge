@@ -1,16 +1,17 @@
 import { VOLATILE_GAS } from '../mods/index.ts';
-import type { CameraMode, HudFrame, TrackZone, UiCallbacks } from '../shared/contract.ts';
+import type { CameraMode, HudFrame, StageLayout, TrackZone, UiCallbacks } from '../shared/contract.ts';
 import { shownTenths } from './breakdown.ts';
 import { createZoneSign } from './car-art.ts';
 import { createCameraControl, keyButton } from './controls.ts';
 import { animate, h, LiveText, svg } from './dom.ts';
 import { group, metres } from './format.ts';
+import { createStageSign } from './stage-sign.ts';
 import { RESULT_WORDS, StuntFeed, stuntResult } from './stunts.ts';
 import type { StuntView } from './stunts.ts';
 
 export interface Hud {
   readonly root: HTMLElement;
-  show(zones: readonly TrackZone[], trackLengthMeters: number): void;
+  show(zones: readonly TrackZone[], trackLengthMeters: number, stage?: StageLayout): void;
   update(frame: HudFrame): void;
   setMuted(muted: boolean): void;
   setCamera(mode: CameraMode, announce: boolean): void;
@@ -120,6 +121,9 @@ export function createHud(callbacks: UiCallbacks): Hud {
     h('div', { class: 'progress-bar' }, zoneStrip, fill, marker),
   );
 
+  // ---- the jump, in place of the progress and zone signs
+  const stageSign = createStageSign();
+
   // ---- totaled
   const totaledLabel = new LiveText();
   const totaledWhole = new LiveText();
@@ -194,7 +198,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
   );
   const cluster = h('div', { class: 'cluster' }, h('div', { class: 'notices' }, air, brakes), gas, dial);
 
-  const root = h('div', { class: 'screen hud' }, controls, h('div', { class: 'hud-top' }, progress, hanger), stunts, zoneCall, cluster);
+  const root = h('div', { class: 'screen hud' }, controls, h('div', { class: 'hud-top' }, progress, stageSign.root, hanger), stunts, zoneCall, cluster);
 
   // Last values written, in display units, so unchanged frames touch nothing.
   let zones: readonly TrackZone[] = [];
@@ -254,7 +258,8 @@ export function createHud(callbacks: UiCallbacks): Hud {
       if (state !== shownState) {
         shownState = state;
         hanger.dataset.state = state;
-        totaledLabel.set(PLATE_LABELS[state]);
+        // The no-claims bonus is for finishing the course.
+        totaledLabel.set(state === 'clean' && frame.stage ? 'Totaled' : PLATE_LABELS[state]);
       }
       if (gained > 0) {
         hitPoints = now - hitAt < HIT_WINDOW_MS ? hitPoints + gained : gained;
@@ -369,6 +374,26 @@ export function createHud(callbacks: UiCallbacks): Hud {
     }
   }
 
+  function updateProgress(frame: HudFrame): void {
+    const metre = Math.floor(Math.max(0, frame.distanceMeters));
+    if (metre !== shownDistance) {
+      shownDistance = metre;
+      distance.set(metres(metre));
+    }
+    const progress01 = Math.round(Math.min(1, Math.max(0, frame.distanceMeters / trackLength)) * 2000) / 2000;
+    if (progress01 !== shownProgress) {
+      shownProgress = progress01;
+      fill.style.transform = `scaleX(${progress01})`;
+      marker.style.transform = `translateX(${progress01 * 100}%)`;
+    }
+    const second = Math.floor(frame.elapsedSeconds);
+    if (second !== shownSecond) {
+      shownSecond = second;
+      clock.set(`${Math.floor(second / 60)}:${String(second % 60).padStart(2, '0')}`);
+    }
+    updateZone(frame);
+  }
+
   function updateNotices(frame: HudFrame, now: number): void {
     if (frame.isAirborne && frame.airTimeSeconds > AIR_MIN_S) {
       airTime = frame.airTimeSeconds;
@@ -442,7 +467,11 @@ export function createHud(callbacks: UiCallbacks): Hud {
       root.dataset.camera = mode;
       camera.set(mode, announce);
     },
-    show(nextZones, trackLengthMeters) {
+    show(nextZones, trackLengthMeters, stage) {
+      root.classList.toggle('is-stage', stage !== undefined);
+      progress.hidden = zoneCall.hidden = stage !== undefined;
+      stageSign.root.hidden = stage === undefined;
+      if (stage) stageSign.show(stage);
       zones = nextZones;
       trackLength = Math.max(1, trackLengthMeters);
       length.set(metres(trackLengthMeters));
@@ -456,25 +485,10 @@ export function createHud(callbacks: UiCallbacks): Hud {
     },
     update(frame) {
       const now = performance.now();
-      const metre = Math.floor(Math.max(0, frame.distanceMeters));
-      if (metre !== shownDistance) {
-        shownDistance = metre;
-        distance.set(metres(metre));
-      }
-      const progress01 = Math.round(Math.min(1, Math.max(0, frame.distanceMeters / trackLength)) * 2000) / 2000;
-      if (progress01 !== shownProgress) {
-        shownProgress = progress01;
-        fill.style.transform = `scaleX(${progress01})`;
-        marker.style.transform = `translateX(${progress01 * 100}%)`;
-      }
-      const second = Math.floor(frame.elapsedSeconds);
-      if (second !== shownSecond) {
-        shownSecond = second;
-        clock.set(`${Math.floor(second / 60)}:${String(second % 60).padStart(2, '0')}`);
-      }
+      if (frame.stage) stageSign.update(frame.stage, frame.speedKmh);
+      else updateProgress(frame);
       updateTotaled(frame, now);
       updateStunts(frame, now);
-      updateZone(frame);
       updateNotices(frame, now);
       updateGas(frame);
       updateDial(frame);

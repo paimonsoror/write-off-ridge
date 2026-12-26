@@ -3,7 +3,7 @@ import type { CameraMode } from '../shared/contract.ts';
 import { animate, h, LiveText, svg } from './dom.ts';
 
 /** On-screen button for something that also has a key. Lets go of focus so Space can't press it again. */
-export function keyButton(label: string, key: string, title: string, onClick: () => void): HTMLButtonElement {
+export function keyButton(label: string | Text, key: string, title: string, onClick: () => void): HTMLButtonElement {
   const button = h('button', { type: 'button', class: 'act act-plain', title }, label, h('kbd', {}, key));
   button.addEventListener('click', () => {
     button.blur();

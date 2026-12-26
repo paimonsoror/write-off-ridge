@@ -41,7 +41,7 @@ if (state !== 'loading' && state !== 'error' && !query.has('still')) {
 app.append(document.importNode(page.querySelector('#boot')!, true));
 
 let isMuted = query.has('muted');
-const start = (): void => void intro.hide(() => (garage.hidden = false));
+const start = (): void => void intro.hide(() => { garage.hidden = false; });
 const intro = createIntro(app, {
   onStart: start,
   onToggleMute: () => intro.setMuted((isMuted = !isMuted)),

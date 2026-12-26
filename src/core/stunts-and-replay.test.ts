@@ -92,6 +92,23 @@ describe('stunt tracker', () => {
   });
 });
 
+describe('stunts on a survival stage', () => {
+  it('calls a deep drop off the ramp big air, not a fall', () => {
+    const scene = new Scene();
+    scene.tracker.plungeMeters = Infinity;
+    scene.car.position.y = 60;
+    scene.run(0.5, { air: false }).run(4, { air: true, endY: 7 }).run(1, { air: false });
+    assert.deepEqual(scene.tracker.stunts.map((x) => x.label), ['Big air, 4.0 s']);
+  });
+
+  it('does not count time parked on top of something as air', () => {
+    const scene = new Scene();
+    scene.tracker.plungeMeters = Infinity;
+    scene.run(0.5, { air: false }).run(1, { air: true }).run(6, { air: true, kmh: 0 }).run(1, { air: false });
+    assert.deepEqual(scene.tracker.stunts.map((x) => x.label), []);
+  });
+});
+
 describe('replay', () => {
   const recorder = new ReplayRecorder();
   const { vehicle } = createReplayState();
@@ -145,5 +162,36 @@ describe('replay', () => {
     player.finish(sink);
     assert.deepEqual(seen, [1, 4, 6, 9]);
     assert.deepEqual(lost, ['splitter', 'wing', 'bottle']);
+  });
+});
+
+describe('replay of a rider', () => {
+  const recorder = new ReplayRecorder();
+  const { vehicle, rider } = createReplayState();
+  vehicle.rider = rider;
+  for (let i = 0; i <= 1200; i++) {
+    const time = i * DT;
+    rider.isThrown = time >= 4;
+    rider.parts.forEach((part, n) => { part.position.x = n + (time - 4) * 3; });
+    recorder.record(time, vehicle, damage, []);
+  }
+
+  it('keeps them seated until the throw, then follows every limb', () => {
+    const out = createReplayState();
+    recorder.sample(3.5, out);
+    assert.equal(out.vehicle.rider?.isThrown, false);
+    recorder.sample(17.004, out);
+    assert.equal(out.vehicle.rider?.isThrown, true);
+    out.vehicle.rider!.parts.forEach((part, n) => assert.ok(Math.abs(part.position.x - (n + 13.004 * 3)) < 0.01));
+    recorder.sample(1, out);
+    assert.equal(out.vehicle.rider?.isThrown, false, 'rewinding puts them back on');
+  });
+
+  it('leaves cars without one, even after a bike', () => {
+    recorder.reset();
+    recorder.record(0, createReplayState().vehicle, damage, []);
+    const out = createReplayState();
+    recorder.sample(0, out);
+    assert.equal(out.vehicle.rider, undefined);
   });
 });

@@ -1,11 +1,11 @@
 import { AIR_CONTROLS, CONFIG_LIMITS } from '../shared/contract.ts';
-import type { AirControl, ScreenArea, TunableKey, UiCallbacks, VehicleConfig, VehicleModelId } from '../shared/contract.ts';
+import type { AirControl, ScreenArea, StageChoice, TunableKey, UiCallbacks, VehicleConfig, VehicleModelId } from '../shared/contract.ts';
 import { stockConfig, VEHICLE_CATALOG, VEHICLE_ORDER } from '../shared/vehicle-catalog.ts';
-import type { VehicleSpec } from '../shared/vehicle-catalog.ts';
 import { matchBuild } from './builds.ts';
-import { carSilhouette } from './car-art.ts';
+import { createDestinations, DOWNHILL_NAME, findStage } from './destinations.ts';
 import { h, LiveText, releaseAfterClick } from './dom.ts';
 import { createModsPage } from './mods-page.ts';
+import { createStageBoard } from './stage-board.ts';
 import {
   AIR_MODES,
   direction,
@@ -19,10 +19,13 @@ import {
   TUNABLES,
 } from './tuning.ts';
 import type { HandlingId, PresetId } from './tuning.ts';
+import { CARS, createVehiclePicker } from './vehicle-picker.ts';
 
 export interface Garage {
   readonly root: HTMLElement;
-  show(config: VehicleConfig): void;
+  show(config: VehicleConfig, stages: StageChoice): void;
+  /** Open on the stages the next time the garage is shown. */
+  startOnStages(): void;
   carArea(): ScreenArea;
 }
 
@@ -76,28 +79,6 @@ function createSlider(key: TunableKey, onInput: (value: number) => void): Slider
       placeBar(track, fraction(key, current), fraction(key, stock));
     },
   };
-}
-
-function driveLayout(spec: VehicleSpec): string {
-  if (spec.frontDriveShare === 0) return 'Rear-wheel drive';
-  return spec.frontDriveShare === 1 ? 'Front-wheel drive' : 'All-wheel drive';
-}
-
-function createCarCard(modelId: VehicleModelId, onPick: () => void): HTMLButtonElement {
-  const spec = VEHICLE_CATALOG[modelId];
-  const card = h(
-    'button',
-    { type: 'button', class: 'car-card', 'aria-pressed': 'false' },
-    carSilhouette(modelId),
-    h('strong', {}, spec.name),
-    h('span', { class: 'car-style' }, spec.style),
-    h('span', { class: 'car-stats' }, h('span', {}, `${spec.enginePowerKw} kW`), h('span', {}, `${spec.topSpeedKmh} km/h`)),
-  );
-  card.addEventListener('click', (event) => {
-    onPick();
-    releaseAfterClick(event);
-  });
-  return card;
 }
 
 /** Keys first, then what they do. `isExtra` hints also appear on the HUD's own buttons. */
@@ -259,54 +240,84 @@ export function createGarage(callbacks: UiCallbacks): Garage {
     h('div', { class: 'handling' }, h('h2', {}, 'Estimated handling'), h('dl', {}, ...meterRows)),
   );
 
-  // ---- selected car
-  const carName = new LiveText();
-  const carStyle = new LiveText();
-  const carBlurb = new LiveText();
-  const carFacts = new LiveText();
-  const carSign = h(
-    'div',
-    { class: 'sign guide car-sign' },
-    h('h2', {}, carName.node),
-    h('p', { class: 'car-sign-style' }, carStyle.node),
-    h('p', {}, carBlurb.node),
-    h('p', { class: 'car-sign-facts' }, carFacts.node),
+  // ---- where to
+  let stages: StageChoice = { selected: null, records: {}, downhill: { lengthMeters: 0, bestMeters: null, bestTotaled: null } };
+  /** Kept while the downhill run is selected, so going back to the jumps finds the same one. */
+  let lastStage: string | null = null;
+  let isStartingOnStages = false;
+
+  const goTo = (selected: string | null) => {
+    const isNew = selected !== stages.selected;
+    stages = { ...stages, selected };
+    if (selected) lastStage = selected;
+    showDestination();
+    if (isNew) callbacks.onStageChange(selected);
+  };
+  const board = createStageBoard(
+    (id) => {
+      goTo(id);
+      closeBoard();
+      // Enter picked the stage, so Enter again should launch.
+      launch.focus({ preventScroll: true });
+    },
+    () => {
+      closeBoard();
+      opener?.focus({ preventScroll: true });
+    },
   );
+  /** Keyboard users return to the button they came from. After a mouse click Enter should launch instead. */
+  let opener: HTMLElement | null = null;
+  const openBoard = () => {
+    opener = root.querySelector<HTMLElement>('button:focus-visible');
+    for (const covered of [destinations.root, picker.root]) covered.inert = true;
+    board.open({ ...stages, selected: stages.selected ?? lastStage });
+  };
+  const closeBoard = () => {
+    board.close();
+    for (const covered of [destinations.root, picker.root]) covered.inert = false;
+  };
+  const destinations = createDestinations({
+    onDownhill: () => goTo(null),
+    // Nobody can choose a jump before having seen the choice.
+    onStage: () => (lastStage ? goTo(lastStage) : openBoard()),
+    onBrowse: () => openBoard(),
+  });
 
   // ---- car picker, keys, launch
-  const cards = new Map<VehicleModelId, HTMLButtonElement>();
-  for (const modelId of VEHICLE_ORDER) {
-    cards.set(
-      modelId,
-      createCarCard(modelId, () => {
-        if (modelId === config.modelId) return;
-        drafts.set(config.modelId, config);
-        change({ ...(drafts.get(modelId) ?? stockConfig(modelId)), airControl: config.airControl });
-      }),
-    );
-  }
-  const launch = h('button', { type: 'button', class: 'act act-primary launch' }, 'Launch', h('kbd', {}, 'Enter'));
+  const picker = createVehiclePicker<VehicleModelId>([CARS], (modelId) => {
+    if (modelId === config.modelId) return;
+    drafts.set(config.modelId, config);
+    change({ ...(drafts.get(modelId) ?? stockConfig(modelId)), airControl: config.airControl });
+  });
+  const destinationName = new LiveText();
+  const launch = h(
+    'button',
+    { type: 'button', class: 'act act-primary launch' },
+    h('span', { class: 'launch-text' }, h('b', {}, 'Launch'), h('span', {}, destinationName.node)),
+    h('kbd', {}, 'Enter'),
+  );
   launch.addEventListener('click', () => callbacks.onLaunch({ ...config }));
+
+  function showDestination(): void {
+    destinations.show({ ...stages });
+    destinationName.set(findStage(stages.selected)?.name ?? DOWNHILL_NAME);
+  }
 
   const roadKeys = ROAD_KEYS.map((hint) => ({ hint, item: keyHint(hint) }));
   const airKeys = h('ul', { class: 'keys', 'aria-label': 'Controls in the air' });
   let shownAirKeys: AirControl | null = null;
 
-  const dock = h(
+  const dock = h('section', { class: 'paper dock', 'aria-label': 'Choose a car' }, picker.root);
+  const foot = h(
     'section',
-    { class: 'paper dock', 'aria-label': 'Choose a car' },
-    h('div', { class: 'cars', role: 'group', 'aria-label': 'Cars' }, ...cards.values()),
-    h(
-      'div',
-      { class: 'dock-foot' },
-      h('div', { class: 'key-lines' }, h('ul', { class: 'keys', 'aria-label': 'Controls' }, ...roadKeys.map(({ item }) => item)), airKeys),
-      launch,
-    ),
+    { class: 'paper dock-foot', 'aria-label': 'Launch' },
+    h('div', { class: 'key-lines' }, h('ul', { class: 'keys', 'aria-label': 'Controls' }, ...roadKeys.map(({ item }) => item)), airKeys),
+    launch,
   );
 
   function render(): void {
     const spec = VEHICLE_CATALOG[config.modelId];
-    for (const [id, card] of cards) card.setAttribute('aria-pressed', String(id === config.modelId));
+    picker.set(config.modelId);
     const active = matchPreset(config);
     for (const [id, button] of presetButtons) button.setAttribute('aria-pressed', String(id === active));
     showCustom();
@@ -331,25 +342,30 @@ export function createGarage(callbacks: UiCallbacks): Garage {
       placeBar(bar, now[id], stock[id]);
       score.set((now[id] * 10).toFixed(1));
     }
-    carName.set(spec.name);
-    carStyle.set(spec.style);
-    carBlurb.set(spec.blurb);
-    carFacts.set(`${spec.enginePowerKw} kW, ${spec.topSpeedKmh} km/h, ${driveLayout(spec).toLowerCase()}`);
   }
 
-  const root = h('div', { class: 'screen garage' }, sheet, carSign, dock);
+  const root = h('div', { class: 'screen garage' }, sheet, destinations.root, dock, board.root, foot);
   return {
     root,
-    show(next) {
+    show(next, choice) {
       config = { ...next };
+      stages = choice;
+      if (choice.selected) lastStage = choice.selected;
       render();
+      showDestination();
+      closeBoard();
+      if (isStartingOnStages) openBoard();
+      isStartingOnStages = false;
+    },
+    startOnStages() {
+      isStartingOnStages = true;
     },
     carArea() {
       const all = root.getBoundingClientRect();
       const left = sheet.getBoundingClientRect().right / all.width;
       // Stacked on narrow screens: the car has the page to itself.
       if (!(left < 0.9)) return { left: 0, top: 0, right: 1, bottom: 1 };
-      const top = carSign.getBoundingClientRect().bottom / all.height;
+      const top = destinations.root.getBoundingClientRect().bottom / all.height;
       return { left, top, right: 1, bottom: dock.getBoundingClientRect().top / all.height };
     },
   };
