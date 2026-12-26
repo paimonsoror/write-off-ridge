@@ -73,18 +73,25 @@ async function checkPlainLoad(browser) {
   await page.close();
 }
 
-async function checkPlayerInput(browser) {
-  const { page, issues } = await open(browser, '/?debug', { width: 1280, height: 720 });
+async function checkPlayerInput({ page, issues }) {
+  await page.evaluate(() => { window.__autopilot = window.__game.driver; window.__game.driver = null; });
   await page.getByRole('button', { name: /^launch/i }).first().click();
   await phase(page, 'racing');
+  // In game time: next to the other checks a second of play can take several.
+  const play = async (seconds) => {
+    const until = (await page.evaluate(() => window.__game.judge.elapsed)) + seconds;
+    await page.waitForFunction((t) => window.__game.judge.elapsed >= t, until, { timeout: 60000 });
+  };
   await page.keyboard.down('KeyW');
-  await page.waitForTimeout(3500);
+  const began = Date.now();
+  await play(3.5);
+  const took = (Date.now() - began) / 1000;
   const fast = await page.evaluate(() => ({ d: window.__game.judge.distance, v: window.__game.physics.vehicle.speedKmh }));
-  note('launch click and W key drive the car', fast.d > 15 && fast.v > 30, `${fast.d.toFixed(0)} m, ${fast.v.toFixed(0)} km/h`);
+  note('launch click and W key drive the car', fast.d > 15 && fast.v > 30, `${fast.d.toFixed(0)} m, ${fast.v.toFixed(0)} km/h in 3.5 s of play, ${took.toFixed(1)} s on the clock`);
   const lateral = () => page.evaluate(() => window.__game.track.locate(window.__game.physics.vehicle.position, window.__game.judge.cursor).lateral);
   const before = await lateral();
   await page.keyboard.down('KeyD');
-  await page.waitForTimeout(700);
+  await play(0.7);
   await page.keyboard.up('KeyD');
   const after = await lateral();
   note('D steers right', after > before + 0.2, `${before.toFixed(1)} -> ${after.toFixed(1)} m`);
@@ -97,8 +104,8 @@ async function checkPlayerInput(browser) {
   await page.getByRole('button', { name: /tweak/i }).first().click();
   await phase(page, 'garage');
   note('finish, summary, then Tweak & Retry returns to the garage', true);
+  await page.evaluate(() => { window.__game.driver = window.__autopilot; });
   note('no console errors while playing', issues.length === 0, issues.join(' | '));
-  await page.close();
 }
 
 /** Runs the game forward without drawing, so a whole course takes seconds. */
@@ -108,8 +115,7 @@ const fastForward = (page, frames, until) => page.evaluate(([n, stop]) => {
   return g.phase;
 }, [frames, until ?? null]);
 
-async function checkCamerasAndReplay(browser) {
-  const { page, issues } = await open(browser, '/?debug=autopilot', { width: 1280, height: 720 });
+async function checkCamerasAndReplay({ page, issues }) {
   await page.keyboard.press('Enter');
   await phase(page, 'racing');
   await fastForward(page, 900);
@@ -141,12 +147,10 @@ async function checkCamerasAndReplay(browser) {
   await phase(page, 'summary');
   note('replay plays and returns to the results', true);
   note('no console errors in cameras or replay', issues.length === 0, issues.join(' | '));
-  await page.close();
 }
 
 /** Two stages, picked by clicking: jump, get marked, watch it again, and home to the mountain. */
-async function checkSurvival(browser) {
-  const { page, issues } = await open(browser, '/?debug=autopilot', { width: 1280, height: 720 });
+async function checkSurvival({ page, issues }) {
   for (const name of ['Fourteen Buses', 'Low Tide']) {
     await page.getByRole('button', { name: /all 8 jumps/i }).click();
     await page.getByRole('button', { name: new RegExp(`^${name}`) }).click();
@@ -172,12 +176,11 @@ async function checkSurvival(browser) {
   }
   note('the garage is back on the mountain', await page.evaluate(() => window.__game.stageRun === null));
   note('no console errors in survival', issues.length === 0, issues.join(' | '));
-  await page.close();
 }
 
 /** The tricycle, picked by clicking and ridden into the bumps far too fast: somebody has to come off. */
-async function checkRides(browser) {
-  const { page, issues } = await open(browser, '/?debug=autopilot', { width: 1280, height: 720 });
+async function checkRides({ page, issues }) {
+  await page.getByRole('button', { name: /downhill run/i }).first().click();
   await page.getByRole('button', { name: 'Rides', exact: true }).click();
   await page.getByRole('button', { name: /tricycle/i }).click();
   await page.getByRole('button', { name: /^launch/i }).click();
@@ -203,7 +206,6 @@ async function checkRides(browser) {
   await page.keyboard.press('Escape');
   await phase(page, 'summary');
   note('no console errors on a ride', issues.length === 0, issues.join(' | '));
-  await page.close();
 }
 
 async function checkLeaks(browser) {
@@ -290,16 +292,34 @@ async function checkFrameRate(browser, size, seconds, camera = 'chase', ride = n
 }
 
 const browser = await launchBrowser();
-const guard = (name, job) => job.catch((e) => note(name, false, e.message.split('\n')[0]));
+const guard = (name, job) => {
+  const began = Date.now();
+  return job.catch((e) => note(name, false, e.message.split('\n')[0])).finally(() => console.log(`      ${name} took ${((Date.now() - began) / 1000).toFixed(0)} s`));
+};
+/** Runs checks one after another in the same game. After a failure the next one gets a fresh page. */
+async function onOnePage(checks) {
+  let opened = null;
+  for (const [name, check] of Object.entries(checks)) {
+    const failed = problems.length;
+    await guard(name, (async () => {
+      opened ??= await open(browser, '/?debug=autopilot', { width: 1280, height: 720 });
+      await check(opened);
+    })());
+    if (problems.length === failed) continue;
+    await opened?.page.close();
+    opened = null;
+  }
+  await opened?.page.close();
+}
+
 try {
   if (part !== 'fps') {
+    // Loading the game is most of the work, so checks that can share a page do.
     await Promise.all([
       guard('plain load', checkPlainLoad(browser)),
-      guard('player input', checkPlayerInput(browser)),
-      guard('survival', checkSurvival(browser)),
-      guard('rides', checkRides(browser)),
+      onOnePage({ 'player input': checkPlayerInput, 'cameras and replay': checkCamerasAndReplay }),
+      onOnePage({ survival: checkSurvival, rides: checkRides }),
       guard('leak check', checkLeaks(browser)),
-      guard('cameras and replay', checkCamerasAndReplay(browser)),
     ]);
   }
   if (part !== 'play') {
