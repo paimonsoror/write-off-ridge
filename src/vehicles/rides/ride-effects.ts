@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { DamageState, ImpactEvent, SurfaceKind, Vec3, VehicleState } from '../../shared/contract.ts';
+import { dustOf, tireSmoke } from '../effects/dust.ts';
 import { GasEffects } from '../effects/gas-effects.ts';
 import { LooseBody, stepLooseBody } from '../effects/loose-bodies.ts';
 import { FLAME, ParticlePool, PUFF, SHARD, SPARK } from '../effects/particles.ts';
@@ -9,17 +10,6 @@ import type { Machine } from './machines/machine.ts';
 
 const SCRAP_COUNT = 40;
 const HARD: ReadonlySet<SurfaceKind> = new Set<SurfaceKind>(['asphalt', 'ramp', 'bump', 'concrete', 'metal', 'rock']);
-/** Dust colour thrown up by each surface, linear RGB. The cars use the same. */
-const DUST: Record<SurfaceKind, readonly [number, number, number]> = {
-  asphalt: [0.42, 0.42, 0.43],
-  ramp: [0.62, 0.62, 0.63],
-  bump: [0.56, 0.53, 0.45],
-  grass: [0.42, 0.34, 0.2],
-  rock: [0.52, 0.41, 0.29],
-  concrete: [0.6, 0.58, 0.53],
-  metal: [0.42, 0.42, 0.43],
-  prop: [0.52, 0.42, 0.29],
-};
 
 const v1 = new THREE.Vector3();
 const v2 = new THREE.Vector3();
@@ -50,6 +40,7 @@ export class RideEffects {
   readonly groundPoint = new THREE.Vector3();
   readonly groundNormal = new THREE.Vector3(0, 1, 0);
   readonly velocity = new THREE.Vector3();
+  isOnSnow = false;
   private readonly gas = new GasEffects(this.particles);
   private readonly scrap: THREE.InstancedMesh;
   private readonly bodies: LooseBody[] = [];
@@ -121,7 +112,7 @@ export class RideEffects {
       while (this.slipDebt[i]! >= 1) {
         this.slipDebt[i] = this.slipDebt[i]! - 1;
         const c = w.contactPoint;
-        const d = soft ? DUST[w.surface] : ([0.73, 0.73, 0.76] as const);
+        const d = soft ? dustOf(w.surface, this.isOnSnow) : tireSmoke(this.isOnSnow);
         const k = 0.85 + Math.random() * 0.3;
         this.particles.spawn(PUFF, c.x + rand(0.08), c.y + 0.1, c.z + rand(0.08), this.velocity.x * 0.25 + rand(0.6), 0.6 + Math.random(), this.velocity.z * 0.25 + rand(0.6), 0.32, 1.6, 0.8 + Math.random() * 0.5, d[0] * k, d[1] * k, d[2] * k, soft ? 0.5 : 0.42);
       }
@@ -190,12 +181,12 @@ export class RideEffects {
     const at = e.worldPoint;
     const hard = HARD.has(e.surface);
     if (e.kind === 'landing') {
-      this.burst(Math.round(3 + severity * 11), at, DUST[e.surface], 1.8 + severity * 2.6, 0.4 + severity * 0.35, 0.42);
+      this.burst(Math.round(3 + severity * 11), at, dustOf(e.surface, this.isOnSnow), 1.8 + severity * 2.6, 0.4 + severity * 0.35, 0.42);
       if (hard && severity > 0.35) for (let i = 0; i < severity * 20; i++) this.spark(at, 0.6, 0.9);
     } else {
       if (hard) for (let i = 0; i < (e.kind === 'scrape' ? 3 + severity * 12 : 6 + severity * 30); i++) this.spark(at, e.kind === 'scrape' ? 0.6 : 0.35, 0.6 + severity * 0.9);
-      if (e.kind === 'crash' && severity > 0.08) this.burst(Math.round(2 + severity * 7), at, DUST[e.surface], 1.5 + severity * 2.2, 0.38 + severity * 0.35, 0.4);
-      else if (!hard) this.burst(2, at, DUST[e.surface], 1.3, 0.35, 0.4);
+      if (e.kind === 'crash' && severity > 0.08) this.burst(Math.round(2 + severity * 7), at, dustOf(e.surface, this.isOnSnow), 1.5 + severity * 2.2, 0.38 + severity * 0.35, 0.4);
+      else if (!hard) this.burst(2, at, dustOf(e.surface, this.isOnSnow), 1.3, 0.35, 0.4);
     }
     if (e.kind !== 'scrape' && (e.damagePoints > 0.5 || severity > 0.25)) this.throwScrap(e.damagePoints, severity, at, e.worldNormal);
   }

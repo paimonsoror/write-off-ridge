@@ -284,8 +284,8 @@ export class FilmLook {
     else if (material.name === 'night-sky') material.fragmentShader = NIGHT_FRAGMENT;
     // Headlands (12) and clouds (13) are in the painted sky already. Lightning stays exactly as the game times it: how it rises and falls is a safety matter.
     else if ('USE_TINT' in material.defines) material.visible = renderOrder !== 12 && renderOrder !== 13;
-    // Neon light is added to a picture that this look exposes brighter than the game does.
-    else if (material.name === 'glow') material.fragmentShader = material.fragmentShader.replace(/}\s*$/, '  gl_FragColor.rgb *= 0.7;\n}');
+    // Neon signs are the stars of the night they hang in: a wide halo in the air, and a strong pool on the road and the cliff.
+    else if (material.name === 'glow') material.fragmentShader = material.fragmentShader.replace(/}\s*$/, `  gl_FragColor.rgb *= ${has('rim') ? '3.0' : '2.4'};\n}`);
     // Finished screen colours, brought back to light.
     else if (!material.fragmentShader.includes('colorspace_fragment')) material.fragmentShader = material.fragmentShader.replace(/}\s*$/, '  gl_FragColor.rgb = pow(gl_FragColor.rgb, vec3(2.2)) * 1.15;\n}');
     material.needsUpdate = true;

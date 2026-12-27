@@ -75,6 +75,8 @@ uniform float uStep;
 float depthOf(vec4 c) { return c.g + c.b / 255.0; }
 void main() {
   vec4 here = textureLod(tContact, vUv, 0.0);
+  // Sky, sea and whatever else is too far away: nothing there has shade to even out.
+  if (here.g > 0.999) { gl_FragColor = vec4(1.0); return; }
   float z = depthOf(here);
   float sum = here.r, weight = 1.0;
   for (int i = 0; i < 8; i++) {
@@ -146,16 +148,25 @@ float blurAt(vec2 uv) {
   float z = distanceAt(d);
   return max(smoothstep(uFocus.y, uFocus.y + uFocus.z, z), smoothstep(uFocus.x, uFocus.x * 0.45, z) * uFocus.w);
 }
+vec4 pickAt(vec2 uv) {
+  vec3 c = textureLod(tFrom, uv, 0.0).rgb;
+  if (!(dot(c, vec3(1.0)) < 1e4)) c = vec3(0.0);
+  float w = blurAt(uv) + 0.0008;
+  return vec4(c * w, w);
+}
 void main() {
+  if (uFirst > 0.5) {
+    // Four looks, each between four pixels, see all sixteen that make up one of these.
+    vec2 o = uTexel * 0.25;
+    gl_FragColor = (pickAt(vUv - o) + pickAt(vUv + o) + pickAt(vUv + vec2(o.x, -o.y)) + pickAt(vUv + vec2(-o.x, o.y))) * 0.25;
+    return;
+  }
   vec4 sum = vec4(0.0);
   for (int i = 0; i < 9; i++) {
     float k = sqrt((float(i) + 0.5) / 9.0);
     float a = float(i) * 2.3999632;
     vec2 uv = vUv + vec2(cos(a), sin(a)) * k * uTexel * uSpread;
-    vec4 c = textureLod(tFrom, uv, 0.0);
-    if (!(dot(c.rgb, vec3(1.0)) < 1e4)) c = vec4(0.0);
-    if (uFirst > 0.5) { float w = blurAt(uv) + 0.0008; c = vec4(c.rgb * w, w); }
-    sum += c;
+    sum += textureLod(tFrom, uv, 0.0);
   }
   gl_FragColor = sum / 9.0;
 }`;
@@ -312,7 +323,7 @@ export class FilmPass {
       blur: make('contact-blur', CONTACT_BLUR, { tContact: { value: this.contact.texture }, uTexel: texel(), uStep: { value: 1 } }),
       shrink: make('shrink', SHRINK, { tFrom: { value: null }, tSmoke: { value: this.smokeTarget.texture }, uTexel: texel(), uFirst: { value: 1 }, uSmoky: { value: 0 } }),
       spread: make('spread', SPREAD, { tFrom: { value: null }, uTexel: texel(), uShare: { value: 0.5 } }, THREE.NormalBlending),
-      defocus: make('defocus', DEFOCUS, { tFrom: { value: null }, tDepth, uTexel: texel(), uFirst: { value: 1 }, uSpread: { value: 1.6 } }),
+      defocus: make('defocus', DEFOCUS, { tFrom: { value: null }, tDepth, uTexel: texel(), uFirst: { value: 1 }, uSpread: { value: 1.65 } }),
       develop: make('develop', DEVELOP, {
         tColor: { value: this.main.texture }, tDepth, tContact: { value: this.contactSoft.texture }, tSmoke: { value: this.smokeTarget.texture }, tGlow: { value: this.glow[1]!.texture }, tDefocus: { value: this.defocus[0]!.texture },
         uFocusing: { value: 0 }, uCoarse: { value: new THREE.Vector2() }, uSmoky: { value: 0 }, uTouching: { value: 1 }, uLast: { value: 0 }, uGlow: { value: 0.07 }, uExposure: { value: 1 }, uLift: { value: new THREE.Vector3() }, uGain: { value: new THREE.Vector3(1, 1, 1) }, uSaturation: { value: 1 }, uVignette: { value: 0.2 }, uShadeTint: { value: new THREE.Color(0.1, 0.07, 0.09) },
@@ -509,13 +520,11 @@ export class FilmPass {
     if (this.focusing > 0 && !this.isQuick) {
       const source = m.defocus.uniforms['tFrom']!;
       source.value = this.main.texture;
-      const { uFirst, uSpread } = m.defocus.uniforms;
+      const { uFirst } = m.defocus.uniforms;
       uFirst!.value = 1;
-      uSpread!.value = 0.9;
       this.draw(renderer, m.defocus, this.defocus[1]!);
       source.value = this.defocus[1]!.texture;
       uFirst!.value = 0;
-      uSpread!.value = 1.4;
       this.draw(renderer, m.defocus, this.defocus[0]!);
     }
     m.develop.uniforms['uLast']!.value = this.main.samples;

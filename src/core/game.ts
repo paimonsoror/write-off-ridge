@@ -365,6 +365,10 @@ export class Game {
     return this.course.judge;
   }
 
+  private get isWinter(): boolean {
+    return this.course.spec?.season === 'winter';
+  }
+
   /** Null on the downhill run. */
   get stageRun(): StageRun | null {
     return this.course.stage;
@@ -399,6 +403,7 @@ export class Game {
     this.course = course;
     this.rig.setCourse(course.track, course.stage?.cameras ?? null);
     this.audio.setWeather(course.spec?.sound ?? null);
+    if (this.view) this.view.isOnSnow = this.isWinter;
     this.showCourse();
   }
 
@@ -999,6 +1004,7 @@ export class Game {
       this.view.dispose();
     }
     this.view = createVehicleView(modelId, mods);
+    this.view.isOnSnow = this.isWinter;
     this.scene.add(this.view.root, this.view.effects);
     this.rig.mounts = this.view.mounts;
     this.rig.closeness = isRide(modelId) ? RIDE_CHASE : Math.max(1, reachOf(specOf(modelId)).length / LONGEST_CAR);

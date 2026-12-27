@@ -151,6 +151,13 @@ const COAST_SIGHT = 2300;
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 const lightness = ({ r, g, b }: THREE.Color): number => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
+/** Grey clouds that lean to red look brown over a yellow horizon. A storm's are slate: colder on top, and underneath with enough blue to outdo the glow around them. */
+function stormClouds({ lit, shade }: CloudSpec): { cloudLit: Tint; cloudShade: Tint } {
+  const top = new THREE.Color(lit);
+  if (top.r <= top.b) return { cloudLit: [lit, 1.25], cloudShade: [shade, 0.9] };
+  return { cloudLit: [top.multiply(new THREE.Color(0.78, 0.94, 1.2)).getHex(), 1.25], cloudShade: [shade, 1.9] };
+}
+
 /**
  * A mood for a course nobody has painted one for: the coast's, moved to that course's own sun, sky,
  * haze, dark and fog. Nothing here may count on a bright sun. Some courses have none.
@@ -173,7 +180,8 @@ function moodFrom(base: Mood, { toSun, sunColor, sunPower, above, below, fillPow
     // A lower sun throws longer shadows. A moon can be seen, so its light has to come from where it is.
     sun: hasMoon ? [toSun.x, toSun.y, toSun.z] : [toSun.x, Math.max(0.22, toSun.y * 0.72), toSun.z],
     disc: hasMoon ? 0 : 1 - fog,
-    sunlight: [new THREE.Color(base.sunlight[0]).lerp(sunColor, 0.6).getHex(), base.sunlight[1] * share],
+    // Moonlight is cold and thin. Against it, a lamp is a lamp.
+    sunlight: hasMoon ? [sunColor.clone().multiply(new THREE.Color(0.62, 0.74, 1)).getHex(), base.sunlight[1] * share * 0.72] : [new THREE.Color(base.sunlight[0]).lerp(sunColor, 0.6).getHex(), base.sunlight[1] * share],
     fill: {
       above: own(base.fill.above, above, 0.7, fill),
       sunward: own(base.fill.sunward, haze, 0.7, fill),
@@ -193,10 +201,11 @@ function moodFrom(base: Mood, { toSun, sunColor, sunPower, above, below, fillPow
       middle: [middle.clone().lerp(haze, 0.95 * fog).getHex(), 1],
       low: [haze.getHex(), 1],
       glow: [base.sky.glow[0], base.sky.glow[1] * share * share * day * (1 - 0.8 * fog)],
-      cloudLit: isStormy ? [clouds!.lit, 1.25] : own(base.sky.cloudLit, haze, Math.min(1, 0.3 + 0.5 * dull + fog), 0.5 + 0.5 * share),
-      cloudShade: isStormy ? [clouds!.shade, 0.9] : own(base.sky.cloudShade, grey, Math.min(1, 0.4 + fog)),
+      cloudLit: own(base.sky.cloudLit, haze, Math.min(1, 0.3 + 0.5 * dull + fog), 0.5 + 0.5 * share),
+      cloudShade: own(base.sky.cloudShade, grey, Math.min(1, 0.4 + fog)),
       land: own(base.sky.land, haze, Math.min(1, 0.2 + fog)),
       landLit: own(base.sky.landLit, haze, Math.min(1, 0.2 + fog)),
+      ...(isStormy ? stormClouds(clouds!) : {}),
     },
     clouds: (base.clouds + dull * 0.5) * (1 - fog),
     cirrus: (base.cirrus + dull) * (1 - fog),
@@ -207,8 +216,8 @@ function moodFrom(base: Mood, { toSun, sunColor, sunPower, above, below, fillPow
     // Eyes get used to the dark, but not so well that it stops being dark.
     // By moonlight least of all: there, lamps and lightning are to be the bright things.
     exposure: base.exposure * (1 + 0.45 * dull * day + 1.1 * (1 - day)) * (hasMoon ? 0.6 : 1),
-    saturation: lerp(base.saturation, 1, 0.5 * fog),
-    glow: base.glow * (1 + 0.8 * (1 - day)),
+    saturation: lerp(base.saturation, 1, 0.5 * fog) * (hasMoon ? 1.12 : 1),
+    glow: base.glow * (1 + 0.8 * (1 - day)) * (hasMoon ? 1.7 : 1),
   };
 }
 

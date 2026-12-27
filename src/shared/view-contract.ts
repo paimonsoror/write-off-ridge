@@ -31,6 +31,8 @@ export interface VehicleView {
   readonly root: Group;
   /** World-space effects: sparks, smoke, dust, loose parts. The game adds it to the scene. */
   readonly effects: Group;
+  /** Set by the game: the course is under snow, so wheels and wrecks throw up powder. */
+  isOnSnow: boolean;
   /** Garage display: stand the car on a ground pose at its configured ride height, wheels at rest. */
   showStatic(ground: Pose, config: VehicleConfig): void;
   /** Apply pose, wheels, lights and ongoing effects. Called once per rendered frame. */

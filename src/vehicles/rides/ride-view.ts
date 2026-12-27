@@ -262,6 +262,14 @@ export class MachineView implements RideView {
 
   // ------------------------------------------------------------------ posing
 
+  get isOnSnow(): boolean {
+    return this.fx.isOnSnow;
+  }
+
+  set isOnSnow(isOnSnow: boolean) {
+    this.fx.isOnSnow = isOnSnow;
+  }
+
   showStatic(ground: Pose, config: Omit<VehicleConfig, 'modelId'>): void {
     const { spec } = this.machine;
     this.root.quaternion.copy(ground.rotation);

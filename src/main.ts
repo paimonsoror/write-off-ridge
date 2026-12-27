@@ -22,6 +22,21 @@ const start = (): void => {
 };
 const intro = createIntro(app, { onStart: start, onToggleMute: () => game?.toggleMuted() });
 
+// The graphics driver restarted and took every model and picture with it. Loading again is the
+// one sure way back. The event doesn't bubble, so listen on its way down.
+stage.addEventListener(
+  'webglcontextlost',
+  () => {
+    intro.showError({
+      title: 'We lost the picture',
+      message: 'Your graphics driver restarted and took the game with it. Finished runs are still on file.',
+      advice: 'Try again to carry on. If it keeps happening, close other heavy tabs or update your graphics driver.',
+    });
+    game?.dispose();
+  },
+  { capture: true, once: true },
+);
+
 try {
   intro.setProgress(0.05, 'Collecting the paperwork');
   // The engine is most of the download. The loading screen is already moving by now.
@@ -61,5 +76,9 @@ try {
   }
 } catch (error) {
   console.error(error);
-  intro.showError('This game needs WebGL 2, and your browser could not provide it.');
+  intro.showError({
+    title: "It won't start",
+    message: 'This game needs WebGL 2, and your browser could not provide it.',
+    advice: "Turn on hardware acceleration in your browser's settings, close other heavy tabs, then try again.",
+  });
 }

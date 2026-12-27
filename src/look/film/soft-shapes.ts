@@ -207,31 +207,32 @@ export function thinStrips(geometry: THREE.BufferGeometry): { beside: THREE.Buff
   // What stands at the same point but isn't thin. Paint goes before trim: a gap in a door is a gap in the paint.
   const { place, count } = weld(position, 1000);
   const sums = new Float32Array(count * STRIDE);
-  for (let i = 0; i < n; i++) {
-    if (kinds[i] !== 0) continue;
-    const isPaint = surf.getZ(i) > 0.95;
-    const g = place[i]! * STRIDE;
-    if (isPaint && sums[g + 4] === 0) sums.fill(0, g, g + STRIDE);
-    if (!isPaint && sums[g + 4]! > 0) continue;
-    sums[g] += color.getX(i);
-    sums[g + 1] += color.getY(i);
-    sums[g + 2] += color.getZ(i);
-    sums[g + 3]++;
-    if (isPaint) sums[g + 4] = 1;
-    for (let j = 0; j < 3; j++) sums[g + 5 + j]! += normal.getComponent(i, j);
-  }
-  // A door is a part of its own, so its side of the gap knows no neighbour, nor does the bottom. The colour spreads to them across the groove, step by step.
-  for (let isSpreading = true; isSpreading; ) {
-    const reached: number[] = [];
-    for (let i = 0; i < strips.length; i += 3) {
-      for (let k = 0; k < 3; k++) {
-        const [to, from] = [place[strips[i + k]!]! * STRIDE, place[strips[i + ((k + 1) % 3)]!]! * STRIDE];
-        if (sums[to + 3] === 0 && sums[from + 3]! > 0) reached.push(to, from);
-        else if (sums[from + 3] === 0 && sums[to + 3]! > 0) reached.push(from, to);
+  for (const isPaint of [true, false]) {
+    const isOpen = (g: number): boolean => isPaint || sums[g + 4] === 0;
+    for (let i = 0; i < n; i++) {
+      const g = place[i]! * STRIDE;
+      if (kinds[i] !== 0 || surf.getZ(i) > 0.95 !== isPaint || !isOpen(g)) continue;
+      for (let j = 0; j < 3; j++) {
+        sums[g + j]! += color.getComponent(i, j);
+        sums[g + 5 + j]! += normal.getComponent(i, j);
       }
+      sums[g + 3]!++;
+      if (isPaint) sums[g + 4] = 1;
     }
-    for (let i = 0; i < reached.length; i += 2) sums.copyWithin(reached[i]!, reached[i + 1]!, reached[i + 1]! + STRIDE);
-    isSpreading = reached.length > 0;
+    // A door is a part of its own, so its side of the gap knows no neighbour, nor does the bottom. The colour spreads to them across the groove, step by step.
+    for (let isSpreading = true; isSpreading; ) {
+      const reached: number[] = [];
+      for (let i = 0; i < strips.length; i += 3) {
+        if (isPaint && kinds[strips[i]!]! > 0) continue;
+        for (let k = 0; k < 3; k++) {
+          const [to, from] = [place[strips[i + k]!]! * STRIDE, place[strips[i + ((k + 1) % 3)]!]! * STRIDE];
+          if (sums[to + 3] === 0 && sums[from + 3]! > 0) reached.push(to, from);
+          else if (sums[from + 3] === 0 && sums[to + 3]! > 0) reached.push(from, to);
+        }
+      }
+      for (let i = 0; i < reached.length; i += 2) sums.copyWithin(reached[i]!, reached[i + 1]!, reached[i + 1]! + STRIDE);
+      isSpreading = reached.length > 0;
+    }
   }
   // A groove that touches nothing of this part at all goes by what the rest of it is painted.
   const paint = [0, 0, 0, 0];

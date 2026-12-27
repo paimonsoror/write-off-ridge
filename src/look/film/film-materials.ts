@@ -5,7 +5,7 @@ import { LAMBERT_LIGHT, LIGHT_PARS, STANDARD_LIGHT } from './film-light.ts';
 import type { FilmKind } from './moods.ts';
 
 /** What a surface is made of, as far as this look cares. */
-export type Role = 'road' | 'ground' | 'cliff' | 'flank' | 'leaf' | 'bush' | 'crown' | 'lane' | 'marks' | 'plain' | 'body' | 'cloth' | 'cabin' | 'glass';
+export type Role = 'road' | 'ground' | 'cliff' | 'flank' | 'leaf' | 'bush' | 'crown' | 'lane' | 'marks' | 'plain' | 'body' | 'cloth' | 'cabin' | 'glass' | 'neon';
 
 type Shader = THREE.WebGLProgramParametersWithUniforms;
 
@@ -186,6 +186,9 @@ if (aBeside.w != 0.0 && aBeside.w < 0.5) {
   // Until it is dented, light runs straight across it.
   float even = isKnown ? closed * (1.0 - smoothstep(0.0, 0.06, aWear)) : 0.0;
   vNormal = normalize(mix(vNormal, outward, even));
+  // Nor does its bottom lie in shadow. This only moves where the shadow is looked up: the corner itself is placed by now.
+  transformed += aFacing.xyz * 0.025 * even;
+  transformedNormal = vNormal;
   // Between two painted panels it carries their stripes on, too.
   if (isGap && aBeside.w > -0.75 && closed > 0.5) {
     vSurf.z = 1.0;
@@ -256,11 +259,14 @@ function applyStandard(shader: Shader, role: Role, isCraft: boolean): void {
   shader.fragmentShader = f;
 }
 
+/** Letters of a neon sign: bright, but not so much that the film curve bleaches their colour. The light around them does the rest. */
+const NEON_FACE = '1.0';
+
 /** Everything a lit material needs to join this look, on top of whatever it already does to its shader. */
 export function filmShader(shader: Shader, role: Role, uniforms: Record<string, THREE.IUniform>, kind: FilmKind): void {
   if (!shader.fragmentShader.includes('#include <shadowmap_pars_fragment>')) {
     // Lamps and lightning need no light. They only have to outshine paper in the sun.
-    shader.fragmentShader = `#define FILM_LOOK\n${shader.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight *= 1.6;\n#include <opaque_fragment>')}`;
+    shader.fragmentShader = `#define FILM_LOOK\n${shader.fragmentShader.replace('#include <opaque_fragment>', `outgoingLight *= ${role === 'neon' ? NEON_FACE : 1.6};\n#include <opaque_fragment>`)}`;
     return;
   }
   const isCraft = kind === 'tabletop';
@@ -296,6 +302,7 @@ export function roleOf(material: THREE.Material, mesh: THREE.Mesh): Role {
     return material.transparent ? 'glass' : 'body';
   }
   const { map, transparent, name } = material as THREE.MeshLambertMaterial;
+  if (name === 'lamp' && map) return 'neon';
   const known = NAMED[name];
   if (known) return known;
   if (transparent) return 'plain';

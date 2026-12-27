@@ -267,6 +267,27 @@ async function checkCourseLeaks({ page, issues }) {
   note('no console errors while travelling', issues.length === 0, issues.join(' | '));
 }
 
+/** A graphics driver that restarts takes the picture with it. The player is told, and can go on. */
+async function checkLostPicture({ page, issues }) {
+  if (await page.evaluate(() => window.__game.phase) !== 'garage') await page.getByRole('button', { name: /tweak/i }).click();
+  await phase(page, 'garage');
+  await page.getByRole('button', { name: /^launch/i }).click();
+  await phase(page, 'racing');
+  await page.waitForTimeout(1500);
+  issues.length = 0;
+  await page.evaluate(() => window.__game.renderer.getContext().getExtension('WEBGL_lose_context').loseContext());
+  const notice = page.getByRole('alert').filter({ hasText: 'We lost the picture' });
+  await notice.waitFor({ timeout: 5000 });
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: `${shots}/lost-picture.png` });
+  const quiet = issues.filter((issue) => !/context lost/i.test(issue));
+  note('a restarted graphics driver is explained', quiet.length === 0, quiet.join(' | '));
+  await notice.getByRole('button', { name: /try again/i }).click();
+  await page.getByRole('button', { name: /^launch/i }).first().waitFor({ timeout: 90_000 });
+  await phase(page, 'garage');
+  note('and Try again brings the game back', true);
+}
+
 /** A trailer nothing has touched arrives on the claim with all its walls. */
 async function checkTrailer({ page }) {
   await page.getByRole('radio', { name: /big dolores/i }).click();
@@ -415,7 +436,7 @@ try {
     // Loading the game is most of the work, so checks that can share a page do.
     await Promise.all([
       guard('plain load', checkPlainLoad(browser)),
-      onOnePage({ 'player input': checkPlayerInput, 'cameras and replay': checkCamerasAndReplay }),
+      onOnePage({ 'player input': checkPlayerInput, 'cameras and replay': checkCamerasAndReplay, 'lost picture': checkLostPicture }),
       onOnePage({ survival: checkSurvival, rides: checkRides, trailer: checkTrailer, travelling: checkCourseLeaks }),
       onOnePage({ courses: checkCourses }),
       guard('leak check', checkLeaks(browser)),

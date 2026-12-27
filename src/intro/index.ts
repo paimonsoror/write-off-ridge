@@ -13,6 +13,12 @@ export interface IntroCallbacks {
   onToggleMute?(): void;
 }
 
+export interface Trouble {
+  title: string;
+  message: string;
+  advice: string;
+}
+
 export interface Intro {
   /** Real loading progress, 0..1, with a short label. Takes over the static markup in index.html. */
   setProgress(fraction: number, label: string): void;
@@ -28,8 +34,8 @@ export interface Intro {
   hide(swap?: () => void | Promise<void>): Promise<void>;
   /** Cover the screen, run `swap` while covered, then reveal. */
   transition(swap: () => void | Promise<void>): Promise<void>;
-  /** Loading failed: a clear, in-character message plus what to do. */
-  showError(message: string): void;
+  /** The game can't go on: a clear, in-character message plus what to do. The first one stays. */
+  showError(trouble: Trouble): void;
   setMuted(muted: boolean): void;
   dispose(): void;
 }
@@ -161,6 +167,7 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
     title = buildTitle();
     const button = title.querySelector<HTMLButtonElement>('.boot-start')!;
     const clearLoading = (): void => {
+      if (phase === 'error') return;
       for (const element of [photo, form, run]) element.remove();
     };
 
@@ -289,7 +296,7 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
     active = job;
     job.done = startWipe(container, isCalm(), async () => {
       job.isCovering = false;
-      for (const each of job.swaps) await each();
+      for (const each of job.swaps) if (phase !== 'error') await each();
     }).finally(() => {
       if (active === job) active = null;
     });
@@ -298,23 +305,26 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
 
   // -------------------------------------------------------------- failure
 
-  function showError(message: string): void {
-    if (phase === 'gone') boot.hidden = false;
+  function showError(trouble: Trouble): void {
+    if (phase === 'error') return;
     phase = 'error';
+    boot.hidden = false;
     title?.remove();
     const panel = document.createElement('div');
     panel.className = 'boot-error';
     panel.setAttribute('role', 'alert');
     panel.innerHTML = `
       <div>
-        <h2>It won't start</h2>
+        <h2></h2>
         <p></p>
-        <p>Turn on hardware acceleration in your browser's settings, close other heavy tabs, then try again.</p>
+        <p></p>
         <button type="button" class="boot-start">Try again</button>
       </div>
       <strong class="boot-stamp" aria-hidden="true">Claim denied</strong>
       <svg class="boot-worn" aria-hidden="true"><filter id="boot-worn"><feTurbulence type="fractalNoise" baseFrequency="0.09 0.22" numOctaves="3" seed="4"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -9 6.1"/><feComposite in="SourceGraphic" operator="in"/></filter></svg>`;
-    panel.querySelector('p')!.textContent = message;
+    panel.querySelectorAll('h2, p').forEach((line, i) => {
+      line.textContent = [trouble.title, trouble.message, trouble.advice][i]!;
+    });
     const button = panel.querySelector('button')!;
     button.addEventListener('click', () => location.reload());
     run.remove();
@@ -323,6 +333,8 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
     form.replaceChildren(edge, panel);
     form.classList.add('is-error');
     boot.append(form);
+    // Leaving for the title threw both off the screen.
+    for (const element of [photo, form]) for (const animation of element.getAnimations()) animation.cancel();
     button.focus({ preventScroll: true });
   }
 

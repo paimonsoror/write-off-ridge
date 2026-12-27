@@ -70,7 +70,11 @@ await Promise.all([...document.images].map((image) => image.decode().catch(() =>
 if (state === 'loading') {
   intro.setProgress(num('p', 0.4), query.get('label') ?? 'Paving the road');
   await wait(900);
-} else if (state === 'error') intro.showError(query.get('message') ?? 'This browser could not start WebGL 2, which the game draws with.');
+} else if (state === 'error') intro.showError({
+  title: query.get('title') ?? "It won't start",
+  message: query.get('message') ?? 'This game needs WebGL 2, and your browser could not provide it.',
+  advice: query.get('advice') ?? "Turn on hardware acceleration in your browser's settings, close other heavy tabs, then try again.",
+});
 else if (state === 'title') {
   const shown = intro.showTitle({ still: query.has('still') });
   if (query.has('at')) {

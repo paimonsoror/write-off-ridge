@@ -30,6 +30,7 @@ import { applyDent, applyFold, DentableMesh, findSurface } from './damage/dents.
 import type { Cell, Dent, Fold } from './damage/dents.ts';
 import { dentFor, pushFrom } from './damage/impact.ts';
 import { Panel, PANEL_RULES } from './damage/panels.ts';
+import { dustOf, tireSmoke } from './effects/dust.ts';
 import { GasEffects } from './effects/gas-effects.ts';
 import { Load } from './effects/load.ts';
 import type { Carrier, Gate } from './effects/load.ts';
@@ -54,17 +55,6 @@ const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 const NO_MESHES: readonly DentableMesh[] = [];
 
 const HARD: ReadonlySet<SurfaceKind> = new Set<SurfaceKind>(['asphalt', 'ramp', 'bump', 'concrete', 'metal', 'rock']);
-/** Dust colour thrown up by each surface, linear RGB. */
-const DUST: Record<SurfaceKind, readonly [number, number, number]> = {
-  asphalt: [0.42, 0.42, 0.43],
-  ramp: [0.62, 0.62, 0.63],
-  bump: [0.56, 0.53, 0.45],
-  grass: [0.42, 0.34, 0.2],
-  rock: [0.52, 0.41, 0.29],
-  concrete: [0.6, 0.58, 0.53],
-  metal: [0.42, 0.42, 0.43],
-  prop: [0.52, 0.42, 0.29],
-};
 
 interface Pane {
   id: number;
@@ -184,6 +174,7 @@ export class CarView implements VehicleView {
   readonly mods: ModLoadout;
   readonly root = new THREE.Group();
   readonly effects = new THREE.Group();
+  isOnSnow = false;
   readonly mounts: { readonly cockpit: CameraMount & { eye: THREE.Vector3 }; readonly hood: CameraMount & { eye: THREE.Vector3 } };
 
   private vehicle: ResolvedVehicle;
@@ -893,12 +884,12 @@ export class CarView implements VehicleView {
       while (this.slipDebt[i]! >= 1) {
         this.slipDebt[i] = this.slipDebt[i]! - 1;
         const c = w.contactPoint;
+        const d = soft ? dustOf(w.surface, this.isOnSnow) : tireSmoke(this.isOnSnow);
         if (soft) {
-          const d = DUST[w.surface];
           const k = 0.85 + Math.random() * 0.3;
           this.particles.spawn(PUFF, c.x + rand(0.12), c.y + 0.12, c.z + rand(0.12), this.velocity.x * 0.22 + rand(0.8), 0.9 + Math.random() * 1.2, this.velocity.z * 0.22 + rand(0.8), 0.45, 1.9, 0.9 + Math.random() * 0.5, d[0] * k, d[1] * k, d[2] * k, 0.55);
         } else {
-          this.particles.spawn(PUFF, c.x + rand(0.08), c.y + 0.1, c.z + rand(0.08), this.velocity.x * 0.3 + rand(0.5), 0.5 + Math.random() * 0.7, this.velocity.z * 0.3 + rand(0.5), 0.38, 1.7, 0.7 + Math.random() * 0.6, 0.72, 0.73, 0.76, 0.42 + 0.3 * Math.min(1, w.slip - 0.75));
+          this.particles.spawn(PUFF, c.x + rand(0.08), c.y + 0.1, c.z + rand(0.08), this.velocity.x * 0.3 + rand(0.5), 0.5 + Math.random() * 0.7, this.velocity.z * 0.3 + rand(0.5), 0.38, 1.7, 0.7 + Math.random() * 0.6, d[0], d[1], d[2], 0.42 + 0.3 * Math.min(1, w.slip - 0.75));
         }
       }
     }
@@ -1122,7 +1113,7 @@ export class CarView implements VehicleView {
     const at = e.worldPoint;
     const hard = HARD.has(e.surface);
     if (e.kind === 'landing') {
-      this.burst(Math.round(4 + severity * 16), at, DUST[e.surface], 2 + severity * 3, 0.5 + severity * 0.4, 0.42);
+      this.burst(Math.round(4 + severity * 16), at, dustOf(e.surface, this.isOnSnow), 2 + severity * 3, 0.5 + severity * 0.4, 0.42);
       if (hard && severity > 0.35) for (let i = 0; i < severity * 26; i++) this.spark(at, 0.6, 0.9);
       return;
     }
@@ -1130,8 +1121,8 @@ export class CarView implements VehicleView {
       const count = e.kind === 'scrape' ? 3 + severity * 14 : 6 + severity * 40;
       for (let i = 0; i < count; i++) this.spark(at, e.kind === 'scrape' ? 0.6 : 0.35, 0.6 + severity * 0.9);
     }
-    if (e.kind === 'crash' && severity > 0.08) this.burst(Math.round(2 + severity * 9), at, DUST[e.surface], 1.6 + severity * 2.5, 0.45 + severity * 0.4, 0.4);
-    else if (!hard) this.burst(2, at, DUST[e.surface], 1.4, 0.4, 0.4);
+    if (e.kind === 'crash' && severity > 0.08) this.burst(Math.round(2 + severity * 9), at, dustOf(e.surface, this.isOnSnow), 1.6 + severity * 2.5, 0.45 + severity * 0.4, 0.4);
+    else if (!hard) this.burst(2, at, dustOf(e.surface, this.isOnSnow), 1.4, 0.4, 0.4);
   }
 
   private breakLamp(lamp: Lamp, isLive: boolean): void {
