@@ -2,18 +2,13 @@ import './intro.css';
 import { fling, play, rest, settle, startWipe } from './motion.ts';
 import signArt from './art/sign.svg?raw';
 import wreckedArt from './art/word-wrecked.svg?raw';
+import type { Trouble } from '../trouble.ts';
 
 export interface IntroCallbacks {
   /** The player clicked or tapped to start. Called once. */
   onStart(): void;
   /** Adds a sound button to the title screen. Report the result back through `setMuted`. */
   onToggleMute?(): void;
-}
-
-export interface Trouble {
-  title: string;
-  message: string;
-  advice: string;
 }
 
 export interface Intro {

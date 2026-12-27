@@ -142,7 +142,9 @@ export class FilmLook {
   setKind(kind: FilmKind, { edges = 0, contact = true, glow = true, focus = true }: NonNullable<FilmStyle['spare']> = {}): void {
     this.pass.setExtras(edgesFor(this.renderer, edges), contact, glow);
     this.canFocus = focus;
-    if (kind !== this.kind) this.place = -1;
+    // The shaders are the same whatever is left out, so a change in the middle of a run costs nothing.
+    if (kind === this.kind) return;
+    this.place = -1;
     this.kind = kind;
     // Building shaders takes the graphics driver seconds. It has threads of its own for that, as long as it hears early.
     this.pass.compile(this.renderer);

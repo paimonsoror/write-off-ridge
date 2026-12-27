@@ -11,7 +11,7 @@ import type { LookStyle } from './styles.ts';
 import { sharpen } from './film/soft-shapes.ts';
 
 export { STYLES } from './styles.ts';
-export type { InkStyle, LookStyle, StyleName } from './styles.ts';
+export type { FilmStyle, InkStyle, LookStyle, StyleName } from './styles.ts';
 
 export interface Look {
   /** Whether it draws reflections from `scene.environment`. If not, it brings a sky of its own. */

@@ -3,6 +3,7 @@ import type {
   CameraMode,
   DamageState,
   DriverInput,
+  GameUi,
   HudFrame,
   LostPartEvent,
   PhysicsEngine,
@@ -11,13 +12,13 @@ import type {
   RunSummary,
   RunTelemetry,
   TrackLayout,
+  UiCallbacks,
   Vec3,
   VehicleConfig,
   VehicleState,
 } from '../shared/contract.ts';
 import { CAMERA_MODES, MOD_SLOTS } from '../shared/contract.ts';
 import type { TrackView, VehicleView } from '../shared/view-contract.ts';
-import { createGameUi } from '../ui/index.ts';
 import { clampConfig, isRide, reachOf, specOf } from '../shared/vehicle-catalog.ts';
 import { resolveVehicle, type ResolvedVehicle } from '../mods/index.ts';
 import { COURSES } from '../track/index.ts';
@@ -27,10 +28,10 @@ import { createAutopilot, type Autopilot } from './autopilot.ts';
 import { GameAudio } from './audio.ts';
 import { CameraRig } from './camera-rig.ts';
 import { createDestination, createHighway, disposeCourse, resetCourse, type Course, type StageRun } from './course.ts';
-import { KeyboardInput } from './input.ts';
+import { KeyboardInput, type InputSource } from './input.ts';
 import { frameWreck, takeEvidence } from '../look/evidence.ts';
 import { STYLES, createLook } from '../look/index.ts';
-import type { Look, StyleName } from '../look/index.ts';
+import type { FilmStyle, Look, StyleName } from '../look/index.ts';
 import { Marquee } from '../look/marquee.ts';
 import { createRenderer } from './renderer.ts';
 import { ReplayPlayer, ReplayRecorder, createReplayState, type ReplaySink } from './replay.ts';
@@ -40,8 +41,35 @@ import { Subject } from './subject.ts';
 import { PLUNGE_M, StuntTracker } from './stunt-tracker.ts';
 import { TITLE_SHOTS } from './title-shots.ts';
 
-type Phase = 'title' | 'garage' | 'countdown' | 'racing' | 'ending' | 'summary' | 'replay';
+/** `lobby`: loaded, and waiting for `go` without drawing anything. */
+type Phase = 'lobby' | 'title' | 'garage' | 'countdown' | 'racing' | 'ending' | 'summary' | 'replay';
 
+export interface GameSetup {
+  /** The screens around the game. */
+  createUi(container: HTMLElement, callbacks: UiCallbacks): GameUi;
+  /** Null draws the plain materials. */
+  style?: StyleName | null;
+  onProgress?(fraction: number, label: string): void;
+  handheld?: Handheld;
+}
+
+/** What is different on a phone: thumbs, a small screen, little power, and somebody with a minute to spare. */
+export interface Handheld {
+  /**
+   * Where the first run is. That is all that gets built: no race behind a title, and no mountain to stand the garage
+   * on until somebody goes there.
+   */
+  readonly startAt: string | null;
+  /** Drives for as long as no key is held. */
+  readonly thumbs: InputSource;
+  /** See `CameraRig.across`. */
+  readonly across: NonNullable<CameraRig['across']>;
+  /** What to do without when the phone is too slow, before the picture gets coarser. The last one is the barest. */
+  readonly sparing: readonly FilmStyle['spare'][];
+}
+
+/** Said while the graphics driver does the work. */
+const FORMS = 'Filling in the forms';
 const COUNTDOWN_STEP_S = 0.65;
 /** How long the ending plays before the summary. A wreck instead plays until the car stops moving. */
 const ENDING_S: Readonly<Record<RunOutcome, number>> = {
@@ -91,8 +119,8 @@ export class Game {
   /** Enter on the title screen; the intro owns the way out. */
   onTitleConfirm: (() => void) | null = null;
   onMutedChange: ((muted: boolean) => void) | null = null;
-  /** Covers the screen while the scene changes between garage, road and results. */
-  coverScreen: (swap: () => void | Promise<void>) => Promise<void> = async (swap) => swap();
+  /** Covers the screen while the scene changes. `placeId`: where the road is that it goes to. Left out on the way to the garage. */
+  coverScreen: (swap: () => void | Promise<void>, placeId?: string | null) => Promise<void> = async (swap) => swap();
 
   readonly renderer: THREE.WebGLRenderer;
   readonly quality: AdaptiveQuality;
@@ -105,8 +133,8 @@ export class Game {
   /** Kept so the shaders every car shares stay loaded while cars are swapped. */
   private readonly warmCars: VehicleView[] = [];
   private areRidesWarm = false;
-  /** The downhill run, which is also where the garage stands. */
-  private readonly highway: Course;
+  /** The downhill run, which is also where the garage stands. Null until somebody has been there. */
+  private highway: Course | null;
   /** The stage or other course visited last, kept for another go. */
   private visited: Course | null = null;
   /** Where the car is now. */
@@ -124,7 +152,9 @@ export class Game {
   private readonly input: KeyboardInput;
   private readonly audio: GameAudio;
   private readonly save = new SaveData();
-  private readonly ui: ReturnType<typeof createGameUi>;
+  private readonly ui: GameUi;
+  private readonly handheld: Handheld | null;
+  private readonly onProgress: GameSetup['onProgress'] | null;
   private readonly resizeObserver: ResizeObserver;
 
   private view: VehicleView | null = null;
@@ -133,6 +163,7 @@ export class Game {
   private lastFrameMs = 0;
   /** The run stands still, and so does the computer: nothing is worked out or drawn. */
   private isPaused = false;
+  private isDisposed = false;
   /** Seconds until a run that stood still moves again. */
   private resumeIn = 0;
   private countdown = 0;
@@ -171,26 +202,27 @@ export class Game {
 
   /**
    * Builds everything in steps, giving the browser a frame between them so the loading screen can
-   * keep up. Starts on the title screen.
+   * keep up. Starts on the title screen, or on a phone in the lobby.
    */
-  static async create(
-    stage: HTMLElement,
-    uiRoot: HTMLElement,
-    onProgress: (fraction: number, label: string) => void = () => {},
-    style: StyleName | null = 'film',
-  ): Promise<Game> {
-    const breathe = async (fraction: number, label: string) => {
-      onProgress(fraction, label);
-      // While Firefox builds shaders it has no frames to give. Use the time.
-      await Promise.race([nextFrame(), new Promise((resolve) => setTimeout(resolve, 50))]);
+  static async create(stage: HTMLElement, uiRoot: HTMLElement, setup: GameSetup): Promise<Game> {
+    const { style = 'film', handheld } = setup;
+    const breathe = (fraction: number, label: string) => {
+      setup.onProgress?.(fraction, label);
+      return glimpse();
     };
     const renderer = createRenderer(stage);
     // Firefox stops everything to show an empty picture for as long as the driver is busy, unless there is none to show.
     renderer.domElement.style.display = 'none';
     // First, so that the graphics driver can build its shaders while the land takes shape.
     const look = style && createLook(renderer, STYLES[style]);
+    if (handheld?.startAt) {
+      await breathe(0.2, 'Stacking the ramp');
+      const first = await createDestination(handheld.startAt, renderer);
+      return new Game(stage, uiRoot, renderer, first, look, setup).waitInLobby();
+    }
     const highway = await createHighway(renderer, (label, fraction) => breathe(fraction, label));
-    const game = new Game(stage, uiRoot, renderer, highway, look);
+    const game = new Game(stage, uiRoot, renderer, highway, look, setup);
+    if (handheld) return game.waitInLobby();
     // The graphics driver compiles shaders on its own threads while the cars are being built.
     const warming = [game.compileShaders()];
     // The first build of a vehicle is the slow one. These are seen straight away; the others are built as they are picked.
@@ -211,15 +243,36 @@ export class Game {
     return game;
   }
 
-  private constructor(stage: HTMLElement, uiRoot: HTMLElement, renderer: THREE.WebGLRenderer, highway: Course, look: Look | null) {
+  /** Builds the machine somebody drove last and nothing more, then sits still. */
+  private async waitInLobby(): Promise<Game> {
+    this.phase = 'lobby';
+    await this.tell(0.5, `Polishing the ${specOf(this.config.modelId).name}`);
+    // The slowest things there are, while somebody is still choosing. The sound device stays silent until a tap.
+    this.audio.start();
+    this.resetRun();
+    await this.tell(0.6, FORMS);
+    await Promise.all([this.compileShaders(), this.look?.ready]);
+    await this.awaitShaders(0.6);
+    // Back on the page before anything is framed: the cameras measure it.
+    this.renderer.domElement.style.display = '';
+    await this.tell(1, 'Ready');
+    return this;
+  }
+
+  private constructor(stage: HTMLElement, uiRoot: HTMLElement, renderer: THREE.WebGLRenderer, first: Course, look: Look | null, { createUi, style = 'film', handheld, onProgress }: GameSetup) {
     this.stage = stage;
-    this.course = this.highway = highway;
-    const { track, physics } = highway;
+    this.onProgress = onProgress ?? null;
+    this.handheld = handheld ?? null;
+    this.course = first;
+    this.highway = first.id === null ? first : null;
+    this.visited = first.id === null ? null : first;
+    const { track, physics } = first;
     this.seen = physics.vehicle;
     this.config = this.save.config;
     this.fitted = resolveVehicle(this.config);
-    this.stageId = this.save.stageId;
-    this.cameraMode = this.save.camera;
+    this.stageId = handheld ? handheld.startAt : this.save.stageId;
+    // Nothing on a phone changes the camera back.
+    this.cameraMode = handheld ? 'chase' : this.save.camera;
 
     this.renderer = renderer;
     this.look = look;
@@ -229,8 +282,16 @@ export class Game {
     this.rig = new CameraRig(this.renderer.domElement, track, () =>
       this.phase === 'replay' ? this.replayCursor : this.judge.cursor,
     );
-    this.quality = new AdaptiveQuality(this.renderer, () => this.resize());
+    this.rig.across = handheld?.across ?? null;
+    const film = style && STYLES[style];
+    this.quality = new AdaptiveQuality(this.renderer, () => this.resize(), handheld && look && film && 'film' in film
+      ? { steps: handheld.sparing.length, use: (step) => look.setStyle(step === 0 ? film : { ...film, spare: handheld.sparing[step - 1] }) }
+      : null);
     this.audio = new GameAudio(this.save.muted, this.fitted.sound);
+    if (this.visited) {
+      this.listenTo(this.visited);
+      this.followCourse();
+    }
 
     this.telemetry = {
       speedKmh: 0,
@@ -255,22 +316,19 @@ export class Game {
       stuntPoints: 0,
     };
 
-    this.ui = createGameUi(uiRoot, {
+    this.ui = createUi(uiRoot, {
       onConfigChange: (config) => this.preview(config),
-      onLaunch: (config) => {
-        this.config = clampConfig(config);
-        this.launchFromGarage();
-      },
+      onLaunch: (config) => this.go(config),
       onStageChange: (id) => {
         this.stageId = id;
         this.save.stageId = id;
       },
       onHeadline: (headline) => this.marquee.show(headline, stage.clientWidth, stage.clientHeight),
       locateOnCar: (spot) => this.locateOnCar(spot),
-      onRestart: () => this.launch(),
+      onRestart: () => this.launchAgain(),
       onFinishRun: () => this.finishRun('retired'),
       onPause: (isPaused) => (isPaused ? this.pause() : this.resume()),
-      onTweak: () => this.cover(() => this.enterGarage()),
+      onTweak: () => this.visitGarage(),
       onToggleMute: (muted) => this.setMuted(muted),
       onCycleCamera: () => this.cycleCamera(),
       onWatchReplay: () => this.watchReplay(),
@@ -278,12 +336,12 @@ export class Game {
     });
     this.input = new KeyboardInput({
       onRestart: () => {
-        if (this.phase !== 'garage' && this.phase !== 'title') this.launch();
+        if (this.phase !== 'garage' && this.phase !== 'title' && this.phase !== 'lobby') this.launchAgain();
       },
       onConfirm: () => {
         if (this.phase === 'title') this.onTitleConfirm?.();
         else if (this.phase === 'garage') this.launchFromGarage();
-        else if (this.phase === 'summary' || this.phase === 'replay') this.launch();
+        else if (this.phase === 'summary' || this.phase === 'replay') this.launchAgain();
         else if (this.isPaused) this.resume();
       },
       onFinish: () => (this.phase === 'replay' ? this.exitReplay() : this.finishRun('retired')),
@@ -306,12 +364,41 @@ export class Game {
     this.rig.drivingLift = TITLE_LIFT;
     this.rig.resize(this.stage.clientWidth, this.stage.clientHeight);
     this.renderer.domElement.style.display = '';
+    this.startDrawing();
+  }
+
+  /** Start drawing, or go on where it stopped. */
+  private startDrawing(): void {
+    if (this.isDisposed) return;
+    this.lastFrameMs = 0;
     this.renderer.setAnimationLoop((now) => this.frame(now));
   }
 
   private async compileShaders(): Promise<void> {
     this.look?.adopt(this.scene);
     await this.renderer.compileAsync(this.scene, this.rig.camera);
+  }
+
+  /** Lets a phone show how far it is. A computer is done before anybody could read it. */
+  private async tell(fraction: number, label: string): Promise<void> {
+    if (!this.handheld) return;
+    this.onProgress?.(fraction, label);
+    await glimpse();
+  }
+
+  /**
+   * Firefox builds one shader after the other, and the first picture that needs them stops the page until the last is
+   * done. Asking after them one by one takes no longer and leaves the page alive in between.
+   */
+  private async awaitShaders(from: number): Promise<void> {
+    if (!this.handheld) return;
+    const gl = this.renderer.getContext();
+    const all = [...(this.renderer.info.programs ?? [])];
+    for (const [i, { program }] of all.entries()) {
+      const began = performance.now();
+      gl.getProgramParameter(program as WebGLProgram, gl.LINK_STATUS);
+      if (performance.now() - began > 8) await this.tell(from + ((1 - from) * i) / all.length, FORMS);
+    }
   }
 
   private async warmUp(car: VehicleView): Promise<void> {
@@ -362,12 +449,24 @@ export class Game {
     this.audio.start();
   }
 
+  /** Off to wherever the next run is, with this machine. */
+  go(config: VehicleConfig): void {
+    this.config = clampConfig(config);
+    this.launchFromGarage();
+  }
+
   private launchFromGarage(): void {
     this.unlockAudio();
+    if (this.handheld) this.save.stageId = this.stageId;
     this.cover(async () => {
       await this.travel(this.stageId);
       this.launch();
-    });
+    }, this.stageId);
+  }
+
+  /** A second go. With a thumb over the button there is no time for a countdown. */
+  private launchAgain(): void {
+    this.launch(this.handheld !== null);
   }
 
   get track(): TrackLayout {
@@ -397,35 +496,57 @@ export class Game {
 
   /** Go to a stage or another course, building it if need be, or to the first one. Call it with the screen covered. */
   private async travel(id: string | null): Promise<void> {
-    if (id === null) return this.setCourse(this.highway);
+    if (id === null) return this.climb();
     if (this.visited?.id !== id) {
-      this.setCourse(this.highway);
+      await this.climb();
       if (this.visited) disposeCourse(this.visited);
       this.visited = null;
+      await this.tell(0.2, 'Stacking the ramp');
       this.visited = await createDestination(id, this.renderer);
-      this.visited.view.onLightning = (meters) => {
-        if (this.phase !== 'summary') this.audio.thunder(meters);
-      };
-      this.visited.view.onSlide = (meters, kind) => this.audio.slide(meters, kind);
-      this.visited.view.onBaa = (at, who) => {
-        const seen = new THREE.Vector3().copy(at as THREE.Vector3).applyMatrix4(this.rig.camera.matrixWorldInverse);
-        const distance = seen.length();
-        this.audio.baa(who, distance, seen.x / Math.max(1, distance));
-      };
+      this.listenTo(this.visited);
     }
     this.setCourse(this.visited);
     this.ensureView(this.config);
     await this.compileShaders();
+    await this.awaitShaders(0.5);
+  }
+
+  /** Up to the start of the mountain, building it if this is the first time. */
+  private async climb(): Promise<void> {
+    if (this.highway) return this.setCourse(this.highway);
+    this.highway = await createHighway(this.renderer, (label, fraction) => this.tell(fraction, label));
+    this.setCourse(this.highway);
+    this.ensureView(this.config);
+    this.warmRides();
+    await this.compileShaders();
+    await this.awaitShaders(0.5);
+  }
+
+  private listenTo({ view }: Course): void {
+    view.onLightning = (meters) => {
+      if (this.phase !== 'summary') this.audio.thunder(meters);
+    };
+    view.onSlide = (meters, kind) => this.audio.slide(meters, kind);
+    view.onBaa = (at, who) => {
+      const seen = new THREE.Vector3().copy(at as THREE.Vector3).applyMatrix4(this.rig.camera.matrixWorldInverse);
+      const distance = seen.length();
+      this.audio.baa(who, distance, seen.x / Math.max(1, distance));
+    };
   }
 
   private setCourse(course: Course): void {
     if (course === this.course) return;
     this.scene.remove(this.course.view.root);
     this.course = course;
-    this.rig.setCourse(course.track, course.stage?.cameras ?? null);
-    this.audio.setWeather(course.spec?.sound ?? null);
-    if (this.view) this.view.isOnSnow = this.isWinter;
+    this.followCourse();
     this.showCourse();
+  }
+
+  private followCourse(): void {
+    const { track, stage, spec } = this.course;
+    this.rig.setCourse(track, stage?.cameras ?? null);
+    this.audio.setWeather(spec?.sound ?? null);
+    if (this.view) this.view.isOnSnow = this.isWinter;
   }
 
   private showCourse(): void {
@@ -438,31 +559,47 @@ export class Game {
   }
 
   /** Change scenes behind a wipe. Ignores requests that arrive while one is under way. */
-  private cover(swap: () => void | Promise<void>): void {
+  private cover(swap: () => void | Promise<void>, placeId?: string | null): void {
     if (this.isCovering) return;
     this.isCovering = true;
     void this.coverScreen(async () => {
+      // A phone has no power to spare for a picture nobody sees.
+      if (this.handheld) this.renderer.setAnimationLoop(null);
       try {
         await swap();
       } finally {
         this.isCovering = false;
+        if (this.handheld) {
+          this.startDrawing();
+          this.onVisibility();
+        }
       }
+    }, placeId);
+  }
+
+  /** To the garage from anywhere, building the mountain it stands on if this is the first time. */
+  visitGarage(): void {
+    this.cover(async () => {
+      await this.climb();
+      this.enterGarage();
     });
   }
 
   enterGarage(): void {
+    const { highway } = this;
+    if (!highway) throw new Error('The garage needs the mountain to stand on: use visitGarage()');
     this.phase = 'garage';
     this.warmRides();
     this.rig.drivingLift = 0;
     this.input.isDriving = false;
     this.audio.silence();
-    this.setCourse(this.highway);
+    this.setCourse(highway);
     this.resetRun();
     this.preview(this.config);
     this.ui.showGarage({ ...this.config }, {
       selected: this.stageId,
       records: this.save.stageRecords,
-      downhill: { lengthMeters: this.highway.track.lengthMeters, ...this.save.bestOverall() },
+      downhill: { lengthMeters: highway.track.lengthMeters, ...this.save.bestOverall() },
       courses: Object.fromEntries(COURSES.slice(1).map(({ id, lengthM }) => [id, { lengthMeters: lengthM, ...this.save.bestOverall(id) }])),
     });
     this.rig.startOrbit({ radius: 9.4 * this.orbitScale, height: 1.7, spin: 0.16, angle: GARAGE_ANGLE });
@@ -556,9 +693,8 @@ export class Game {
     if (!this.isPaused) return;
     this.isPaused = false;
     this.input.isDriving = true;
-    this.lastFrameMs = 0;
     this.ui.setPaused(false);
-    this.renderer.setAnimationLoop((now) => this.frame(now));
+    this.startDrawing();
   }
 
   private countBackIn(dt: number): void {
@@ -575,7 +711,7 @@ export class Game {
     if (document.hidden && !this.driver) this.pause();
   };
 
-  private launch(): void {
+  private launch(isAtOnce = false): void {
     this.endPause();
     this.marquee.show(null, 0, 0);
     this.save.config = this.config;
@@ -584,11 +720,12 @@ export class Game {
     this.resetRun();
     this.quality.startRun();
     this.phase = 'countdown';
-    this.countdown = 0;
+    this.countdown = isAtOnce ? 3 * COUNTDOWN_STEP_S : 0;
     this.countdownShown = 0;
     this.input.isDriving = true;
     this.useDrivingCamera(this.cameraMode, this.physics.vehicle);
     this.ui.setCamera(this.cameraMode);
+    this.handheld?.thumbs.begin(this.physics.vehicle);
     this.ui.showHud(this.track.zones, this.track.lengthMeters, this.stageRun?.layout);
   }
 
@@ -723,16 +860,19 @@ export class Game {
   private presentSummary(summary: RunSummary): void {
     this.ensureView().setCockpitView(false);
     this.ui.showPostRun(summary);
-    // The claim covers part of the screen, so park the wreck in the clear space beside it.
-    const { left, top, right, bottom, distance } = this.ui.carArea();
-    const isMeasured = distance !== undefined;
     this.rig.startOrbit({
       ...frameWreck(this.trackView.root, summary, this.seen, this.physics.vehicle, this.trackView.toSun),
       spin: 0,
       sway: 0.28,
-      screenShift: isMeasured ? (left + right) / 2 - 0.5 : 0.28,
-      screenLift: isMeasured ? 0.5 - (top + bottom) / 2 : 0,
+      ...this.besideClaim(),
     });
+  }
+
+  /** The claim covers part of the screen, so park the wreck in the clear space beside it. */
+  private besideClaim(): { screenShift: number; screenLift: number } {
+    const { left, top, right, bottom, distance } = this.ui.carArea();
+    if (distance === undefined) return { screenShift: 0.28, screenLift: 0 };
+    return { screenShift: (left + right) / 2 - 0.5, screenLift: 0.5 - (top + bottom) / 2 };
   }
 
   // ------------------------------------------------------------ cameras and replay
@@ -749,7 +889,7 @@ export class Game {
   }
 
   private cycleCamera(): void {
-    if (this.isPaused || this.phase === 'title' || this.phase === 'garage' || this.phase === 'summary') return;
+    if (this.isPaused || this.phase === 'lobby' || this.phase === 'title' || this.phase === 'garage' || this.phase === 'summary') return;
     const isReplay = this.phase === 'replay';
     const current = isReplay ? this.replayCamera : this.cameraMode;
     const next = CAMERA_MODES[(CAMERA_MODES.findIndex((c) => c.mode === current) + 1) % CAMERA_MODES.length]!.mode;
@@ -1034,7 +1174,9 @@ export class Game {
         return HOLD_INPUT;
       }
       case 'racing':
-        return this.driver ? this.driver() : this.input.read();
+        if (this.driver) return this.driver();
+        if (!this.handheld || this.input.isHeld) return this.input.read();
+        return this.handheld.thumbs.read(dt, this.physics.vehicle, this.stageRun?.judge.phase ?? null);
       case 'ending':
       case 'summary':
         return this.outcome === 'finished' || this.outcome === 'retired' ? STOP_INPUT : IDLE_INPUT;
@@ -1111,11 +1253,13 @@ export class Game {
     this.rig.resize(w, h);
     this.marquee.resize(w, h);
     if (this.phase === 'garage') this.frameGarage();
+    else if (this.phase === 'summary') this.rig.frameOrbit(this.besideClaim());
     // A new size wipes the picture.
     if (this.isPaused) this.render();
   }
 
   dispose(): void {
+    this.isDisposed = true;
     this.renderer.setAnimationLoop(null);
     this.resizeObserver.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);
@@ -1127,11 +1271,16 @@ export class Game {
     for (const car of this.warmCars) car.dispose();
     this.look?.dispose();
     this.marquee.dispose();
-    disposeCourse(this.highway);
+    if (this.highway) disposeCourse(this.highway);
     if (this.visited) disposeCourse(this.visited);
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
+}
+
+/** A moment for the page to show something. While Firefox builds shaders it has no frames to give: then it goes on without. */
+function glimpse(): Promise<void> {
+  return Promise.race([nextFrame(), new Promise<void>((resolve) => setTimeout(resolve, 50))]);
 }
 
 function nextFrame(): Promise<void> {

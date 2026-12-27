@@ -26,6 +26,8 @@ Pick a vehicle, change its setup, choose one of seven downhill courses or eight 
 
 On your roof? Hold left or right to roll back over.
 
+On a phone, hold it sideways. The gas works itself: the left thumb slides to steer, the right thumb brakes on the road and flicks the car over in the air. The pause menu has a second way of steering.
+
 - **Seven ways down**, six of them with weather that gets involved:
   - **Write-Off Ridge**: sun, sea and a road nobody maintained
   - **Rainbow's End**: drizzle, ducks and a pot of gold worth hitting
@@ -72,10 +74,14 @@ npm test
 | `src/core` | Game loop, cameras, sound, stunts and replays |
 | `src/ui` | Garage, dashboard and the damage claim |
 | `src/intro` | Loading and title screens |
+| `src/phone` | All the screens of the phone version. `src/desktop.ts` starts the other one |
+| `src/touch` | Driving with two thumbs |
 | `dev` | Test pages for looking at one part at a time (dev server only) |
 | `scripts` | Simulated playtests, screenshots and the pre-release check |
 
 There are no model, texture or sound files: cars, scenery, materials and audio are all generated in code. The pictures in `public/assets` are rendered from the game itself.
+
+The page picks the phone version when the main pointer is a finger. Add `?ui=phone` or `?ui=pc` to the address to get either one anywhere.
 
 Useful while developing:
 
@@ -84,6 +90,7 @@ node scripts/playtest.ts --drivers expert,rookie   # simulated drivers, no brows
 node scripts/stage-playtest.ts                     # the same for the survival stages
 node scripts/verify-build.mjs                      # drives every course in a running preview, in Chrome
 node scripts/verify-build.mjs http://localhost:4173 fps   # only the frame rate; needs a quiet computer
+node scripts/verify-phone.mjs                      # plays the phone version with touches only
 ```
 
 ## Credits

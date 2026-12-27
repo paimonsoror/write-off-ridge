@@ -29,6 +29,10 @@ const SWAY_S = 3.6;
 /** Fraction to move toward a target this frame, independent of frame rate. */
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 
+/** Degrees up and down that show this many across. */
+const upright = (acrossDeg: number, aspect: number): number =>
+  2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(acrossDeg / 2)) / aspect));
+
 type RigView = 'orbit' | 'tracking' | CameraMode;
 
 /** Where the tracking camera runs relative to the car: ahead, to the side and above. */
@@ -60,6 +64,11 @@ export class CameraRig {
   private soar = 0;
   /** Below 1 the chase views move in, for something smaller than a car. */
   closeness = 1;
+  /**
+   * Degrees the chase views show from side to side, at least and at most, at a standstill. A long low screen would
+   * otherwise be all verge and a square one all sky. Null shows whatever the shape of the screen makes of it.
+   */
+  across: { readonly narrowest: number; readonly widest: number } | null = null;
   /** Set by the game whenever the car changes. */
   mounts: { readonly cockpit: CameraMount; readonly hood: CameraMount } | null = null;
 
@@ -371,7 +380,11 @@ export class CameraRig {
     }
     const rush = Math.min(1, Math.max(0, state.speedKmh - 30) / 230);
     if (this.view === 'hood' || this.view === 'cockpit') return (this.mounts?.[this.view].fov ?? 65) + rush * 7;
-    return BASE_FOV + (MAX_FOV - BASE_FOV) * rush;
+    const fov = BASE_FOV + (MAX_FOV - BASE_FOV) * rush;
+    if (!this.across) return fov;
+    const { aspect } = this.camera;
+    const share = fov / BASE_FOV;
+    return Math.min(Math.max(fov, upright(this.across.narrowest * share, aspect)), upright(this.across.widest * share, aspect));
   }
 
   private easeFov(dt: number, state: VehicleState): void {

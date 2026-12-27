@@ -15,6 +15,42 @@ function setup() {
   return { run };
 }
 
+describe('leaving things out first', () => {
+  const setupSparing = () => {
+    let ratio = 1.5;
+    const seen: string[] = [];
+    let spared = 0;
+    const note = () => void seen.push(`${spared} at ${ratio}`);
+    const screen = { getPixelRatio: () => ratio, setPixelRatio: (r: number) => void (ratio = r) };
+    const quality = new AdaptiveQuality(screen, note, { steps: 2, use: (step) => void ((spared = step), note()) });
+    const run = (frameMs: number) => {
+      quality.startRun();
+      for (let i = 0; i < 100; i++) quality.sample(frameMs);
+    };
+    return { quality, run, seen };
+  };
+
+  it('gives up effects before sharpness', () => {
+    const { run, seen } = setupSparing();
+    for (let i = 0; i < 3; i++) run(20);
+    assert.deepEqual(seen, ['1 at 1.5', '0 at 1.5', '1 at 1.5', '0 at 1.5', '1 at 1.5'], 'tries again twice');
+    run(20);
+    run(20);
+    assert.deepEqual(seen.slice(5), ['2 at 1.5', '2 at 1.25']);
+  });
+
+  it('starts where it had to stop last time', () => {
+    const { quality, seen } = setupSparing();
+    quality.level = 4;
+    assert.equal(seen.at(-1), '2 at 1');
+    assert.equal(quality.level, 4);
+    quality.level = 99;
+    assert.equal(seen.at(-1), '2 at 0.7');
+    quality.level = NaN;
+    assert.equal(seen.at(-1), '0 at 1.5');
+  });
+});
+
 describe('adaptive resolution', () => {
   it('drops when frames run long and recovers once the machine is free again', () => {
     const { run } = setup();

@@ -301,6 +301,8 @@ function sceneTarget(width: number, height: number, samples: number, hasAlpha = 
 
 /** The most looks per pixel, up to `wanted`, that the graphics chip has for the scene's colours. It may well have none: this kind is optional. */
 export function edgesFor(renderer: THREE.WebGLRenderer, wanted: number): number {
+  // Asking waits for everything still being drawn.
+  if (wanted === 0) return 0;
   const gl = renderer.getContext() as WebGL2RenderingContext;
   const counts = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.R11F_G11F_B10F, gl.SAMPLES) as Int32Array | null;
   return Math.min(wanted, Math.max(0, ...(counts ?? [])));

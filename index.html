@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#1f7fe0" />
     <meta
       name="description"
@@ -10,6 +10,14 @@
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Write-Off Ridge</title>
+
+    <script>
+      // Fingers get a version of their own (src/phone). Decided here, so that the first picture is already the right one.
+      (function () {
+        var asked = new URLSearchParams(location.search).get('ui');
+        if (asked === 'phone' || (asked !== 'pc' && matchMedia('(pointer: coarse)').matches)) document.documentElement.classList.add('phone');
+      })();
+    </script>
 
     <!-- Most crawlers want an absolute image address: vite.config.ts puts the site's domain in front. -->
     <meta property="og:type" content="website" />
@@ -29,8 +37,8 @@
 
     <link rel="preload" as="font" type="font/woff2" href="/node_modules/@fontsource-variable/overpass/files/overpass-latin-wght-normal.woff2" crossorigin />
     <link rel="preload" as="font" type="font/woff2" href="/node_modules/@fontsource/covered-by-your-grace/files/covered-by-your-grace-latin-400-normal.woff2" crossorigin />
-    <link rel="preload" as="image" type="image/webp" href="/assets/key-jump-road.webp" fetchpriority="high" />
-    <link rel="preload" as="image" type="image/webp" href="/assets/key-jump-car.webp" fetchpriority="high" />
+    <link rel="preload" as="image" type="image/webp" href="/assets/key-jump-road.webp" fetchpriority="high" media="not all and (pointer: coarse)" />
+    <link rel="preload" as="image" type="image/webp" href="/assets/key-jump-car.webp" fetchpriority="high" media="not all and (pointer: coarse)" />
 
     <style>
       html,
@@ -231,6 +239,27 @@
         to { transform: translateY(-0.09rem) rotate(-0.12deg); }
       }
 
+      /* On a phone only the name, until its own first screen arrives a moment later. */
+      .phone,
+      .phone body {
+        background: #0b1a18;
+      }
+      .phone .boot-photo,
+      .phone .boot-form {
+        display: none;
+      }
+      .phone .boot-run {
+        inset: 0 0 12vh;
+        display: grid;
+        place-content: center;
+        width: auto;
+        transform: none;
+      }
+      .phone .boot-word {
+        width: min(56vw, 90vh);
+        animation: none;
+      }
+
       @media (max-aspect-ratio: 1/1) {
         #boot {
           --word: 74vw;
@@ -287,8 +316,9 @@
       <div id="boot">
         <h1 class="boot-name">Write-Off Ridge</h1>
         <div class="boot-photo" aria-hidden="true">
-          <img class="boot-road" src="/assets/key-jump-road.webp" alt="" />
-          <img class="boot-car" src="/assets/key-jump-car.webp" alt="" />
+          <!-- Phones don't show it, so they don't fetch it. -->
+          <picture><source media="(pointer: coarse)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=" /><img class="boot-road" src="/assets/key-jump-road.webp" alt="" /></picture>
+          <picture><source media="(pointer: coarse)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=" /><img class="boot-car" src="/assets/key-jump-car.webp" alt="" /></picture>
         </div>
         <div class="boot-form">
           <div class="boot-bar"><div class="boot-fill"></div></div>

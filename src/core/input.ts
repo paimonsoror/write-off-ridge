@@ -1,4 +1,12 @@
-import type { DriverInput } from '../shared/contract.ts';
+import type { DriverInput, StagePhase, VehicleState } from '../shared/contract.ts';
+
+/** Another way to drive than with keys. */
+export interface InputSource {
+  /** A run is about to start, in this vehicle. */
+  begin(vehicle: VehicleState): void;
+  /** Asked once a frame while a run is on. `phase`: how far along a jump is, or null on the way down. */
+  read(dtSeconds: number, vehicle: VehicleState, phase: StagePhase | null): DriverInput;
+}
 
 export interface InputActions {
   onRestart(): void;
@@ -68,6 +76,11 @@ export class KeyboardInput {
     );
     window.addEventListener('keyup', (e) => this.held.delete(e.code), { signal });
     window.addEventListener('blur', () => this.held.clear(), { signal });
+  }
+
+  /** Whether any driving key is down. */
+  get isHeld(): boolean {
+    return this.held.size > 0;
   }
 
   read(): DriverInput {

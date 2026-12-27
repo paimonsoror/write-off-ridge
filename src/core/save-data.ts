@@ -32,9 +32,13 @@ interface SaveShape {
 export class SaveData {
   private data: SaveShape = { config: stockConfig('86_coupe'), muted: false, camera: 'chase', records: {}, courseRecords: {}, stageId: null, stageRecords: {} };
 
+  /** Nobody has played here before, or nothing about it could be read. */
+  readonly isNew: boolean = true;
+
   constructor() {
     try {
       const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<SaveShape> | null;
+      this.isNew = !raw?.config;
       if (raw?.config && isVehicle(raw.config.modelId)) {
         this.data.config = {
           ...clampConfig({ ...stockConfig(raw.config.modelId), ...raw.config }),

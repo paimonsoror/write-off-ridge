@@ -1,0 +1,668 @@
+/* The game on a phone held sideways. Nothing here is ever loaded together with the screens for a computer. */
+
+.phone {
+  --ink: #051a16;
+  --pen: #1c3fa8;
+  --paper: #fffaf0;
+  --yellow: #ffc629;
+  --chosen: #ffe9a8;
+  --dark: #0b1a18;
+  /* Clear of notches, round corners and the bar to swipe up from. */
+  --l: max(16px, env(safe-area-inset-left));
+  --r: max(16px, env(safe-area-inset-right));
+  --b: max(12px, env(safe-area-inset-bottom));
+  --t: max(8px, env(safe-area-inset-top));
+}
+
+.phone * {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.phone body {
+  overscroll-behavior: none;
+  color: var(--ink);
+  /* Text follows the short side a little, and never goes under what can be read at arm's length. */
+  font: 600 clamp(14px, 4.1vmin, 18px) / 1.25 'Overpass', 'Arial Narrow', Arial, sans-serif;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+}
+
+.phone [hidden] {
+  display: none !important;
+}
+
+.phone button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.phone small {
+  display: block;
+  font-size: 0.82em;
+  font-weight: 500;
+  opacity: 0.75;
+}
+
+.phone #ui {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.phone-ui,
+.phone-ui > section,
+.cover {
+  position: absolute;
+  inset: 0;
+}
+
+.phone-ui > section,
+.cover {
+  padding: var(--t) var(--r) var(--b) var(--l);
+}
+
+/* The one loud thing. */
+.phone .loud {
+  min-width: 168px;
+  height: 72px;
+  padding: 0 26px;
+  border-radius: 14px;
+  background: linear-gradient(#ffda66, var(--yellow) 42%, #f3ac1b);
+  box-shadow: inset 0 2px 1px #fff9, inset 0 -3px 1px #7a3c0066, 0 6px 18px #08122466;
+  color: var(--ink);
+  font-size: 30px;
+  font-weight: 900;
+}
+.loud:active {
+  transform: scale(0.96);
+}
+
+.card {
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 2px 10px #08122444;
+}
+
+.phone .quiet {
+  min-height: 48px;
+  padding: 0 16px;
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 2px 10px #08122433;
+  color: var(--ink);
+  font-weight: 700;
+}
+.phone .quiet[aria-pressed='true'] {
+  background: var(--chosen);
+}
+
+.phone .round {
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+  background: #0b1a18aa;
+  color: #fff;
+  font-weight: 900;
+}
+
+/* ---------------------------------------------------------------- choices */
+
+.row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 8px 0 2px;
+  scrollbar-width: none;
+  pointer-events: auto;
+  touch-action: pan-x;
+}
+
+.phone .choice {
+  flex: 0 0 auto;
+  min-width: 96px;
+  min-height: 64px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: #f1efe4;
+  color: var(--ink);
+  text-align: left;
+  font-weight: 800;
+  touch-action: pan-x;
+}
+.phone .choice[aria-checked='true'] {
+  background: var(--chosen);
+  box-shadow: inset 0 -3px var(--ink);
+}
+.choice img {
+  display: block;
+  height: 44px;
+  margin: 0 auto 2px;
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- the yard: the machine, where it goes, and Launch */
+
+.phone .where {
+  position: absolute;
+  left: var(--l);
+  top: calc(var(--t) + 4px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 60px;
+  padding: 0 18px 0 0;
+  overflow: hidden;
+  background: var(--paper);
+  text-align: left;
+}
+.where img {
+  width: 92px;
+  height: 60px;
+  object-fit: cover;
+}
+
+.yard .tag {
+  position: absolute;
+  right: var(--r);
+  top: calc(var(--t) + 4px);
+  max-width: 40%;
+  padding: 8px 14px;
+  text-align: right;
+}
+
+.yard .go {
+  position: absolute;
+  right: var(--r);
+  bottom: calc(var(--b) + 4px);
+}
+
+.yard .change {
+  position: absolute;
+  left: var(--l);
+  bottom: calc(var(--b) + 4px);
+}
+
+.phone .arrow {
+  position: absolute;
+  top: 50%;
+  width: 64px;
+  height: 88px;
+  margin-top: -44px;
+  color: #fff;
+  font-size: 64px;
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: 0 2px 8px #000a;
+}
+.arrow.prev {
+  left: calc(var(--l) - 8px);
+}
+.arrow.next {
+  right: calc(var(--r) - 8px);
+}
+
+/* A drawer over the lower half. The machine stays in view and changes while it is open. */
+.drawer {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 8px var(--r) var(--b) var(--l);
+  background: var(--paper);
+  box-shadow: 0 -4px 20px #08122444;
+  pointer-events: auto;
+}
+.drawer nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.drawer nav button,
+.places header button {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 6px;
+  font-weight: 800;
+}
+.drawer nav [aria-current],
+.places header [aria-pressed='true'] {
+  background: var(--chosen);
+  box-shadow: inset 0 -3px var(--ink);
+}
+.drawer nav .done {
+  margin-left: auto;
+  background: var(--ink);
+  color: #fff;
+}
+
+.by-hand {
+  display: grid;
+  grid-template-columns: 9em 1fr 7em;
+  align-items: center;
+  gap: 16px;
+  min-height: 74px;
+}
+.by-hand input {
+  width: 100%;
+  height: 56px;
+  margin: 0;
+  accent-color: var(--ink);
+  pointer-events: auto;
+  touch-action: none;
+}
+.by-hand output {
+  font-size: 1.4em;
+  font-weight: 900;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- where to: big posters, one swipe */
+
+.places {
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  pointer-events: auto;
+}
+.places header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+}
+.places header b {
+  margin-right: 12px;
+  font-size: 1.25em;
+  font-weight: 900;
+}
+.places header .back {
+  margin-left: auto;
+  background: #eceadf;
+}
+
+.posters {
+  flex: 1;
+  display: flex;
+  gap: 14px;
+  min-height: 0;
+  padding: 8px 0;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+.phone .poster {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: min(290px, 74vmin);
+  overflow: hidden;
+  border-radius: 8px;
+  background: #f1efe4;
+  text-align: left;
+  scroll-snap-align: start;
+  touch-action: pan-x;
+}
+.phone .poster[aria-current] {
+  background: var(--chosen);
+}
+.poster img {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  object-fit: cover;
+  object-position: 50% 30%;
+  pointer-events: none;
+}
+.poster span {
+  padding: 8px 12px 10px;
+}
+.poster b {
+  display: block;
+  font-size: 1.15em;
+  font-weight: 900;
+}
+
+/* ---------------------------------------------------------------- driving: only what changes what the thumbs do */
+
+.glass,
+.pads {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.glass {
+  pointer-events: auto;
+  touch-action: none;
+}
+.ring {
+  fill: var(--dark);
+  fill-opacity: 0.18;
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-opacity: 0.75;
+}
+.ring.is-held {
+  fill-opacity: 0.55;
+}
+.ring.is-dashed {
+  stroke-dasharray: 5 7;
+  opacity: 0.9;
+}
+.ring.is-idle {
+  opacity: 0.5;
+}
+.knob {
+  fill: #fff;
+  fill-opacity: 0.55;
+  stroke: var(--dark);
+  stroke-opacity: 0.4;
+}
+.pads text {
+  fill: #fff;
+  stroke: var(--dark);
+  stroke-width: 3;
+  paint-order: stroke;
+  text-anchor: middle;
+  font-size: 17px;
+  font-weight: 800;
+}
+.drive.is-paused :is(.glass, .hint) {
+  display: none;
+}
+
+.drive .far {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 5px;
+  background: #0b1a1866;
+  pointer-events: none;
+}
+.far i,
+.bar i {
+  display: block;
+  height: 100%;
+  background: var(--yellow);
+  transform: scaleX(0);
+  transform-origin: 0 0;
+}
+.toll {
+  position: absolute;
+  left: var(--l);
+  top: calc(var(--t) + 6px);
+  color: #fff;
+  font-size: 34px;
+  font-weight: 900;
+  line-height: 0.95;
+  letter-spacing: -0.02em;
+  text-shadow: 0 2px 3px #000b, 0 0 14px #0008;
+  pointer-events: none;
+}
+.toll.is-bad {
+  color: #ffb4a3;
+}
+.phone .toll small {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0;
+  opacity: 1;
+}
+.meters {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--t) + 6px);
+  transform: translateX(-50%);
+  color: #fff;
+  font-size: 17px;
+  font-weight: 800;
+  text-align: center;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px #000c;
+  pointer-events: none;
+}
+.stunt {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--t) + 32px);
+  transform: translateX(-50%);
+  padding: 4px 14px;
+  border-radius: 6px;
+  background: var(--yellow);
+  font-size: 18px;
+  font-weight: 900;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.hint {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--t) + 38px);
+  transform: translateX(-50%);
+  padding: 10px 18px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.drive .stop {
+  position: absolute;
+  right: var(--r);
+  top: calc(var(--t) + 4px);
+}
+.replay .quiet {
+  position: absolute;
+  right: var(--r);
+  bottom: calc(var(--b) + 4px);
+}
+
+.shout {
+  position: absolute;
+  inset: 24% 0 auto;
+  z-index: 1;
+  color: #fff;
+  font-size: 64px;
+  font-weight: 900;
+  line-height: 1;
+  text-align: center;
+  text-shadow: 0 3px 0 var(--dark), 0 0 24px #000a;
+  pointer-events: none;
+}
+.shout.is-long {
+  font-size: 34px;
+}
+
+/* ---------------------------------------------------------------- the claim: what it cost, the pictures, and Again */
+
+.verdict {
+  position: absolute;
+  left: var(--l);
+  top: calc(var(--t) + 6px);
+  width: min(42%, 360px);
+  padding: 12px 16px;
+}
+.verdict strong {
+  display: block;
+  font-size: 46px;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.verdict q {
+  display: block;
+  margin-top: 6px;
+  quotes: none;
+  color: var(--pen);
+  font: 400 1.4em / 1.02 'Adjuster Pen', cursive;
+}
+.photos {
+  position: absolute;
+  left: var(--l);
+  /* The buttons beside them need this much. */
+  right: calc(var(--r) + 196px);
+  bottom: calc(var(--b) + 4px);
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.photos canvas {
+  flex: 0 1 auto;
+  width: min(43vh, 171px);
+  min-width: 0;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border: 3px solid #fff;
+  border-radius: 3px;
+  box-shadow: 0 2px 10px #0006;
+}
+.claim .acts {
+  position: absolute;
+  right: var(--r);
+  bottom: calc(var(--b) + 4px);
+  display: grid;
+  gap: 10px;
+}
+.claim .acts div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* ---------------------------------------------------------------- whatever hides the game */
+
+.cover {
+  z-index: 2;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  background: var(--dark);
+  color: #fff;
+  text-align: center;
+  pointer-events: auto;
+}
+.cover h1 {
+  margin: 0;
+  font-size: 1.9em;
+  font-weight: 900;
+  line-height: 1.25;
+}
+.cover p {
+  margin: 0;
+  max-width: 30em;
+  font-weight: 500;
+}
+.cover .pen {
+  color: var(--pen);
+  font: 400 1.7em / 1.05 'Adjuster Pen', cursive;
+}
+.cover .acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.cover.pause {
+  background: #0b1a18b3;
+}
+.wait.is-early {
+  visibility: hidden;
+}
+.trip img {
+  height: min(38vh, 190px);
+  border: 4px solid #fff;
+  border-radius: 4px;
+}
+
+.wait {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  min-height: 72px;
+}
+.bar {
+  width: 260px;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #ffffff33;
+}
+.bar i {
+  transition: transform 0.4s;
+}
+
+/* A phone laid open has room for bigger pictures. */
+@media (min-height: 560px) {
+  .lobby .choice {
+    min-width: 136px;
+    padding: 10px 16px;
+  }
+  .lobby .choice img {
+    height: 72px;
+  }
+  .trip img {
+    height: 300px;
+  }
+}
+
+.brand {
+  position: absolute;
+  left: var(--l);
+  top: calc(var(--t) + 6px);
+  width: min(22vw, 190px);
+}
+.phone .brand .boot-word {
+  width: 100%;
+}
+.brand svg {
+  display: block;
+  width: 100%;
+}
+.cover .aside {
+  font-size: 0.9em;
+  opacity: 0.72;
+}
+
+.cover.turn-me {
+  z-index: 3;
+  padding: 32px;
+  background: #f8d3d9;
+  color: #0a3d30;
+}
+.turn-me svg {
+  width: 180px;
+  animation: turn-me 3.2s cubic-bezier(0.6, 0, 0.3, 1) infinite;
+}
+@keyframes turn-me {
+  0%, 22% { transform: rotate(0); }
+  50%, 84% { transform: rotate(-90deg); }
+  100% { transform: rotate(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .turn-me svg {
+    animation: none;
+    transform: rotate(-90deg);
+  }
+}
+
+.readout {
+  position: absolute;
+  z-index: 4;
+  top: 8px;
+  right: 76px;
+  width: max-content;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #000c;
+  color: #cfe;
+  font: 500 11px / 1.35 ui-monospace, monospace;
+  white-space: pre;
+}
