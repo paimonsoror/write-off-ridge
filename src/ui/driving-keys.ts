@@ -1,4 +1,4 @@
-import { button } from './comic.ts';
+import { button } from './buttons.ts';
 import { h } from './dom.ts';
 
 export interface DrivingKeys {

@@ -11,43 +11,30 @@ interface Box {
   y1: number;
 }
 
-/** Repeatable pen wobble: the same damage always draws the same marks. */
-function wobble(seed: number): (amount: number) => number {
-  let state = seed * 7919 + 13;
-  return (amount) => {
-    state = (state * 16807) % 2147483647;
-    return (state / 2147483647 - 0.5) * 2 * amount;
-  };
-}
-
-/** One continuous back-and-forth pen stroke across a box, slanted like hand shading. */
-function hatch({ x0, y0, x1, y1 }: Box, spacing: number, slant: number, jitter: (amount: number) => number): string {
-  const lean = (y1 - y0) * 0.45 * slant;
-  let path = '';
-  let isTop = true;
-  for (let x = Math.min(x0, x0 - lean); x <= Math.max(x1, x1 - lean); x += spacing) {
-    const at = isTop ? x + lean : x;
-    path += `${path ? 'L' : 'M'}${(at + jitter(spacing * 0.3)).toFixed(1)} ${((isTop ? y0 : y1) + jitter(2.5)).toFixed(1)}`;
-    isTop = !isTop;
-  }
-  return path;
-}
-
-/** Pen shading over a damaged area: a cross for a scratch, then ever closer hatching. */
-function penMarks(box: Box, points: number, seed: number, scale = 1): SVGPathElement[] {
+/** Red where it was hit, deeper the worse it is. */
+function sore({ x0, y0, x1, y1 }: Box, points: number): SVGElement[] {
   if (points < 0.05) return [];
-  const jitter = wobble(seed);
-  const pen = (d: string, order: number) => svg('path', { d, pathLength: 1, class: 'pen', style: `--order:${order}` });
-  if (points < 2) {
-    const cx = (box.x0 + box.x1) / 2 + jitter(6);
-    const cy = (box.y0 + box.y1) / 2 + jitter(3);
-    return [pen(`M${cx - 6} ${cy - 6}L${cx + 6} ${cy + 6}M${cx + 6} ${cy - 7}L${cx - 6} ${cy + 6}`, seed)];
+  const depth = 0.25 + 0.75 * Math.min(1, points / 35) ** 0.8;
+  return [svg('ellipse', { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, rx: (x1 - x0) * 0.66, ry: (y1 - y0) * 0.8, fill: 'url(#damage-red)', opacity: depth.toFixed(2) })];
+}
+
+/** The adjuster circles the worst of it: once round, and a bit more. */
+function loop({ x0, y0, x1, y1 }: Box): SVGPathElement {
+  const [cx, cy] = [(x0 + x1) / 2, (y0 + y1) / 2];
+  const [rx, ry] = [(x1 - x0) / 2 + 7, (y1 - y0) / 2 + 6];
+  const steps = 14;
+  const at = (i: number): readonly [number, number] => {
+    const angle = -2.4 + (i / steps) * Math.PI * 2.16;
+    // Spirals out a little, so the ends pass each other.
+    const out = 0.96 + (i / steps) * 0.12;
+    return [cx + Math.cos(angle) * rx * out, cy + Math.sin(angle) * ry * out];
+  };
+  let d = `M${at(0).map((v) => v.toFixed(1)).join(' ')}`;
+  for (let i = 1; i < steps; i++) {
+    const [a, b] = [at(i), at(i + 1)];
+    d += `Q${a[0].toFixed(1)} ${a[1].toFixed(1)} ${((a[0] + b[0]) / 2).toFixed(1)} ${((a[1] + b[1]) / 2).toFixed(1)}`;
   }
-  // Closer strokes for heavier damage, then a second pass the other way.
-  const weight = Math.min(1, points / 30);
-  const marks = [pen(hatch(box, (15 - 10 * weight) * scale, 1, jitter), seed)];
-  if (points > 12) marks.push(pen(hatch(box, (14 - 7 * weight) * scale, -1, jitter), seed + 1));
-  return marks;
+  return svg('path', { d, pathLength: 1, class: 'pen', style: '--order:12' });
 }
 
 const WIDTH = 300;
@@ -84,7 +71,7 @@ function zonesIn(spec: VehicleSpec, frame: Box): Record<'front' | 'rear' | 'side
 
 let count = 0;
 
-/** The claim's drawing of what was damaged: the vehicle's own picture, with the pen gone over the bad bits. */
+/** The claim's picture of what was damaged: the vehicle's own, sore where it was hit, with the worst of it circled. */
 export function damageDiagram(modelId: VehicleModelId, { zones }: DamageState): SVGSVGElement {
   const id = `damage-${++count}`;
   const root = svg('svg', { viewBox: `0 0 ${WIDTH} ${HEIGHT}`, class: 'plan', 'aria-hidden': 'true' });
@@ -95,19 +82,22 @@ export function damageDiagram(modelId: VehicleModelId, { zones }: DamageState): 
     const frame = { x0: (WIDTH - width) / 2, x1: (WIDTH + width) / 2, y0: HEIGHT - 2 - height, y1: HEIGHT - 2 };
     const at = zonesIn(specOf(modelId), frame);
     const drawing = (): SVGImageElement => svg('image', { href: image.src, x: frame.x0, y: frame.y0, width, height });
-    const marks = [
-      penMarks(at.front, zones.front, 1),
-      penMarks(at.rear, zones.rear, 3),
-      penMarks(at.sides, zones.left + zones.right, 5),
-      penMarks(at.roof, zones.roof, 7),
-      penMarks(at.belly, zones.wheels / 2, 9, 0.8),
-      ...at.wheels.map((wheel, i) => penMarks(wheel, zones.wheels / 2, 20 + i, 0.6)),
+    const areas = [
+      { box: at.front, points: zones.front },
+      { box: at.rear, points: zones.rear },
+      { box: at.sides, points: zones.left + zones.right },
+      { box: at.roof, points: zones.roof },
+      { box: at.belly, points: zones.wheels },
     ];
+    const worst = areas.reduce((a, b) => (b.points > a.points ? b : a));
+    const stop = (offset: number, opacity: number) => svg('stop', { offset, 'stop-color': '#d8101f', 'stop-opacity': opacity });
     root.append(
-      // The pen stays inside the lines.
+      svg('defs', {}, svg('radialGradient', { id: 'damage-red' }, stop(0, 0.95), stop(0.45, 0.75), stop(1, 0))),
+      // Nothing of it runs over the edges of the vehicle.
       svg('mask', { id, style: 'mask-type: alpha' }, drawing()),
       drawing(),
-      svg('g', { mask: `url(#${id})` }, ...marks.flat()),
+      svg('g', { mask: `url(#${id})` }, ...areas.flatMap(({ box, points }) => sore(box, points)), ...at.wheels.flatMap((wheel) => sore(wheel, zones.wheels))),
+      ...(worst.points >= 1 ? [loop(worst.box)] : []),
     );
   };
   image.src = plan(modelId);

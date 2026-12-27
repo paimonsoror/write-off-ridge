@@ -1,5 +1,5 @@
 import type { StageChoice } from '../shared/contract.ts';
-import { button, choices, words } from './comic.ts';
+import { button, choices, words } from './buttons.ts';
 import { h, LiveText } from './dom.ts';
 import { skySign } from './emblems.ts';
 import { picture, poster } from './pictures.ts';

@@ -2,7 +2,7 @@ import { modsFor, SLOT_LABELS } from '../mods/index.ts';
 import { MOD_SLOTS } from '../shared/contract.ts';
 import type { ModSlot, VehicleConfig, VehicleModelId } from '../shared/contract.ts';
 import { isRide } from '../shared/vehicle-catalog.ts';
-import { choices } from './comic.ts';
+import { choices } from './buttons.ts';
 import { h, LiveText } from './dom.ts';
 import { partPicture, picture } from './pictures.ts';
 

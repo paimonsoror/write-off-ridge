@@ -1,12 +1,12 @@
 /**
  * Intro dev page. Uses the real loading markup and styles from index.html.
  *   ?state=loading&p=0.4&label=...   the loading screen, held
- *   ?state=title                     straight through to the title; &still, &back=<css colour>, &muted
+ *   ?state=title                     straight through to the title; &back=<css colour>, &muted
  *   ?state=error
  *   ?state=wipe                      the garage-to-road wipe, back and forth
  *   ?state=play                      all of it with a mock load and a busy main thread, then Enter
  *   &at=<ms>                         freeze every animation this long after the crash or wipe begins
- * Behind the title is the real course flying past, unless `still` or `back` is given.
+ * Behind the title is the real course flying past, unless `back` is given.
  */
 import { createIntro } from '../src/intro/index.ts';
 
@@ -27,7 +27,7 @@ garage.textContent = 'Garage';
 garage.hidden = state !== 'wipe';
 app.append(garage);
 
-if (state !== 'loading' && state !== 'error' && !query.has('still')) {
+if (state !== 'loading' && state !== 'error') {
   if (query.has('back')) app.style.background = query.get('back')!;
   else {
     const course = document.createElement('iframe');
@@ -76,7 +76,7 @@ if (state === 'loading') {
   advice: query.get('advice') ?? "Turn on hardware acceleration in your browser's settings, close other heavy tabs, then try again.",
 });
 else if (state === 'title') {
-  const shown = intro.showTitle({ still: query.has('still') });
+  const shown = intro.showTitle();
   if (query.has('at')) {
     while (!document.querySelector('.boot-wreck')) await wait(1);
     await freeze(num('at', 0));
@@ -94,6 +94,6 @@ else if (state === 'title') {
     // The real start-up blocks like this; nothing on screen should stutter.
     for (const until = performance.now() + num('block', 350); performance.now() < until; );
   }
-  await intro.showTitle({ still: query.has('still') });
+  await intro.showTitle();
 }
 Object.assign(window, { __ready: true, __intro: intro });

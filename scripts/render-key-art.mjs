@@ -7,12 +7,9 @@ import { launchBrowser } from './browser.mjs';
 
 const FULL = { width: 2560, height: 1440 };
 const FILES = {
-  'key-jump-road.webp': { shot: 'jump', layer: 'plate', quality: 0.4, ...FULL },
-  'key-jump-car.webp': { shot: 'jump', layer: 'cars', quality: 0.5, ...FULL },
-  'key-roll.webp': { shot: 'roll', quality: 0.35, ...FULL },
-  'key-wreck.webp': { shot: 'wreck', quality: 0.35, ...FULL },
-  'key-lineup.webp': { shot: 'lineup', quality: 0.35, ...FULL },
-  'social-card.jpg': { card: true, shot: 'card', type: 'image/jpeg', quality: 0.8, width: 1200, height: 630 },
+  'key-jump-road.webp': { shot: 'jump', layer: 'plate', quality: 0.75, ...FULL },
+  'key-jump-car.webp': { shot: 'jump', layer: 'cars', quality: 0.7, ...FULL },
+  'social-card.jpg': { card: true, shot: 'card', type: 'image/jpeg', quality: 0.87, width: 1200, height: 630 },
 };
 
 const args = process.argv.slice(2);

@@ -2,7 +2,6 @@ import { VOLATILE_GAS } from '../mods/index.ts';
 import type { CameraMode, HudFrame, StageLayout, TrackZone, UiCallbacks } from '../shared/contract.ts';
 import { shownTenths } from './breakdown.ts';
 import { createZoneSign } from './emblems.ts';
-import { shout } from './comic.ts';
 import { createCameraControl, keyButton } from './controls.ts';
 import { animate, h, LiveText, svg } from './dom.ts';
 import { group, metres } from './format.ts';
@@ -26,7 +25,7 @@ const REDLINE = 0.87;
 const HIT_WINDOW_MS = 900;
 const BRAKES_HOT = 0.55;
 const BRAKES_FADED = 0.85;
-/** Hops shorter than this aren't worth announcing, and past this many seconds the shout stops growing. */
+/** Hops shorter than this aren't worth announcing, and past this many seconds the sign stops growing. */
 const AIR_MIN_S = 0.3;
 const AIR_HUGE_S = 4;
 const AIR_HOLD_MS = 1300;
@@ -53,10 +52,20 @@ function arc(from01: number, to01: number, r: number): string {
   return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${isLarge} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
 }
 
+/** Light falling from above over three even steps. */
+const lit = (id: string, colors: readonly string[]): SVGElement =>
+  svg('linearGradient', { id, x2: 0, y2: 1 }, ...colors.map((color, i) => svg('stop', { offset: i / (colors.length - 1), 'stop-color': color })));
+
 function dialFace(): SVGSVGElement {
   const parts: SVGElement[] = [
-    svg('circle', { cx: 120, cy: 120, r: 118, fill: '#000' }),
-    svg('circle', { cx: 120, cy: 120, r: 111, fill: '#fff' }),
+    svg(
+      'defs',
+      {},
+      lit('dial-rim', ['#aab4b4', '#4c595b', '#141f21']),
+      lit('dial-glass', ['#e3e5de', '#fbfaf4', '#fff']),
+    ),
+    svg('circle', { cx: 120, cy: 120, r: 118, fill: 'url(#dial-rim)' }),
+    svg('circle', { cx: 120, cy: 120, r: 111, fill: 'url(#dial-glass)' }),
     svg('path', { d: arc(0, 1, 101), class: 'rpm-bed' }),
     svg('path', { d: arc(REDLINE, 1, 101), class: 'rpm-red' }),
   ];
@@ -65,7 +74,7 @@ function dialFace(): SVGSVGElement {
     const isMajor = kmh % 60 === 0;
     const [x0, y0] = polar(deg, 90);
     const [x1, y1] = polar(deg, isMajor ? 78 : 84);
-    parts.push(svg('path', { d: `M${x0} ${y0}L${x1} ${y1}`, stroke: '#000', 'stroke-width': isMajor ? 3.4 : 1.8 }));
+    parts.push(svg('path', { d: `M${x0} ${y0}L${x1} ${y1}`, stroke: '#1b2627', 'stroke-width': isMajor ? 3.4 : 1.8 }));
     // The end labels would run into the digital read-out below the hub.
     if (isMajor && kmh > 0 && kmh < DIAL_MAX_KMH) {
       const [x, y] = polar(deg, 63);
@@ -181,7 +190,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
   const brakeFill = h('i', {});
   const brakes = h('div', { class: 'sign warn notice brakes' }, h('b', {}, brakeText.node), h('span', { class: 'heat' }, brakeFill));
   const airText = new LiveText();
-  const air = h('div', { class: 'burst notice air' }, shout(13, 0.72), h('span', {}, 'Airborne'), h('strong', {}, airText.node));
+  const air = h('div', { class: 'big-sign notice air' }, h('span', {}, 'Airborne'), h('strong', {}, airText.node));
   // Blue is what road signs use for fuel stops.
   const gasText = new LiveText();
   const gasFill = h('i', { class: 'gas-fill' });

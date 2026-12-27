@@ -24,6 +24,8 @@ export interface Look {
   resize(width: number, height: number, pixelRatio: number): void;
   /** Whether a car that stands still is on show, with everything behind it going soft. On unless switched off. */
   canPose: boolean;
+  /** Who is on show when it isn't the vehicle: a rider lying somewhere else. */
+  sitter: Vec3 | null;
   /** Take the light from a course (`TrackView.toSun`). Without one, the coast's sun. */
   setSun(toSun?: Vec3): void;
   /** Change how everything is drawn. Between ink styles this is instant; to or from any other it rebuilds shaders, so do it behind a cover. */
@@ -61,6 +63,7 @@ export function createLook(renderer: THREE.WebGLRenderer, first: LookStyle = STY
   let pen: Pen | null = null;
   let isFilm = false;
   let canPose = true;
+  let sitter: Vec3 | null = null;
   const setStyle = (style: LookStyle): void => {
     isFilm = 'film' in style;
     if ('film' in style) {
@@ -68,6 +71,7 @@ export function createLook(renderer: THREE.WebGLRenderer, first: LookStyle = STY
         film = new FilmLook(renderer);
         film.setSun(sun);
         film.canPose = canPose;
+        film.sitter = sitter;
       }
       film.setKind(style.film, style.spare);
       return;
@@ -108,6 +112,13 @@ export function createLook(renderer: THREE.WebGLRenderer, first: LookStyle = STY
     set canPose(value) {
       canPose = value;
       if (film) film.canPose = value;
+    },
+    get sitter() {
+      return sitter;
+    },
+    set sitter(value) {
+      sitter = value;
+      if (film) film.sitter = value;
     },
     setSun(toSun) {
       if (toSun) sun.set(toSun.x, toSun.y, toSun.z);

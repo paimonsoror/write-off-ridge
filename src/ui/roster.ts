@@ -1,7 +1,7 @@
 import type { VehicleModelId } from '../shared/contract.ts';
 import { LINEUP, specOf } from '../shared/vehicle-catalog.ts';
 import type { VehicleGroupId } from '../shared/vehicle-catalog.ts';
-import { choices } from './comic.ts';
+import { choices } from './buttons.ts';
 import { h } from './dom.ts';
 import { picture, portrait, shortName } from './pictures.ts';
 

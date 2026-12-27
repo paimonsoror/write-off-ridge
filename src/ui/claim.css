@@ -1,5 +1,5 @@
 /*
- * The damage claim. The wreck, the photographs and the pink note are the show; the rest is paper and ink,
+ * The damage claim. The wreck, the photographs and the pink note are the show; the rest is paper and print,
  * laid out like the garage: a card on the left, one way on at the right, and a quiet row underneath.
  */
 .wo-ui .claim {
@@ -15,9 +15,6 @@
   small {
     font-size: max(12px, 0.86em);
   }
-  .defs {
-    position: absolute;
-  }
   .hero {
     position: relative;
   }
@@ -31,6 +28,7 @@
     min-width: 11em;
     padding: 0.7em 1em 0.5em;
     background: var(--paper);
+    box-shadow: var(--lift);
   }
   .toll strong {
     display: block;
@@ -54,7 +52,8 @@
     top: 1.2em;
     width: 19em;
     padding: 0.9em 1.1em 1em;
-    background: #f8d3d9;
+    background: linear-gradient(160deg, #fbdde2, #f8d3d9 45%, #f1c6ce);
+    box-shadow: var(--lift);
     transform: rotate(1.2deg);
   }
   .slip header {
@@ -124,13 +123,8 @@
     inset: 0;
     overflow: visible;
   }
-  .seal-foil {
-    fill: var(--yellow);
-  }
-  .seal-ring {
-    fill: none;
-    stroke: var(--ink);
-    stroke-width: 2;
+  .seal svg {
+    filter: drop-shadow(0 0.1em 0.15em rgb(8 18 36 / 0.4));
   }
   .seal span {
     position: relative;
@@ -146,45 +140,20 @@
 
   .tweak {
     position: absolute;
-    right: 1.2em;
-    bottom: 0.7em;
-    display: grid;
-    place-content: center;
-    width: 14em;
-    height: 4.7em;
-    transition: transform 0.14s var(--spring);
-  }
-  .tweak .shout path {
-    fill: var(--yellow);
-    stroke-width: 1.2;
-    filter: none;
+    right: 0.9em;
+    bottom: 0.9em;
+    width: 13em;
+    height: 3.7em;
   }
   .tweak strong {
-    position: relative;
     padding-top: 0.1em;
     font-size: 1.4em;
-    font-weight: 900;
-    line-height: 1;
-  }
-  .tweak:hover {
-    transform: scale(1.06);
-  }
-  .tweak:active {
-    transform: scale(0.95);
-  }
-  .tweak:focus-visible {
-    outline: 0;
-    box-shadow: none;
-  }
-  .tweak:focus-visible .shout path {
-    fill: #fff;
-    stroke: var(--pen);
-    stroke-width: 3;
   }
 
   .deck {
     padding: 0.35em 0.9em 0.8em;
     background: var(--paper);
+    box-shadow: 0 -0.2em 1em rgb(8 18 36 / 0.2);
     pointer-events: auto;
   }
   .claim-acts {
@@ -249,7 +218,7 @@
   }
   .exhibit > img {
     object-fit: contain;
-    background: #e6efec;
+    background: linear-gradient(#a9cdea, #e4eff0 82%);
   }
   .claim-strip > .exhibit {
     flex-grow: 1.35;

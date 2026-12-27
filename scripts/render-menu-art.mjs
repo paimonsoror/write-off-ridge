@@ -6,7 +6,7 @@ import { bare } from './bare-image.mjs';
 import { launchBrowser } from './browser.mjs';
 
 const OUT = 'public/assets/menu';
-const QUALITY = { vehicles: 0.8, plans: 0.7, parts: 0.8, stages: 0.72 };
+const QUALITY = { vehicles: 0.8, plans: 0.7, parts: 0.8, stages: 0.81 };
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => (args.includes(`--${name}`) ? args.splice(args.indexOf(`--${name}`), 2)[1] : fallback);

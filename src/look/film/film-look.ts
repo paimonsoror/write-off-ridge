@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import type { Vec3 } from '../../shared/contract.ts';
 import { SMOOTH, VERTEX } from '../ink-pass.ts';
 import { changeInto } from '../wardrobe.ts';
 import { clearIce, NIGHT_FRAGMENT, seaFragment, SKY_FRAGMENT, SPARK_FRAGMENT, SPARK_VERTEX } from './film-backdrop.ts';
 import { filmShader, roleOf } from './film-materials.ts';
 import type { Role } from './film-materials.ts';
 import { FilmPass } from './film-pass.ts';
+import type { Still } from './film-pass.ts';
 import { createGrainMaps } from './grain-maps.ts';
 import type { GrainMaps } from './grain-maps.ts';
 import { moodFor } from './moods.ts';
@@ -86,6 +88,10 @@ export class FilmLook {
   private canFocus = true;
   /** Whether standing still makes a portrait. */
   canPose = true;
+  /** Who the portrait is of, if not the vehicle. */
+  sitter: Vec3 | null = null;
+  /** Set by whoever wants single pictures instead of a game. Changing its mood takes another `setSun` to show. */
+  still: Still | null = null;
   private readonly toSun = new THREE.Vector3(0.52, 0.72, 0.46).normalize();
   /** The course's light from everywhere. It jumps when lightning strikes. */
   private around: THREE.HemisphereLight | null = null;
@@ -155,7 +161,7 @@ export class FilmLook {
     if (place === this.place) return;
     this.place = place;
     const { sun, skyColors, around } = this;
-    const mood = (this.mood = moodFor(this.kind!, place, () => ({
+    const own = moodFor(this.kind!, place, () => ({
       toSun: this.toSun,
       sunColor: sun?.color ?? new THREE.Color(0xfff3df),
       sunPower: sun?.intensity ?? 3.9,
@@ -168,7 +174,8 @@ export class FilmLook {
       clouds: this.clouds?.userData['look'] as CloudSpec | undefined,
       sight: scene.fog instanceof THREE.Fog ? scene.fog.far : 2300,
       hasMoon: this.hasMoon,
-    })));
+    }));
+    const mood = (this.mood = this.still ? this.still.mood(own) : own);
     const { u, sky } = this;
     u.uSunDir.value.set(...mood.sun).normalize();
     tint(u.uSunColor, mood.sunlight);
@@ -234,8 +241,9 @@ export class FilmLook {
       }
       if ('tLetters' in material.uniforms && mesh.visible && !material.transparent) this.pass.headline = material.uniforms['uDepth'] as { value: number };
       if (material.name === 'night-sky') this.hasMoon = true;
-      if ('uAtlas' in material.uniforms && 'uNear' in material.uniforms) this.pools.push(mesh);
-      else if ('zenith' in material.uniforms && 'ground' in material.uniforms) this.skyColors = material.uniforms;
+      if ('uAtlas' in material.uniforms && 'uNear' in material.uniforms) {
+        if (mesh.layers.isEnabled(0)) this.pools.push(mesh);
+      } else if ('zenith' in material.uniforms && 'ground' in material.uniforms) this.skyColors = material.uniforms;
       return;
     }
     let role = this.roles.get(material);
@@ -332,6 +340,14 @@ export class FilmLook {
     uCarHalf.value.x = Math.max(0.2, uCarHalf.value.x - 0.08);
   }
 
+  private swaySun({ x, y }: THREE.Vector2): void {
+    const { value } = this.u.uSunDir;
+    value.set(...this.mood!.sun).normalize();
+    this.right.set(value.z, 0, -value.x).normalize();
+    this.up.crossVectors(value, this.right);
+    value.addScaledVector(this.right, x).addScaledVector(this.up, y).normalize();
+  }
+
   /** Aim the game's sun where this look wants it. Whole texels only, so that shadow edges don't crawl. */
   private aimSun(light: THREE.DirectionalLight): void {
     const { shadow, target, position } = light;
@@ -356,7 +372,7 @@ export class FilmLook {
 
   /** One soft light in the middle of all the flames, as bright as there are many. */
   private tendFire(camera: THREE.PerspectiveCamera): void {
-    this.pass.smokeMaterial.uniforms['uTime']!.value = (performance.now() / 1000) % 600;
+    this.pass.smokeMaterial.uniforms['uTime']!.value = (this.still?.seconds ?? performance.now() / 1000) % 600;
     let total = 0;
     this.v.set(0, 0, 0);
     for (const { geometry, visible } of this.pools) {
@@ -375,7 +391,7 @@ export class FilmLook {
       }
     }
     if (total > 0) this.fireAt.copy(this.v).multiplyScalar(1 / total);
-    this.fireLevel += (Math.min(1.6, total * 0.8) - this.fireLevel) * 0.3;
+    this.fireLevel += (Math.min(1.6, total * 0.8) - this.fireLevel) * (this.still ? 1 : 0.3);
     if (this.fireLevel < 0.004) this.fireLevel = 0;
     const { uBlaze, uBlazeColor } = this.u;
     uBlaze.value.set(this.fireAt.x, this.fireAt.y + 0.25, this.fireAt.z, 0.14);
@@ -389,22 +405,24 @@ export class FilmLook {
   /** A parked car is a portrait: what is behind it goes soft. On the move everything has to be sharp. */
   private focus(camera: THREE.PerspectiveCamera): void {
     const { subject, pass } = this;
-    if (!subject) {
+    if (this.still || !subject) {
       pass.touch = 1;
       pass.focusing = 0;
-      pass.isStill = false;
+      pass.isQuick = false;
+      pass.isStill = this.still !== null;
       return;
     }
-    const moved = this.wasAt.distanceTo(subject.position);
+    const at = this.sitter ?? subject.position;
+    const moved = this.wasAt.distanceTo(at);
     const now = performance.now();
     const seconds = (now - this.lastAt) / 1000;
     this.lastAt = now;
     if (seconds > 0.001) this.pace += (Math.min(80, moved / seconds) - this.pace) * Math.min(1, seconds * 4);
     // At speed nobody sees where a post meets the grass, and every millisecond counts. Crashes are slow enough to get it back.
     pass.touch = 1 - smoothstep(this.pace, 5, 11);
-    this.wasAt.copy(subject.position);
+    this.wasAt.copy(at);
     this.stillFor = moved < 0.012 && this.canPose ? Math.min(40, this.stillFor + 1) : 0;
-    const distance = this.v.setFromMatrixPosition(camera.matrixWorld).distanceTo(subject.position);
+    const distance = this.v.setFromMatrixPosition(camera.matrixWorld).distanceTo(at);
     const isMoving = this.stillFor < 4;
     if (this.kind === 'tabletop' && isMoving) {
       // A model photographed from close by: soft at both ends, sharp for as far as anybody needs to steer.
@@ -441,6 +459,8 @@ export class FilmLook {
     this.pass.flash = this.calmFill > 0 ? THREE.MathUtils.clamp((this.around?.intensity ?? 0) / this.calmFill - 1, 0, 3) : 0;
     this.u.uPixels.value = (camera.projectionMatrix.elements[5]! * this.height) / 2;
     const light = this.sun;
+    this.pass.still = this.still;
+    if (this.still) this.swaySun(this.still.sway);
     if (light) this.aimSun(light);
     this.pass.showSmoke(this.pools);
     this.pass.render(renderer, scene, camera);

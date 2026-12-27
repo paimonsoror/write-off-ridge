@@ -1,21 +1,17 @@
 import * as THREE from 'three';
 import type { Headline } from '../shared/contract.ts';
 
-const INK = '#051a16';
 const WIDTH = 2048;
 
 /** Metres from the middle of the car back to the letters: further than any trailer reaches. */
 const BEHIND = 14;
 const FONT = 'Overpass';
-/**
- * How much of a comic the letters are, in parts of their size: the block they are cut from, the ink line
- * around them, a white rim inside that. All of it at 0 is plain type.
- */
-const LETTERING = { block: 0.035, line: 0.05, rim: 0 };
+/** Made like the logo: enamel on green steel. How deep and how wide the steel is, in parts of the letters' size. */
+const STEEL = { deep: 0.05, wide: 0.05 };
 
 /**
  * A headline laid out on the screen like type, but standing at a distance: the car covers part of its
- * own name, and the game's own pen draws around both. Nothing but the car can stand in front of it.
+ * own name. Nothing but the car can stand in front of it.
  */
 export class Marquee {
   readonly mesh: THREE.Mesh;
@@ -118,21 +114,27 @@ export class Marquee {
     ctx.translate(x, base);
     ctx.transform(squeeze, 0, -0.14 * squeeze, 1, 0, 0);
     ctx.lineJoin = 'round';
-    const { block, line, rim } = LETTERING;
-    const deep = size * block;
-    ctx.fillStyle = INK;
-    for (let k = deep; k > 0; k -= 1.5) ctx.fillText(text, -k * 0.7, k);
-    const edge = (style: string, thickness: number, at = 0): void => {
-      if (thickness === 0) return;
-      ctx.strokeStyle = style;
-      ctx.lineWidth = size * thickness;
-      ctx.strokeText(text, -at * 0.7, at);
+    /** Light from above: from the top of the letters to their feet. */
+    const lit = (...colors: readonly string[]): CanvasGradient => {
+      const down = ctx.createLinearGradient(0, -size * 0.72, 0, size * 0.04);
+      colors.forEach((tint, i) => down.addColorStop(i / (colors.length - 1), tint));
+      return down;
     };
-    edge(INK, line, deep);
-    edge(INK, line + rim);
-    edge('#fff', rim);
-    ctx.fillStyle = color;
-    ctx.fillText(text, 0, 0);
+    const print = (style: string | CanvasGradient, by: number, isWide = false): void => {
+      ctx.fillStyle = ctx.strokeStyle = style;
+      ctx.lineWidth = size * STEEL.wide;
+      if (isWide) ctx.strokeText(text, by * -0.7, by);
+      ctx.fillText(text, by * -0.7, by);
+    };
+    const side = lit('#0b4636', '#02150f');
+    const deep = size * STEEL.deep;
+    for (let k = deep; k > 0; k -= 3) print(side, k, true);
+    print(lit('#2f8267', '#14694f', '#063026'), 0, true);
+    // The rim of the enamel catches the sun; the face lies a little lower.
+    print('#fff', 0);
+    ctx.translate(size * 0.008, size * 0.011);
+    print(color, 0);
+    print(lit('rgb(255 255 255 / 0.24)', 'rgb(255 255 255 / 0.06)', 'rgb(29 38 80 / 0)', 'rgb(29 38 80 / 0.3)'), 0);
     ctx.resetTransform();
     this.uniforms.uBox.value.set(area.left, 1 - area.bottom, area.right, 1 - area.top);
     this.texture.needsUpdate = true;

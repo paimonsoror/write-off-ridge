@@ -2,11 +2,11 @@ import type { CarArea, Headline, RunSummary, UiCallbacks } from '../shared/contr
 import { isRide, specOf } from '../shared/vehicle-catalog.ts';
 import { splitBreakdown } from './breakdown.ts';
 import type { Breakdown } from './breakdown.ts';
+import { button } from './buttons.ts';
 import { mark } from './claim-parts.ts';
-import { button, shout } from './comic.ts';
 import { courseClaim } from './course-claim.ts';
 import { damageDiagram } from './damage-diagram.ts';
-import { h, LiveText, svg } from './dom.ts';
+import { h, LiveText } from './dom.ts';
 import { exhibits } from './exhibits.ts';
 import type { GradeTone } from './grade.ts';
 import { stageClaim } from './stage-claim.ts';
@@ -19,21 +19,6 @@ export interface PostRun {
 }
 
 const LETTERS: Readonly<Record<GradeTone, string>> = { honour: '#ffc629', good: '#3fcbb8', fair: '#ff9a3d', bad: '#ff6a4d' };
-
-/** Breaks up the stamp's ink so it doesn't look typeset. */
-function inkFilter(): SVGSVGElement {
-  return svg(
-    'svg',
-    { width: 0, height: 0, class: 'defs', 'aria-hidden': 'true' },
-    svg(
-      'filter',
-      { id: 'stamp-ink', x: '-5%', y: '-10%', width: '110%', height: '120%' },
-      svg('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.09 0.13', numOctaves: 3, seed: 11, result: 'noise' }),
-      svg('feColorMatrix', { in: 'noise', type: 'matrix', values: '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -7 5.75', result: 'holes' }),
-      svg('feComposite', { in: 'SourceGraphic', in2: 'holes', operator: 'in' }),
-    ),
-  );
-}
 
 function damagePanel(summary: RunSummary, { rows }: Breakdown): HTMLElement {
   const worst = Math.max(...rows.map(({ points }) => points));
@@ -58,10 +43,10 @@ export function createPostRun(callbacks: UiCallbacks, onElsewhere: () => void): 
   const other = button('claim-act', onElsewhere, 'Somewhere else');
   const restart = button('claim-act', () => callbacks.onRestart(), again.node, h('kbd', {}, 'Enter'));
   restart.title = 'Run again without changing anything';
-  const tweak = button('tweak', () => callbacks.onTweak(), shout(15, 0.8), h('strong', {}, 'Tweak & Retry'));
+  const tweak = button('big-sign tweak', () => callbacks.onTweak(), h('strong', {}, 'Tweak & Retry'));
   const hero = h('div', { class: 'hero' }, h('div', { class: 'toll' }, 'Totaled', h('strong', {}, total.node), where), slip, tweak);
   const strip = h('div', { class: 'claim-strip' });
-  const root = h('div', { class: 'screen comic claim' }, inkFilter(), hero, h('div', { class: 'deck' }, h('div', { class: 'claim-acts' }, restart, replay, other), strip));
+  const root = h('div', { class: 'screen page claim' }, hero, h('div', { class: 'deck' }, h('div', { class: 'claim-acts' }, restart, replay, other), strip));
 
   let shown: RunSummary | null = null;
   let headline: Omit<Headline, 'area'> = { text: '', color: '' };

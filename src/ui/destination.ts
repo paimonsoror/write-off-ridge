@@ -1,5 +1,5 @@
 import type { StageChoice } from '../shared/contract.ts';
-import { button } from './comic.ts';
+import { button } from './buttons.ts';
 import { h, LiveText } from './dom.ts';
 import { picture, poster } from './pictures.ts';
 import { findPlace, PLACES } from './places.ts';

@@ -1,7 +1,6 @@
 /**
- * A drawing table on the real course: the game's own cars, mods, riders and scenery, posed by hand
- * and drawn once, large and sharp, by the same inked look the game uses. Motion is brush strokes,
- * not blur. Pictures repeat exactly.
+ * A film set on the real course: the game's own cars, mods, riders and scenery, posed by hand and
+ * photographed in the look the game has, with a better camera. Pictures repeat exactly.
  */
 import * as THREE from 'three';
 import type {
@@ -17,8 +16,9 @@ import type {
   VehicleState,
   WheelState,
 } from '../src/shared/contract.ts';
-import { createLook, STYLES } from '../src/look/index.ts';
-import type { InkStyle, Look } from '../src/look/index.ts';
+import { FilmLook } from '../src/look/film/film-look.ts';
+import type { Still } from '../src/look/film/film-pass.ts';
+import type { Mood } from '../src/look/film/moods.ts';
 import { resolveVehicle } from '../src/mods/index.ts';
 import { RIDE_CATALOG } from '../src/shared/ride-catalog.ts';
 import { restHubY, stockConfig } from '../src/shared/vehicle-catalog.ts';
@@ -27,11 +27,10 @@ import type { TrackView } from '../src/shared/view-contract.ts';
 import type { TrackLayout } from '../src/shared/contract.ts';
 import { createStageLayout, createStageView } from '../src/stages/index.ts';
 import { courseById, COURSES, createTrackLayout, createTrackView } from '../src/track/index.ts';
-import { SUN_DIRECTION } from '../src/track/sky.ts';
 import { createVehicleView } from '../src/vehicles/index.ts';
 import { createRideView } from '../src/vehicles/rides/index.ts';
-import { canvasOf, cutOut, drawStreaks } from './key-art-strokes.ts';
-import type { Point, Streaks } from './key-art-strokes.ts';
+import { Darkroom } from './key-art-darkroom.ts';
+import { canvasOf } from './key-art-strokes.ts';
 
 export type Triple = readonly [number, number, number];
 
@@ -53,8 +52,6 @@ export interface CarPlan {
   /** Bolt-ons that tear off: which, seconds before the picture, and metres per second right, up, forward. */
   torn?: readonly (readonly [part: string, ago: number, velocity: Triple])[];
   boost?: boolean;
-  /** Speed lines trailing behind. */
-  streaks?: Streaks;
   /** Metres right, up and forward of the anchor, at the moment of the picture. Up is measured to the middle of the body, or from the road if grounded. */
   at: Triple;
   /** Degrees: nose up, nose left, right side up. */
@@ -80,6 +77,12 @@ export interface CarPlan {
   /** Height of the ground under the car, for debris to land on. */
   floor?: number;
   brake?: number;
+  /** Riders only: finds the time to look into the camera. */
+  stares?: boolean;
+  /** Mesh names. Just these pieces of it, for something that has come off and lies where it is funny. */
+  only?: readonly string[];
+  /** Mesh names it has lost before the picture begins. */
+  without?: readonly string[];
 }
 
 export interface CameraPlan {
@@ -108,15 +111,25 @@ export interface ShotPlan {
   seed?: number;
   /** Lens moved off-centre, as fractions of the frame: + = subject moves right / up. */
   shift?: readonly [number, number];
-  /** Changes to the pen for this picture. */
-  ink?: Partial<InkStyle>;
+  /** How long the shutter is open, in seconds: wheels turn, and what passes by smears. A film's is 1/48. */
+  shutter?: number;
+  /** How much of the first car's own speed the camera keeps up with while the shutter is open: 1 = the car is sharp and the road runs. */
+  pan?: number;
+  /** Radius of the lens in metres: what is nearer or farther than the first car goes soft. 0.02 is a hint, 0.08 a portrait. Cut-outs stay sharp all over. */
+  lens?: number;
+  /** Metres to whatever has to be sharp, if that is not the first car. */
+  sharpAt?: number;
+  /** Changes to the light and air of the place, for this picture. */
+  mood?: Partial<Mood>;
   /** Flip left to right. Only for cars with no lettering in view. */
   mirror?: boolean;
-  /** Direction toward the sun: right, up, forward. The course default lights cars from behind. */
+  /** Direction toward the sun: right, up, forward. Without it, where the film look has it on that course. */
   sun?: Triple;
+  /** Direction toward the light on the cars, where that isn't the sky's. Films cheat like this all the time. The cars then go over everything else, so nothing may stand in front of them. */
+  keyLight?: Triple;
   /** Stand back along `camera.from` until the first car, or just the named pieces of it, fills the frame. */
   fit?: Fit;
-  /** Flat colour for a poster: no sky, no sea, and everything far away fades to it. */
+  /** For a poster on flat colour: no sky, no sea, clear paper instead. The air takes on the colour, and everything fades to clear between `near` and `far`. */
   sky?: { color: number; near: number; far: number };
   /** Metres of ground around the first car that get shadows. */
   shadows?: number;
@@ -148,17 +161,35 @@ function seedRandom(seed: number): void {
 }
 
 /** What a car and a ridden machine have in common. */
+/** A rider's face, as far as a photographer can talk it into anything. */
+interface Sitter {
+  driver: { watch(from: THREE.Matrix4): void; face: { cameraFor: number; hasPeaked: boolean; nextBlink: number } };
+}
+
 type View = Pick<VehicleView, 'root' | 'effects' | 'update' | 'applyImpact' | 'losePart' | 'dispose'> & { showStatic(ground: Pose, config: never): void };
 
-/** A fatter pen than the game's: these are posters. */
-const PRINT: InkStyle = { ...STYLES.inked, width: 1.35, weight: 1.35, punch: 0.18 };
-/** Pictures are drawn this many times larger, then reduced. */
-const OVERSIZE = 2;
+/** Looks at the scene that go into one picture, and into one with blur in it. */
+const LOOKS = 24;
+const LOOKS_BLURRED = 64;
+/** Radius of the sun, in radians. Three times the real one: soft shadows look kind. */
+const SUN_SIZE = 0.014;
 
-/** Draws nothing, in the picture or in the ink. */
+/** Draws nothing. */
 const NOTHING = new THREE.MeshBasicMaterial({ visible: false });
 /** What the parts that don't matter are painted with. */
 const PRIMER = new THREE.MeshStandardMaterial({ color: 0xa9c4cf, roughness: 1 });
+/** The darkness under a parked car, for all those the look itself doesn't see to. */
+const UNDER = new THREE.MeshBasicMaterial({ map: underTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+
+function underTexture(): THREE.Texture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.filter = 'blur(9px)';
+  ctx.fillStyle = 'rgba(6, 5, 8, 0.86)';
+  ctx.fillRect(24, 24, 80, 80);
+  return new THREE.CanvasTexture(canvas);
+}
 
 interface Actor {
   view: View;
@@ -181,8 +212,11 @@ export class Studio {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.25, 3000);
   private readonly sun: THREE.DirectionalLight;
-  private readonly look: Look;
-  private readonly usualSun: THREE.Vector3;
+  private readonly look: FilmLook;
+  private readonly darkroom: Darkroom;
+  private readonly still: Still;
+  /** Looks per picture, for a quick draft. 0 leaves it to the picture. */
+  looks = 0;
 
   constructor(container: HTMLElement, place: Site = {}) {
     this.isLevel = place.stage !== undefined;
@@ -203,7 +237,6 @@ export class Studio {
       this.layout = stage;
       this.track = createStageView(stage, this.renderer);
     }
-    this.usualSun = new THREE.Vector3().copy(this.track.toSun ?? SUN_DIRECTION);
     this.scene.add(this.track.root);
     this.scene.environment = this.track.environment;
     const { fog } = this.track;
@@ -214,7 +247,11 @@ export class Studio {
     });
     if (!sun) throw new Error('The track no longer has a sun');
     this.sun = sun;
-    this.look = createLook(this.renderer);
+    this.darkroom = new Darkroom(this.renderer);
+    this.still = { out: this.darkroom.look, isClear: false, fade: new THREE.Vector2(), seconds: 3, sway: new THREE.Vector2(), mood: (m) => m };
+    this.look = new FilmLook(this.renderer);
+    this.look.still = this.still;
+    this.look.setKind('film');
   }
 
   /** Local frame at a distance along the course: x right, y up, z forward. */
@@ -231,7 +268,7 @@ export class Studio {
     return { along, at: (p) => along(p).add(origin), turn };
   }
 
-  private cast(plan: CarPlan, anchor: number): Actor {
+  private cast(plan: CarPlan, anchor: number, lens: THREE.Vector3): Actor {
     const frame = this.frame(anchor);
     const ride = plan.model in RIDE_CATALOG ? RIDE_CATALOG[plan.model as RideModelId] : null;
     const fitted = ride ? null : resolveVehicle({ ...stockConfig(plan.model as VehicleModelId), mods: plan.mods ?? {} });
@@ -339,6 +376,10 @@ export class Studio {
       });
     };
 
+    view.root.traverse((o) => {
+      if (o instanceof THREE.Mesh && (plan.without?.includes(o.name) || (plan.only && !plan.only.includes(o.name)))) o.material = NOTHING;
+    });
+
     return {
       view,
       plan,
@@ -356,22 +397,33 @@ export class Studio {
           }
           damage.isWrecked = plan.burning ?? damage.totaledPercent >= 99.9;
           if (plan.burning) damage.totaledPercent = Math.max(damage.totaledPercent, 92);
+          if (plan.stares) {
+            const { driver } = view as unknown as Sitter;
+            driver.watch(new THREE.Matrix4().setPosition(lens));
+            Object.assign(driver.face, { cameraFor: 1, hasPeaked: true, nextBlink: 1 });
+          }
           view.update(dt, state, damage);
         }
       },
     };
   }
 
-  /** The finished picture. `cars` is a cut-out on clear paper, speed lines included; `plate` is everything else. */
+  /** The finished picture. `cars` is a cut-out on clear paper; `plate` is everything else, with the cars' shadows still on it. */
   shoot(shot: ShotPlan, width: number, height: number, layer: Layer = 'all'): HTMLCanvasElement {
+    if (layer === 'all' && shot.keyLight) {
+      const picture = this.shoot(shot, width, height, 'plate');
+      picture.getContext('2d')!.drawImage(this.shoot(shot, width, height, 'cars'), 0, 0);
+      return picture;
+    }
     seedRandom(shot.seed ?? 7);
-    const { renderer, camera, scene, sun, look, track } = this;
-    renderer.setSize(width * OVERSIZE, height * OVERSIZE, false);
-    look.setStyle({ ...PRINT, ...shot.ink });
+    const { camera, scene, sun, look, track, still, darkroom } = this;
     const frame = this.frame(shot.anchor);
-    const cars = shot.cars.map((plan) => this.cast(plan, shot.anchor));
+    const lens = shot.fit ? frame.along(shot.camera.from).setLength(4).add(frame.at(shot.cars[0]!.at)) : frame.at(shot.camera.from);
+    const cars = shot.cars.map((plan) => this.cast(plan, shot.anchor, lens));
     const first = shot.cars[0]!;
-    for (const car of cars) car.stepTo(0);
+    const shutter = shot.shutter ?? 0;
+    const aperture = layer === 'cars' ? 0 : (shot.lens ?? 0);
+    for (const car of cars) car.stepTo(-shutter / 2);
     const fitted = shot.fit && this.fit(cars[0]!.view, shot.fit, frame, frame.along(shot.camera.from), shot.camera.fov, width / height);
 
     camera.fov = shot.camera.fov;
@@ -382,10 +434,13 @@ export class Studio {
     camera.lookAt(fitted?.to ?? frame.at(shot.camera.to));
     camera.rotateZ(-(shot.camera.roll ?? 0) * DEG);
     camera.updateMatrixWorld();
-    const p = camera.projectionMatrix;
-    p.elements[8] -= (shot.shift?.[0] ?? 0) * 2;
-    p.elements[9] -= (shot.shift?.[1] ?? 0) * 2;
-    camera.projectionMatrixInverse.copy(p).invert();
+    const p = camera.projectionMatrix.elements;
+    const [across, upward] = [p[8]! - (shot.shift?.[0] ?? 0) * 2, p[9]! - (shot.shift?.[1] ?? 0) * 2];
+    const stand = camera.position.clone();
+    const [toRight, toTop, back] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    camera.matrixWorld.extractBasis(toRight, toTop, back);
+    const sharpAt = shot.sharpAt ?? Math.max(0.5, frame.at(first.at).sub(stand).dot(back) * -1);
+    const travel = frame.along(first.velocity ?? [0, 0, 0]).multiplyScalar(shutter * (shot.pan ?? 1));
 
     const focus = frame.at([first.at[0], 0, first.at[2]]);
     track.update(0.6, focus, shot.anchor);
@@ -404,87 +459,99 @@ export class Studio {
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
     }
-    const sunDirection = shot.sun ? frame.along(shot.sun).normalize() : this.usualSun.clone();
-    // The painted sun and the glints on the sea follow.
-    SUN_DIRECTION.copy(sunDirection);
+    const light = (layer === 'cars' && shot.keyLight) || shot.sun;
+    const toSun = light ? frame.along(light).normalize() : null;
     sun.target.position.copy(focus);
-    sun.position.copy(sunDirection).multiplyScalar(130).add(focus);
+    // The look turns it to where it wants it, and keeps the distance.
+    sun.position.copy(focus).addScaledVector(toSun ?? new THREE.Vector3(0, 1, 0), 130);
     sun.target.updateMatrixWorld();
     sun.updateMatrixWorld();
 
-    const draw = (): HTMLCanvasElement => {
-      look.render(scene, camera);
-      const [canvas, ctx] = canvasOf(width, height);
-      ctx.drawImage(renderer.domElement, 0, 0, width, height);
-      return canvas;
-    };
-    const show = (course: boolean, actors: boolean): void => {
-      track.root.traverse((o) => {
-        if (o instanceof THREE.Mesh) o.layers.set(course ? 0 : 3);
-      });
-      for (const { view } of cars) {
-        view.root.visible = actors;
-        view.effects.visible = actors && !fitted;
-      }
-    };
-    const cars2d = (): HTMLCanvasElement => {
-      show(false, true);
-      const [onBlack, onWhite] = [0x000000, 0xffffff].map((paper) => {
-        renderer.setClearColor(paper, 0);
-        return draw();
-      }) as [HTMLCanvasElement, HTMLCanvasElement];
-      renderer.setClearColor(0x000000, 0);
-      return cutOut(onBlack, onWhite);
-    };
+    const isPoster = shot.sky !== undefined;
+    still.isClear = isPoster || layer === 'cars';
+    if (shot.sky) still.fade.set(shot.sky.near, shot.sky.far);
+    else still.fade.set(1e8, 1e9);
+    still.mood = (own) => ({
+      ...own,
+      ...(shot.sky && { haze: { toSun: [shot.sky.color, 1.1], away: [shot.sky.color, 0.9], density: 0.7 / shot.sky.far, thins: 400 } as const }),
+      ...shot.mood,
+      ...(toSun && { sun: [toSun.x, toSun.y, toSun.z] as const }),
+    });
+    // Also has the sky painted again.
+    look.setSun(toSun ?? new THREE.Vector3().copy(track.toSun ?? { x: 0.52, y: 0.72, z: 0.46 }));
+    look.setSize(width, height);
 
-    const [out, ctx] = canvasOf(width, height);
-    if (shot.sky) {
-      // The first and second things in a course are its sky and its sea.
-      const hidden = this.track.root.children.filter((o) => o.name === 'sky' || o.name === 'sea' || o instanceof THREE.Group && o.children.some((c) => c instanceof THREE.Mesh && c.material instanceof THREE.ShaderMaterial));
-      for (const o of hidden) o.visible = false;
-      const { fog } = scene;
-      scene.fog = new THREE.Fog(shot.sky.color, shot.sky.near, shot.sky.far);
-      show(true, true);
-      const [onBlack, onWhite] = [0x000000, 0xffffff].map((paper) => {
-        renderer.setClearColor(paper, 0);
-        return draw();
-      }) as [HTMLCanvasElement, HTMLCanvasElement];
-      renderer.setClearColor(0x000000, 0);
-      this.streak(ctx, cars, shot.anchor);
-      ctx.globalCompositeOperation = 'destination-over';
-      const all = cutOut(onBlack, onWhite);
-      if (shot.cars.some((car) => car.streaks)) {
-        const alone = cars2d();
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.drawImage(alone, 0, 0);
-        ctx.globalCompositeOperation = 'destination-over';
-      }
-      ctx.drawImage(all, 0, 0);
-      ctx.globalCompositeOperation = 'source-over';
-      scene.fog = fog;
-      for (const o of hidden) o.visible = true;
-    } else if (layer === 'plate') {
-      show(true, false);
-      ctx.drawImage(draw(), 0, 0);
-    } else {
-      const cutout = cars2d();
-      this.streak(ctx, cars, shot.anchor);
-      if (layer === 'cars') ctx.drawImage(cutout, 0, 0);
-      else {
-        // Behind the cars, in front of everything else.
-        ctx.globalCompositeOperation = 'destination-out';
-        ctx.drawImage(cutout, 0, 0);
-        ctx.globalCompositeOperation = 'destination-over';
-        show(true, true);
-        ctx.drawImage(draw(), 0, 0);
-      }
-      ctx.globalCompositeOperation = 'source-over';
+    // The first and second things in a course are its sky and its sea.
+    const hidden = isPoster ? track.root.children.filter((o) => o.visible && (o.name === 'sky' || o.name === 'sea' || (o instanceof THREE.Group && o.children.some((c) => c instanceof THREE.Mesh && c.material instanceof THREE.ShaderMaterial)))) : [];
+    for (const o of hidden) o.visible = false;
+    track.root.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.layers.set(layer === 'cars' ? 3 : 0);
+    });
+    /** Materials that still cast shadows but are not drawn, and whether they usually hide what is behind them. */
+    const unseen = new Map<THREE.Material, boolean>();
+    const parked: THREE.Mesh[] = [];
+    cars.forEach(({ view, plan }, i) => {
+      if (layer === 'plate' || fitted) scene.remove(view.effects);
+      if (layer === 'plate')
+        view.root.traverse((o) => {
+          if (o instanceof THREE.Mesh) for (const m of [o.material].flat() as THREE.Material[]) unseen.set(m, unseen.get(m) ?? m.depthWrite);
+        });
+      // The look takes care of the last one itself.
+      if (layer !== 'cars' && plan.grounded && i < cars.length - 1) parked.push(this.shade(view, frame.at([plan.at[0], plan.at[1], plan.at[2]]), frame.turn, plan.turn[1]));
+    });
+    for (const m of unseen.keys()) m.colorWrite = m.depthWrite = false;
+    for (const mesh of parked) scene.add(mesh);
+
+    const hasBlur = shutter > 0 || aperture > 0;
+    const picture = darkroom.develop(width, height, this.looks || (hasBlur ? LOOKS_BLURRED : LOOKS), (glance) => {
+      const late = glance.time - 0.5;
+      if (shutter > 0) for (const car of cars) car.stepTo(late * shutter);
+      const [x, y] = glance.lens.map((n) => n * aperture) as [number, number];
+      camera.position.copy(stand).addScaledVector(toRight, x).addScaledVector(toTop, y).addScaledVector(travel, late);
+      // Turned back so that whatever is as far as the car stays where it is.
+      p[8] = across - (p[0]! * x) / sharpAt - (glance.x * 2) / width;
+      p[9] = upward - (p[5]! * y) / sharpAt - (glance.y * 2) / height;
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      still.sway.set(...glance.sun).multiplyScalar(SUN_SIZE);
+      still.seconds = 3 + late * shutter;
+      look.render(this.renderer, scene, camera);
+    });
+
+    for (const [m, hides] of unseen) Object.assign(m, { colorWrite: true, depthWrite: hides });
+    for (const o of hidden) o.visible = true;
+    for (const mesh of parked) {
+      scene.remove(mesh);
+      mesh.geometry.dispose();
     }
     for (const { view } of cars) {
       scene.remove(view.root, view.effects);
       view.dispose();
     }
-    return out;
+    if (!shot.mirror) return picture;
+    const [flipped, ctx] = canvasOf(width, height);
+    ctx.scale(-1, 1);
+    ctx.drawImage(picture, -width, 0);
+    return flipped;
+  }
+
+  /** What little light gets under a parked car, laid on the road below it. */
+  private shade({ root }: View, at: THREE.Vector3, turn: THREE.Quaternion, yaw: number): THREE.Mesh {
+    root.updateMatrixWorld(true);
+    const [box, part, toCar] = [new THREE.Box3(), new THREE.Box3(), new THREE.Matrix4()];
+    const inverse = root.matrixWorld.clone().invert();
+    root.traverseVisible((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const geometry = o.geometry as THREE.BufferGeometry;
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      box.union(part.copy(geometry.boundingBox!).applyMatrix4(toCar.multiplyMatrices(inverse, o.matrixWorld)));
+    });
+    const size = box.getSize(new THREE.Vector3());
+    // The dark part of the picture is five eighths of it.
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry((size.x - 0.2) * 1.6, (size.z - 0.1) * 1.6).rotateX(-Math.PI / 2), UNDER);
+    mesh.position.copy(at).add(new THREE.Vector3(0, 0.02, 0).applyQuaternion(turn));
+    mesh.quaternion.copy(turn).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw * DEG));
+    mesh.renderOrder = 1;
+    return mesh;
   }
 
   /** Hides everything but the named pieces, and finds where to stand to see the rest whole. */
@@ -519,34 +586,5 @@ export class Studio {
     const ball = box.getBoundingSphere(new THREE.Sphere());
     const half = Math.atan(Math.tan((fov * DEG) / 2) * Math.min(1, aspect));
     return { to: ball.center, from: ball.center.clone().addScaledVector(direction, ball.radius / Math.sin(half)) };
-  }
-
-  private streak(ctx: CanvasRenderingContext2D, cars: readonly Actor[], anchor: number): void {
-    const frame = this.frame(anchor);
-    const { width, height } = ctx.canvas;
-    const onPaper = (v: THREE.Vector3): Point => {
-      v.project(this.camera);
-      return [((v.x + 1) / 2) * width, ((1 - v.y) / 2) * height];
-    };
-    for (const { streaks, at, velocity } of cars.map((car) => car.plan)) {
-      if (!streaks) continue;
-      const back = frame.along(velocity ?? [0, 0, 1]).normalize().negate();
-      const middle = frame.at(at);
-      const side = new THREE.Vector3().crossVectors(back, new THREE.Vector3(0, 1, 0)).normalize();
-      const up = new THREE.Vector3().crossVectors(side, back);
-      const lines = Array.from({ length: streaks.count }, (_, i): readonly [Point, Point] => {
-        // Evenly spread over the tube, never quite regular.
-        const angle = i * 2.39996 + Math.random() * 0.5;
-        const out = Math.sqrt((i + 0.6) / streaks.count);
-        const from = middle
-          .clone()
-          .addScaledVector(side, Math.cos(angle) * out * streaks.spread[0])
-          .addScaledVector(up, Math.sin(angle) * out * streaks.spread[1])
-          .addScaledVector(back, (streaks.gap ?? 2) + Math.random() * 1.6);
-        const to = from.clone().addScaledVector(back, streaks.length * (0.45 + 0.55 * Math.random()));
-        return [onPaper(from), onPaper(to)];
-      });
-      drawStreaks(ctx, lines, streaks.weight ?? 1);
-    }
   }
 }

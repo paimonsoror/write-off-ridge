@@ -1,8 +1,5 @@
 import './intro.css';
 import { fling, play, rest, settle, startWipe } from './motion.ts';
-import frameArt from './art/frame.svg?raw';
-import hatchedFrameArt from './art/frame-hatched.svg?raw';
-import ruleArt from './art/rule.svg?raw';
 import signArt from './art/sign.svg?raw';
 import wreckedArt from './art/word-wrecked.svg?raw';
 
@@ -22,11 +19,8 @@ export interface Trouble {
 export interface Intro {
   /** Real loading progress, 0..1, with a short label. Takes over the static markup in index.html. */
   setProgress(fraction: number, label: string): void;
-  /**
-   * Loading is done; the live game is rendering behind. Resolves when the entrance has finished.
-   * With `still`, a slideshow of key art stands in for the live game.
-   */
-  showTitle(options?: { still?: boolean }): Promise<void>;
+  /** Loading is done; the live game is rendering behind. Resolves when the entrance has finished. */
+  showTitle(): Promise<void>;
   /**
    * Leave for the garage. Resolves when the screen is clear. `swap` runs while the screen is
    * covered, which is the moment to put the garage behind it.
@@ -40,9 +34,6 @@ export interface Intro {
   dispose(): void;
 }
 
-/** Key art behind the title when there is no live game, in order. */
-const STILLS = ['/assets/key-wreck.webp', '/assets/key-roll.webp', '/assets/key-lineup.webp'];
-
 const isCalm = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** `container` holds the #boot element from index.html; everything else is added to it. */
@@ -55,9 +46,6 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
     if (!element) throw new Error(`#boot has no ${selector}`);
     return element;
   };
-  for (const [name, art] of [['--frame', frameArt], ['--frame-hatched', hatchedFrameArt], ['--rule', ruleArt]] as const) {
-    boot.style.setProperty(name, `url("data:image/svg+xml,${encodeURIComponent(art.trim())}")`);
-  }
   const photo = part('.boot-photo');
   const form = part('.boot-form');
   const run = part('.boot-run');
@@ -143,27 +131,10 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
     muteButton.setAttribute('aria-label', isMuted ? 'Turn sound on' : 'Turn sound off');
   }
 
-  async function buildStills(): Promise<HTMLElement> {
-    const root = document.createElement('div');
-    root.className = 'boot-stills';
-    root.setAttribute('aria-hidden', 'true');
-    const images = STILLS.map((src) => {
-      const image = new Image();
-      image.src = src;
-      image.alt = '';
-      root.append(image);
-      return image;
-    });
-    // The first one has to be there for the cut; the others can arrive while it is up.
-    await Promise.race([images[0]!.decode().catch(() => undefined), rest(1500)]);
-    return root;
-  }
-
-  async function showTitle(options: { still?: boolean } = {}): Promise<void> {
+  async function showTitle(): Promise<void> {
     if (phase !== 'loading') return;
     setProgress(1, 'Loaded');
     phase = 'title';
-    const stills = options.still ? await buildStills() : null;
     title = buildTitle();
     const button = title.querySelector<HTMLButtonElement>('.boot-start')!;
     const clearLoading = (): void => {
@@ -172,7 +143,6 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
     };
 
     if (isCalm()) {
-      if (stills) boot.prepend(stills);
       boot.append(title);
       await Promise.all([
         play(title, [{ opacity: 0 }, { opacity: 1 }], { duration: 300 }),
@@ -197,18 +167,29 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
 
     // Impact. Everything below starts on the same frame.
     const before = word.getBoundingClientRect();
-    if (stills) boot.prepend(stills);
     boot.append(title);
     run.style.visibility = 'hidden';
     const wreck = title.querySelector<HTMLElement>('.boot-wreck')!;
     const after = wreck.getBoundingClientRect();
     const size = before.width / after.width;
     const lift = before.bottom - after.bottom;
+    const recoil = before.right - after.right;
     const steel = wreck.querySelector<HTMLElement>('.boot-wrecked')!;
     const sign = wreck.querySelector<HTMLElement>('.boot-sign')!;
     fling(boot, { x: innerWidth, y: before.top + before.height * 0.5 }, before.height);
 
     await Promise.all([
+      // It hits the edge of the screen, and bounces back a little.
+      play(
+        wreck,
+        [
+          { transform: `translateX(${recoil}px)` },
+          { transform: `translateX(${recoil}px)`, offset: 0.26, easing: 'cubic-bezier(0.2, 0.6, 0.4, 1)' },
+          { transform: `translateX(${recoil * -0.22}px)`, offset: 0.68, easing: 'ease-in-out' },
+          { transform: 'none' },
+        ],
+        { duration: 620 },
+      ),
       play(
         steel,
         [
@@ -329,8 +310,7 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
     button.addEventListener('click', () => location.reload());
     run.remove();
     if (!photo.isConnected) boot.append(photo);
-    const edge = form.querySelector('.boot-edge')!;
-    form.replaceChildren(edge, panel);
+    form.replaceChildren(panel);
     form.classList.add('is-error');
     boot.append(form);
     // Leaving for the title threw both off the screen.

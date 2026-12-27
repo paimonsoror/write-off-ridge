@@ -630,6 +630,8 @@ export class Game {
   private photographRun(summary: RunSummary): RunSummary['evidence'] {
     const view = this.ensureView();
     view.setCockpitView(false);
+    // One picture after another, each somewhere else: nobody holds a pose.
+    if (this.look) this.look.canPose = false;
     return takeEvidence({
       scene: this.scene,
       renderer: this.renderer,
@@ -827,7 +829,10 @@ export class Game {
       this.rig.update(dt, this.seen);
     }
     // Whoever stops halfway still has to see what is coming, or who is staring.
-    if (this.look) this.look.canPose = this.phase === 'garage' || this.phase === 'ending' || this.phase === 'summary';
+    if (this.look) {
+      this.look.canPose = this.phase === 'garage' || this.phase === 'ending' || this.phase === 'summary';
+      this.look.sitter = this.seen === this.physics.vehicle ? null : this.seen.position;
+    }
     (this.look ?? this.renderer).render(this.scene, this.rig.camera);
   }
 

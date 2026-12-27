@@ -3,10 +3,9 @@
  *   node src/intro/draw-wordmark.ts
  * It rewrites src/intro/art/*.svg, public/assets/wordmark*.svg and the drawings inlined in index.html.
  *
- * The letters are pressed steel. The word has driven nose first into something solid: a folded
- * mesh squeezes and buckles it from the E onward, and every facet is lit from its own angle.
- * Over that goes the same pen the game is drawn with: outlines heavy at the lower left and thin at
- * the upper right, and blue ballpoint hatching in the shade.
+ * The letters are pressed steel, enamelled white over green. The word has driven nose first into
+ * something solid: a folded mesh squeezes and buckles it from the E onward. One sun, high on the left,
+ * lights everything. There are no outlines: the green steel around the enamel sets it off from the sky.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { ShapeUtils, Vector2 } from 'three';
@@ -105,14 +104,11 @@ interface Triangle {
 interface SetWord {
   triangles: Triangle[];
   width: number;
-  /** Right-hand foot of each letter. */
-  feet: Point[];
 }
 
 /** Sets a word: scales the letters to a cap height, tracks and slants them. */
 function setWord(text: string, cap: number, stretchX: number, gap: number, slant: number): SetWord {
   const triangles: Triangle[] = [];
-  const feet: Point[] = [];
   let pen = 0;
   for (const letter of text) {
     const glyph = GLYPHS[letter]!;
@@ -127,10 +123,9 @@ function setWord(text: string, cap: number, stretchX: number, gap: number, slant
         triangles.push({ p });
       }
     }
-    feet.push([pen + Math.max(...glyph.shapes[0]![0]!.filter(([, y]) => y > 97).map(([x]) => x)) * stretchX, cap]);
     pen += glyph.width * stretchX + (letter === '-' || text[text.indexOf(letter) + 1] === '-' ? gap * 0.9 : gap);
   }
-  return { triangles, width: pen - gap, feet };
+  return { triangles, width: pen - gap };
 }
 
 // ---------------------------------------------------------------- cutting and joining
@@ -260,6 +255,9 @@ function sweep(rings: readonly (readonly Point[])[], dx: number, dy: number, fac
 
 // ---------------------------------------------------------------- the crash
 
+/** Toward the sun: high on the left. y runs down. */
+const SUN = [-0.5, -0.62, 0.6] as const;
+
 /** The same drawing every time. */
 const rand = (() => {
   let s = 41;
@@ -285,12 +283,18 @@ interface Knot {
 }
 interface Facet {
   knots: [Knot, Knot, Knot];
-  /** 0 = black, 1 = white, 0.5 = facing us squarely. */
-  light: number;
+  /** At each knot: 0 = deepest shade, 1 = full sun, 0.5 = facing us squarely. */
+  light: [number, number, number];
+}
+/** Where two facets meet. `turn` is how much brighter the left one is than the right one. */
+interface Crease {
+  from: Knot;
+  to: Knot;
+  turn: number;
 }
 
 /** A sheet over the word, `from` onward folded like a bonnet. Columns are fold lines, alternately in and out. */
-function crumpledSheet(width: number, cap: number, from: number, wall: number): Facet[] {
+function crumpledSheet(width: number, cap: number, from: number, wall: number): { facets: Facet[]; creases: Crease[] } {
   const top = -14;
   const bottom = cap + 14;
   const columns: Knot[][] = [];
@@ -321,18 +325,20 @@ function crumpledSheet(width: number, cap: number, from: number, wall: number): 
     }
     columns.push(column);
   });
-  const facets: Facet[] = [];
+  type Normal = [number, number, number];
+  const flats: { knots: [Knot, Knot, Knot]; normal: Normal }[] = [];
+  const around = new Map<Knot, Normal>();
   const add = (a: Knot, b: Knot, c: Knot): void => {
     const e1 = [b.x - a.x, b.y - a.y, b.z - a.z] as const;
     const e2 = [c.x - a.x, c.y - a.y, c.z - a.z] as const;
-    let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
-    const l = Math.hypot(n[0]!, n[1]!, n[2]!) || 1;
-    n = n.map((c0) => (n[2]! < 0 ? -c0 : c0) / l);
-    // Sun high on the left, y down.
-    const sun = [-0.5, -0.62, 0.6];
-    const flat = 0.6;
-    const light = 0.5 + (n[0]! * sun[0]! + n[1]! * sun[1]! + n[2]! * sun[2]! - flat) * 0.62;
-    facets.push({ knots: [a, b, c], light: Math.min(1, Math.max(0, light)) });
+    const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]] as const;
+    const l = (Math.hypot(...n) || 1) * (n[2] < 0 ? -1 : 1);
+    const normal: Normal = [n[0] / l, n[1] / l, n[2] / l];
+    flats.push({ knots: [a, b, c], normal });
+    for (const knot of [a, b, c]) {
+      const sum = around.get(knot) ?? [0, 0, 0];
+      around.set(knot, [sum[0] + normal[0], sum[1] + normal[1], sum[2] + normal[2]]);
+    }
   };
   for (let i = 0; i < columns.length - 1; i++) {
     const a = columns[i]!;
@@ -351,7 +357,23 @@ function crumpledSheet(width: number, cap: number, from: number, wall: number): 
       }
     }
   }
-  return facets;
+  const lit = (n: Normal): number => 0.5 + ((n[0] * SUN[0] + n[1] * SUN[1] + n[2] * SUN[2]) / Math.hypot(...n) - SUN[2]) * 0.8;
+  const facets = flats.map(({ knots, normal }): Facet => {
+    // Steel bends before it folds: each corner takes half its light from the facets around it.
+    const light = knots.map((knot) => Math.min(1, Math.max(0, mix(lit(normal), lit(around.get(knot)!), 0.5)))) as Facet['light'];
+    return { knots, light };
+  });
+  const creases: Crease[] = [];
+  flats.forEach((one, i) => {
+    for (const other of flats.slice(i + 1)) {
+      const [from, to] = one.knots.filter((knot) => other.knots.includes(knot));
+      if (!from || !to) continue;
+      const middle = (f: { knots: readonly Knot[] }): number => f.knots.reduce((sum, k) => sum + k.x, 0);
+      const [left, right] = middle(one) < middle(other) ? [one, other] : [other, one];
+      creases.push({ from, to, turn: lit(left.normal) - lit(right.normal) });
+    }
+  });
+  return { facets, creases };
 }
 
 interface Piece {
@@ -393,216 +415,205 @@ function press(triangles: readonly Triangle[], facets: readonly Facet[], bands: 
   return pieces;
 }
 
-// ---------------------------------------------------------------- ink
-
-/** The game's outline colour, and its ballpoint for shade. */
-const INK = '#051a16';
-const PEN = '#26378f';
-/** Which way the nib leans: lines facing this way come out heavier. */
-const NIB: Point = [-0.62, 0.78];
-
-/** Lands fat, leaves thin, and bows a little on the way. */
-function penStroke([x0, y0]: Point, [x1, y1]: Point, width: number): Point[] {
-  const length = Math.hypot(x1 - x0, y1 - y0) || 1;
-  const [nx, ny] = [-(y1 - y0) / length, (x1 - x0) / length];
-  const bow = (rand() - 0.5) * length * 0.05;
-  const at = (t: number, side: number): Point => {
-    const off = side * width + bow * 4 * t * (1 - t);
-    return [x0 + (x1 - x0) * t + nx * off, y0 + (y1 - y0) * t + ny * off];
-  };
-  return [at(0, 0.3), at(0.08, 0.5), at(0.7, 0.42), at(1, 0.06), at(0.7, -0.42), at(0.08, -0.5)];
-}
-
-/** A few strokes tucked into a foot, each shorter than the last. */
-function hatchFoot([x, y]: Point, reach: number): Point[][] {
-  const count = 6;
-  return Array.from({ length: count }, (_, i) => {
-    const l = reach * (1 - i / (count + 1)) * mix(0.85, 1.1, rand());
-    const from: Point = [x + 2 - i * 5.4, y + 2];
-    return penStroke(from, [from[0] + l * 0.55, from[1] - l], 1.7);
-  });
-}
-
-/** Strokes across a facet that has turned away from the sun, following its fold. */
-function hatchFacet({ knots: [a, b, c], light }: Facet): Point[][] {
-  const edges = ([[a, b, c], [b, c, a], [c, a, b]] as const).toSorted((p, q) => Math.hypot(q[0].x - q[1].x, q[0].y - q[1].y) - Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y));
-  const [p, q, tip] = edges[0]!;
-  const [low, high] = p.y > q.y ? [p, q] : [q, p];
-  const depth = Math.abs((high.x - low.x) * (tip.y - low.y) - (high.y - low.y) * (tip.x - low.x)) / Math.hypot(high.x - low.x, high.y - low.y);
-  const count = Math.min(7, Math.round((depth / 5.2) * mix(1.1, 0.5, light * 2)));
-  return Array.from({ length: count }, (_, i) => {
-    // Slides from the fold toward the far corner; the strokes shorten as the triangle does.
-    const t = (i + 0.3) / (count + 0.8);
-    const on = (k: number): Point => [mix(mix(low.x, high.x, k), tip.x, t), mix(mix(low.y, high.y, k), tip.y, t)];
-    return penStroke(on(-0.05), on(mix(0.8, 1.05, rand())), 1.5);
-  });
-}
-
 // ---------------------------------------------------------------- paint
 
-type Rgb = readonly [number, number, number];
-const hex = (h: string): Rgb => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as unknown as Rgb;
-const toHex = (c: Rgb): string => `#${c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
-const blend = (a: Rgb, b: Rgb, t: number): Rgb => [0, 1, 2].map((i) => mix(a[i]!, b[i]!, t)) as unknown as Rgb;
-
-interface Paint {
-  /** One ramp per band: shadow, base, highlight. */
-  bands: readonly (readonly [string, string, string])[];
-  side: string;
-  under: string;
-}
-
-/** The coupe's livery: white steel, three pinstripes. The shadow side is guide-sign green. */
-const LIVERY: Paint = {
-  bands: [
-    ['#5d7a86', '#fbf8ec', '#ffffff'],
-    ['#6d0b18', '#d8202c', '#ff8572'],
-    ['#8a3204', '#ff7417', '#ffb072'],
-    ['#8f5a00', '#ffc629', '#ffe791'],
-    ['#4d6872', '#e3e6dc', '#ffffff'],
-  ],
-  side: '#0b4a3a',
-  under: '#04291f',
-};
-
-function tone(ramp: readonly [string, string, string], light: number): string {
-  const [dark, base, bright] = ramp.map(hex) as [Rgb, Rgb, Rgb];
-  // Eight steps keep the file small and the facets crisp.
-  const l = Math.round(light * 16) / 16;
-  return toHex(l < 0.5 ? blend(dark, base, l * 2) : blend(base, bright, (l - 0.5) * 2));
-}
+const CAP = 132;
+/** How far the sides reach back. */
+const DEPTH = [-7, 9] as const;
+/** The coupe's livery from the top down: white enamel, three pinstripes, white again. */
+const LIVERY = ['#f4efe3', '#cf1f2c', '#f7701a', '#ffc02a', '#ece8dd'] as const;
 
 interface WordArt {
   body: string;
   box: { x: number; y: number; w: number; h: number };
 }
 
-/** `id` keeps the shapes of several drawings on one page apart. */
-function paintWord(pieces: readonly Piece[], facets: readonly Facet[], paint: Paint, depth: readonly [number, number], stroke: number, hatching: readonly Point[][], id: string): WordArt {
-  const outline = join(pieces.map((p) => p.poly));
-  const groups = new Map<string, Point[][]>();
-  for (const { poly, facet, band } of pieces) {
-    const color = tone(paint.bands[band]!, facets[facet]!.light);
-    groups.set(color, [...(groups.get(color) ?? []), poly]);
-  }
-  const [dx, dy] = depth;
-  const lean = (by: number): string => `translate(${f1(NIB[0] * by)} ${f1(NIB[1] * by)})`;
-  const faces = [...groups].map(([color, polys]) => `<path fill="${color}" d="${pathOf(join(polys))}"/>`).join('');
-  const base = '#c9d2cf';
-  const slab = sweep(outline, dx, dy, () => true);
-  const lit = sweep(outline, dx, dy, (nx, ny) => Math.abs(nx) > Math.abs(ny) * 1.4);
-  const heavy = stroke * 0.62;
-  const body =
-    `<defs><path id="${id}" d="${pathOf(outline)}"/><path id="${id}s" d="${slab}"/><clipPath id="${id}c"><use href="#${id}"/></clipPath></defs>` +
-    `<g stroke-linejoin="round"><g id="${id}o" fill="${INK}" stroke="${INK}" stroke-width="${f1(stroke * 1.7)}"><use href="#${id}s"/><use href="#${id}"/></g><use href="#${id}o" transform="${lean(heavy)}"/>` +
-    `<use href="#${id}s" fill="${paint.under}"/><path fill="${paint.side}" d="${lit}"/>` +
-    `<g fill="${INK}" stroke="${INK}"><use href="#${id}" stroke-width="${f1(stroke * 0.5)}"/><use href="#${id}" transform="${lean(stroke * 0.6)}"/></g>` +
-    `<use href="#${id}" fill="${base}"/>${faces}` +
-    (hatching.length ? `<path clip-path="url(#${id}c)" fill="${PEN}" d="${pathOf(hatching)}"/>` : '') +
-    '</g>';
-  const xs = outline.flat().map((p) => p[0]);
-  const ys = outline.flat().map((p) => p[1]);
-  const pad = stroke + 1;
-  const x = Math.min(...xs, Math.min(...xs) + dx) - pad - heavy;
-  const y = Math.min(...ys, Math.min(...ys) + dy) - pad;
-  return { body, box: { x, y, w: Math.max(...xs, Math.max(...xs) + dx) + pad - x, h: Math.max(...ys, Math.max(...ys) + dy) + pad + heavy - y } };
+/** Colours shared by every drawing on a page, under the drawing's own name. */
+const ramp = (id: string, from: Point, to: Point, stops: readonly (readonly [number, string, number?])[]): string =>
+  `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${f1(from[0])}" y1="${f1(from[1])}" x2="${f1(to[0])}" y2="${f1(to[1])}">` +
+  stops.map(([at, color, opacity]) => `<stop offset="${at}" stop-color="${color}"${opacity === undefined ? '' : ` stop-opacity="${opacity}"`}/>`).join('') +
+  '</linearGradient>';
+
+/** What lies between the enamel and the sun: blue shade, nothing, warm glare. */
+const SHADE = [[0, '#1d2650', 0.86], [0.24, '#36426f', 0.56], [0.5, '#5a6286', 0], [0.5, '#fffdf6', 0], [0.8, '#fffdf6', 0.9]] as const;
+
+/** Light running evenly across a triangle is a straight gradient, so each facet needs only the line from no light to full. */
+function facetLight({ knots, light }: Facet, id: string, shade: string): { defs: string; art: string } {
+  const [a, b, c] = knots;
+  const det = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+  const gx = ((light[1] - light[0]) * (c.y - a.y) - (light[2] - light[0]) * (b.y - a.y)) / det;
+  const gy = ((light[2] - light[0]) * (b.x - a.x) - (light[1] - light[0]) * (c.x - a.x)) / det;
+  const g2 = Math.max(gx * gx + gy * gy, 1e-7);
+  const at = (l: number): Point => [a.x + (gx * (l - light[0])) / g2, a.y + (gy * (l - light[0])) / g2];
+  const [from, to] = [at(0), at(1)];
+  // A hair wider than it is, so no light shows through where two of them meet.
+  const mid: Point = [(a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3];
+  const wide = knots.map(({ x, y }): Point => {
+    const l = Math.hypot(x - mid[0], y - mid[1]) || 1;
+    return [x + ((x - mid[0]) / l) * 0.35, y + ((y - mid[1]) / l) * 0.35];
+  });
+  const r = (v: number): string => String(Math.round(v));
+  return {
+    defs: `<linearGradient id="${id}" href="#${shade}" x1="${r(from[0])}" y1="${r(from[1])}" x2="${r(to[0])}" y2="${r(to[1])}"/>`,
+    art: `<path fill="url(#${id})" d="${pathOf([wide])}"/>`,
+  };
 }
 
+/** The same light in a few even tones, for drawings too small to show the bend. */
+function evenLight(facets: readonly Facet[]): string {
+  const tones = new Map<number, Point[][]>();
+  for (const { knots, light } of facets) {
+    const tone = Math.round((light[0] + light[1] + light[2]) * 4) / 12;
+    if (Math.abs(tone - 0.5) > 0.05) tones.set(tone, [...(tones.get(tone) ?? []), knots.map(({ x, y }): Point => [x, y])]);
+  }
+  return [...tones].map(([tone, polys]) => `<path fill="${tone < 0.5 ? '#2b3660' : '#fffdf6'}" opacity="${f1(Math.abs(tone - 0.5) * 2)}" d="${pathOf(join(polys))}"/>`).join('');
+}
+
+const creaseLines = (creases: readonly Crease[]): string =>
+  creases.map(({ from: a, to: b }) => `M${f1(a.x)} ${f1(a.y)}l${f1(b.x - a.x)} ${f1(b.y - a.y)}`).join('').replaceAll(' -', '-');
+
+/** Enamel does not bend: it comes off along the sharpest folds and leaves bare steel. */
+function chips(creases: readonly Crease[]): Point[][] {
+  return creases
+    .toSorted((p, q) => Math.abs(q.turn) - Math.abs(p.turn))
+    .slice(0, 8)
+    .map(({ from: a, to: b }) => {
+      const at = mix(0.25, 0.75, rand());
+      const reach = mix(4, 10, rand());
+      const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const [ux, uy] = [(b.x - a.x) / l, (b.y - a.y) / l];
+      const [x, y] = [mix(a.x, b.x, at), mix(a.y, b.y, at)];
+      return Array.from({ length: 9 }, (_, i): Point => {
+        const turn = (i / 9) * Math.PI * 2;
+        const [along, across] = [Math.cos(turn) * reach * mix(0.7, 1.2, rand()), Math.sin(turn) * 2.6 * mix(0.25, 1.5, rand())];
+        return [x + ux * along - uy * across, y + uy * along + ux * across];
+      });
+    });
+}
+
+interface Finish {
+  /** Keeps the shapes of several drawings on one page apart. */
+  id: string;
+  /** Width of the green steel around the enamel. */
+  lip: number;
+  /** Room around the word. The title screen counts on the shape of its box. */
+  pad: number;
+  isPlain?: boolean;
+}
+
+function paintWord(pieces: readonly Piece[], facets: readonly Facet[], creases: readonly Crease[], { id, lip, pad, isPlain }: Finish): WordArt {
+  const outline = join(pieces.map((p) => p.poly));
+  const [dx, dy] = DEPTH;
+  // Each paint covers everything below it as well, so nothing shows between two of them.
+  const paint = LIVERY.slice(1).map((color, i) => `<path fill="${color}" d="${pathOf(join(pieces.filter((p) => p.band > i).map((p) => p.poly)))}"/>`).join('');
+  const lit = sweep(outline, dx, dy, (nx, ny) => nx < 0 && -nx > Math.abs(ny));
+  const lights = isPlain ? [] : facets.filter(({ light }) => light.some((l) => Math.abs(l - 0.5) > 0.02)).map((facet, i) => facetLight(facet, `${id}${i.toString(36)}`, `${id}-l`));
+  const sharp = creases.filter(({ turn }) => Math.abs(turn) > 0.15);
+  const bare = isPlain ? [] : chips(creases);
+  const all = outline.flat();
+  const xs = all.map((p) => p[0]);
+  const ys = all.map((p) => p[1]);
+  const box = { x: Math.min(...xs) + dx - pad, y: Math.min(...ys) - pad + 2.6, w: 0, h: 0 };
+  box.w = Math.max(...xs) + pad - 2.6 - box.x;
+  box.h = Math.max(...ys) + dy + pad - box.y;
+  const defs =
+    `<path id="${id}" d="${pathOf(outline)}"/><clipPath id="${id}-c"><use href="#${id}"/></clipPath>` +
+    `<filter id="${id}-b" x="-10%" y="-20%" width="120%" height="150%"><feGaussianBlur stdDeviation="5"/></filter>` +
+    ramp(`${id}-e`, [0, 0], [0, CAP + 6], [[0, '#3fa27f'], [0.35, '#14694f'], [1, '#063026']]) +
+    ramp(`${id}-s`, [0, 0], [0, CAP + dy], [[0, '#2c8a6a'], [0.6, '#0f5742'], [1, '#07382c']]) +
+    ramp(`${id}-u`, [0, 0], [0, CAP + dy], [[0, '#0a4031'], [1, '#021a14']]) +
+    // Sky in the top of the enamel, road in the bottom of it.
+    ramp(`${id}-g`, [0, 0], [0, CAP], [[0, '#fff', 0.95], [0.34, '#fff', 0.15], [0.5, '#5b6590', 0.03], [0.62, '#4d5784', 0.1], [0.67, '#4d5784', 0.02], [0.8, '#4d5784', 0.02], [0.83, '#4d5784', 0.1], [1, '#39426b', 0.34]]) +
+    (lights.length ? ramp(`${id}-l`, [0, 0], [1, 0], SHADE) : '') +
+    lights.map((l) => l.defs).join('');
+  const body =
+    `<defs>${defs}</defs><g stroke-linejoin="round">` +
+    `<use href="#${id}" transform="translate(${dx - 3} ${dy + 5})" filter="url(#${id}-b)" fill="#0b1830" stroke="#0b1830" stroke-width="${f1(lip * 2)}" opacity=".5"/>` +
+    // The sides: the same shape again and again, back to where the sheet ends.
+    `<g fill="url(#${id}-u)" stroke="url(#${id}-u)" stroke-width="${f1(lip * 2)}">${[1, 0.8, 0.6, 0.4, 0.2].map((t) => `<use href="#${id}" transform="translate(${f1(dx * t)} ${f1(dy * t)})"/>`).join('')}</g>` +
+    `<path fill="url(#${id}-s)" d="${lit}"/>` +
+    `<use href="#${id}" fill="none" stroke="url(#${id}-e)" stroke-width="${f1(lip * 2)}"/>` +
+    `<use href="#${id}" fill="${LIVERY[0]}"/>${paint}` +
+    `<g clip-path="url(#${id}-c)"><use href="#${id}" fill="url(#${id}-g)"/>${lights.map((l) => l.art).join('')}` +
+    (isPlain ? evenLight(facets) : '') +
+    (sharp.length
+      ? `<g fill="none"><path stroke="#1b2348" opacity=".45" d="${creaseLines(sharp.filter(({ turn }) => turn < 0))}"/><path stroke="#fffdf6" stroke-width="1.3" opacity=".9" d="${creaseLines(sharp.filter(({ turn }) => turn > 0))}"/></g>`
+      : '') +
+    (bare.length ? `<g fill="#3c4560"><path id="${id}-f" d="${pathOf(bare)}"/></g><use href="#${id}-f" fill="#b3bcbb" transform="translate(.6 .8)"/>` : '') +
+    // The enamel rolls over at its edges: bright toward the sun, dark away from it.
+    `<g fill="none"><use href="#${id}" stroke="#fff" stroke-width="3.4" opacity=".75" transform="translate(.9 1.2)"/><use href="#${id}" stroke="#2a3260" stroke-width="4.6" opacity=".2" transform="translate(-1.3 -1.6)"/><use href="#${id}" stroke="#2a3260" stroke-width="2.4" opacity=".26" transform="translate(-.7 -.9)"/></g></g></g>`;
+  return { body, box };
+}
+
+/** Without a label it is decoration on a page, where the shadow may fall outside the box that places it. */
 const svg = ({ body, box }: WordArt, label: string): string =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${[box.x, box.y, box.w, box.h].map(f1).join(' ')}"${label ? ` role="img" aria-label="${label}"` : ' aria-hidden="true"'}>${body}</svg>\n`;
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${[box.x, box.y, box.w, box.h].map(f1).join(' ')}"${label ? ` role="img" aria-label="${label}"` : ' overflow="visible" aria-hidden="true"'}>${body}</svg>\n`;
 
 // ---------------------------------------------------------------- output
 
-const CAP = 132;
 const word = setWord('WRITE-OFF', CAP, 1, 7, 0.14);
 const flat: Facet[] = [
-  { knots: [{ u: -50, v: -50, x: -50, y: -50, z: 0 }, { u: 2000, v: -50, x: 2000, y: -50, z: 0 }, { u: -50, v: 2000, x: -50, y: 2000, z: 0 }], light: 0.5 },
+  { knots: [{ u: -50, v: -50, x: -50, y: -50, z: 0 }, { u: 2000, v: -50, x: 2000, y: -50, z: 0 }, { u: -50, v: 2000, x: -50, y: 2000, z: 0 }], light: [0.5, 0.5, 0.5] },
 ];
 const paintLines = [0.66, 0.71, 0.76, 0.81].map((v) => v * CAP);
-const from = 330;
-const wall = word.width - 92;
-const sheet = crumpledSheet(word.width + CAP * 0.14, CAP, from, wall);
+const sheet = crumpledSheet(word.width + CAP * 0.14, CAP, 330, word.width - 92);
+const bent = press(word.triangles, sheet.facets, paintLines);
+const straight = paintWord(press(word.triangles, flat, paintLines), flat, [], { id: 'wo', lip: 2.6, pad: 6.8 });
+const wrecked = paintWord(bent, sheet.facets, sheet.creases, { id: 'ww', lip: 2.6, pad: 7.8 });
+const sign = drawSign(true);
 
 const outDir = 'src/intro/art';
 mkdirSync(outDir, { recursive: true });
-const DEPTH = [-7, 9] as const;
-const footed = word.feet.filter((_, i) => 'WRITE-OFF'[i] !== '-');
-// The R kicks its foot out, so long strokes would run on into the I.
-const hatched = (feet: readonly Point[]): Point[][] => feet.flatMap((foot) => hatchFoot(foot, foot === word.feet[1] ? 24 : 40));
-const straight = paintWord(press(word.triangles, flat, paintLines), flat, LIVERY, DEPTH, 3.6, hatched(footed), 'wo');
-const shade = [...hatched(footed.filter(([x]) => x < from + 130)), ...sheet.filter(({ light }) => light < 0.47).flatMap(hatchFacet)];
-const wrecked = paintWord(press(word.triangles, sheet, paintLines), sheet, LIVERY, DEPTH, 4.2, shade, 'ww');
-const sign = drawSign(true);
 writeFileSync(`${outDir}/word-wrecked.svg`, svg(wrecked, ''));
 writeFileSync(`${outDir}/sign.svg`, svg(sign, ''));
-writeFileSync(`${outDir}/frame.svg`, drawFrame(false));
-writeFileSync(`${outDir}/frame-hatched.svg`, drawFrame(true));
-writeFileSync(`${outDir}/rule.svg`, drawRule());
 writeFileSync(`${outDir}/chevrons.svg`, drawChevrons());
 writeFileSync('public/assets/wordmark.svg', svg(lockup(), 'Write-Off Ridge'));
 writeFileSync('public/assets/wordmark-compact.svg', svg(compact(), 'Write-Off Ridge'));
 
 // The loading screen has to paint before any other file arrives, so its drawings live in the page.
 let page = readFileSync('index.html', 'utf8');
-for (const [name, art] of Object.entries({ word: svg(straight, ''), sign: svg(drawSign(false), ''), rule: drawRule() })) {
+for (const [name, art] of Object.entries({ word: svg(straight, ''), sign: svg(drawSign(false), '') })) {
   const slot = new RegExp(`(<!-- art:${name} -->)[\\s\\S]*?(<!-- /art -->)`);
   if (!slot.test(page)) throw new Error(`index.html has no slot for ${name}`);
   page = page.replace(slot, (_, open: string, close: string) => open + art.trim() + close);
 }
 writeFileSync('index.html', page);
 
-/** Points along a line, each a little off it. */
-function shaky(a: Point, b: Point, steps: number, by: number): Point[] {
-  const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
-  return Array.from({ length: steps }, (_, i) => {
-    const t = i / steps;
-    const off = i === 0 ? 0 : (rand() - 0.5) * 2 * by;
-    return [mix(a[0], b[0], t) - ((b[1] - a[1]) / l) * off, mix(a[1], b[1], t) + ((b[0] - a[0]) / l) * off];
-  });
-}
-
-/**
- * A box drawn with the nib, for buttons, keys and panels of any size. In CSS:
- *   border: 0.7em solid transparent; border-image: url(frame.svg) 26 / 0.7em;
- */
-function drawFrame(isHatched: boolean): string {
-  const box = (corners: readonly Point[], r: number): Ring => {
-    const points = corners.flatMap((p, i) => shaky(p, corners[(i + 1) % 4]!, 3, 0.45));
-    return soften(points, points.map((_, i) => (i % 3 ? 0 : r)));
-  };
-  const outer = box([[0.6, 0.8], [119.4, 0.4], [119, 79.4], [0.4, 79.6]], 12);
-  const inner = box([[5.4, 3.4], [116.4, 3.2], [115.8, 73.2], [5.8, 73.8]], 9);
-  const strokes = isHatched ? [0, 1, 2, 3].map((i) => penStroke([113 - i * 4.6, 74], [116.5 - i * 1.2, 74 - (4 - i) * 5], 1.3)) : [];
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><path fill="${INK}" fill-rule="evenodd" d="${pathOf([outer, inner])}"/>${isHatched ? `<path fill="${INK}" d="${pathOf(strokes)}"/>` : ''}</svg>\n`;
-}
-
-/** The inked edge of a sheet of paper. Stretch it to any width. */
-function drawRule(): string {
-  const top = shaky([0, 1.2], [400, 1.4], 9, 0.5);
-  const bottom = shaky([400, 5], [0, 4.4], 11, 0.9);
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 6" preserveAspectRatio="none" aria-hidden="true"><path fill="${INK}" d="${pathOf([[...top, [400, 1.4], ...bottom, [0, 4.4]]])}"/></svg>\n`;
-}
-
-/** The board for the wipe: a curve warning sign, painted by hand. Both ends stick out ahead and are cut in behind by the same amount. */
+/** The board for the wipe: a curve warning sign in the sun. Both ends stick out ahead and are cut in behind by the same amount. */
 function drawChevrons(): string {
-  const edge = (x: number): Point[] => [...shaky([x, 0], [x + 40, 50], 7, 0.3), ...shaky([x + 40, 50], [x, 100], 7, 0.3), [x, 100]];
-  const bar = (x: number, width: number): Point[] => [...edge(x + width), ...edge(x).reverse()];
-  // Where the brush ran dry: slivers of the other colour along both edges.
-  const dry = (x: number, count: number): Point[][] =>
-    Array.from({ length: count }, (_, i) => {
-      const isLower = i % 2 === 1;
-      const y0 = 4 + rand() * 30;
-      const y1 = y0 + 6 + rand() * 12;
-      const slide = (rand() - 0.5) * 2.4;
-      const on = (y: number): Point => (isLower ? [x + slide + (y * 40) / 50, 100 - y] : [x + slide + (y * 40) / 50, y]);
-      return penStroke(on(y0), on(y1), 0.42);
-    });
-  const bars = [[0, 10], [22, 20], [118, 20], [150, 10]] as const;
+  const bar = (x: number, width: number): string => `M${x} 0h${width}l40 50-40 50h${-width}l40-50z`;
+  const bars = ([[0, 10], [22, 20], [118, 20], [150, 10]] as const).map(([x, width]) => bar(x, width)).join('');
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" preserveAspectRatio="none"><path fill="#ffc629" d="M0 0H160L200 50 160 100H0L40 50z"/>` +
-    `<path fill="${INK}" d="${pathOf([...bars.map(([x, w]) => bar(x, w)), ...bars.flatMap(([x, w]) => [...dry(x - 1.4, 5), ...dry(x + w + 1.4, 5)])])}"/>` +
-    `<path fill="#ffc629" d="${pathOf(bars.flatMap(([x, w]) => [...dry(x + 1.8, 5), ...dry(x + w - 1.8, 7)]))}"/></svg>\n`
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" preserveAspectRatio="none"><defs>` +
+    ramp('cv-y', [0, 0], [0, 100], [[0, '#ffdc6b'], [0.4, '#ffc629'], [1, '#e59a14']]) +
+    ramp('cv-k', [0, 0], [0, 100], [[0, '#2c3b3c'], [0.4, '#0f1f20'], [1, '#050f12']]) +
+    `</defs><path fill="url(#cv-y)" d="M0 0H160L200 50 160 100H0L40 50z"/><path fill="url(#cv-k)" d="${bars}"/></svg>\n`
   );
+}
+
+/** A plate of sign aluminium with a face stuck on it, and its bolts. */
+function plate(id: string, w: number, h: number, corner: readonly [number, number, number]): { defs: string; back: string; front: string; inner: string } {
+  const [cx, cy, r] = corner;
+  const shape = (inset: number, radius: number): string =>
+    pathOf([soften([[inset, inset], [w - cx - inset * 0.36, inset], [w - inset, cy + inset * 0.5], [w - inset, h - inset], [inset, h - inset]], [radius, r, r, radius, radius])]);
+  const face = shape(0, 15);
+  const defs =
+    `<path id="${id}-p" d="${face}"/><filter id="${id}-b" x="-10%" y="-20%" width="120%" height="150%"><feGaussianBlur stdDeviation="5"/></filter>` +
+    ramp(`${id}-f`, [0, 0], [w * 0.3, h], [[0, '#138f6c'], [0.45, '#006f53'], [1, '#004c39']]) +
+    ramp(`${id}-m`, [0, 0], [0, h + 8], [[0, '#d8dfdc'], [0.5, '#87938f'], [1, '#3d4947']]) +
+    ramp(`${id}-w`, [0, 0], [0, h], [[0, '#fff'], [0.6, '#f7f6ef'], [1, '#d5dcd8']]) +
+    // Where the sky catches the reflective sheet.
+    ramp(`${id}-g`, [w * 0.1, 0], [w * 0.62, h], [[0.18, '#fff', 0], [0.36, '#e9fff6', 0.2], [0.5, '#e9fff6', 0.13], [0.501, '#fff', 0.03], [0.7, '#fff', 0]]);
+  const back =
+    `<use href="#${id}-p" transform="translate(-8 13)" filter="url(#${id}-b)" fill="#0b1830" opacity=".5"/>` +
+    `<g fill="url(#${id}-m)">${[1, 0.75, 0.5, 0.25].map((t) => `<use href="#${id}-p" transform="translate(${f1(-5 * t)} ${f1(6.5 * t)})"/>`).join('')}</g>`;
+  const front =
+    `<use href="#${id}-p" fill="url(#${id}-f)" stroke="#cfe0d8" stroke-width="1.2" stroke-opacity=".7"/><path fill="none" stroke="url(#${id}-w)" stroke-width="4.5" d="${shape(10.2, 9)}"/>`;
+  return { defs, back, front, inner: `<use href="#${id}-p" fill="url(#${id}-g)"/>` };
+}
+
+function bolt(id: string, x: number, y: number): string {
+  return `<g transform="translate(${f1(x)} ${y})"><circle cx="-1.2" cy="1.8" r="6.6" fill="#00251b" opacity=".55"/><circle r="5.8" fill="url(#${id}-m)"/><path fill="#4b5855" d="M-3 0l1.5-2.6h3l1.5 2.6-1.5 2.6h-3z"/></g>`;
 }
 
 /** The second word: a guide sign, whole or with a corner bent where its bolt pulled through. */
@@ -612,56 +623,52 @@ function drawSign(isTorn: boolean): WordArt {
   const letters = pathOf(join(ridge.triangles.map((t) => t.p)));
   const w = ridge.width + 74;
   const h = cap + 62;
-  // The missing corner, or a sliver too small to see.
-  const [cx, cy, r] = isTorn ? [30, 26, 3] : [15, 15, 9];
-  const face = pathOf([soften([[0, 0], [w - cx, 0], [w, cy], [w, h], [0, h]], [15, r, r, 15, 15])]);
-  const line = pathOf([soften([[8, 8], [w - cx - 3, 8], [w - 8, cy + 4], [w - 8, h - 8], [8, h - 8]], [10, r, r, 10, 10])]);
-  const inner = pathOf([soften([[12.5, 12.5], [w - cx - 4.5, 12.5], [w - 12.5, cy + 6], [w - 12.5, h - 12.5], [12.5, h - 12.5]], [7, r, r, 7, 7])]);
-  const slab = pathOf([soften([[-6, 8], [w - cx - 6, 8], [w - 6, cy + 8], [w - 6, h + 8], [-6, h + 8]], [15, r, r, 15, 15])]);
   const id = isTorn ? 'st' : 'sg';
+  // The missing corner, or a sliver too small to see.
+  const { defs, back, front, inner } = plate(id, w, h, isTorn ? [30, 26, 3] : [15, 15, 9]);
   const fold = !isTorn
     ? ''
-    : `<g stroke="${INK}" stroke-width="2.4"><path fill="#7f9189" d="M${f1(w - 30)} 0L${f1(w)} 26L${f1(w - 35)} 33z"/><path fill="#4a5c54" d="M${f1(w - 30)} 0L${f1(w - 35)} 33L${f1(w - 47)} 0z"/></g>`;
-  const bolt = (x: number): string => `<g transform="translate(${f1(x - 26)} 0)"><circle cx="25.6" cy="22.4" r="7.6" fill="${INK}"/><circle cx="26" cy="21.4" r="5.4" fill="#c9d2cf"/><path d="M22.4 23.4l7-4" stroke="${INK}" stroke-width="1.8"/></g>`;
-  // Shade in the lower right corner, as on the letters.
-  const shade = Array.from({ length: 9 }, (_, i) => penStroke([w - 6 - i * 9, h - 9], [w + 14 - i * 9 + (9 - i) * 1.5, h - 9 - (9 - i) * 7 - 8], 3));
-  const text = `translate(35 31)`;
+    : `<path fill="#00251b" opacity=".45" d="M${f1(w - 34)} 1L${f1(w + 1)} 32L${f1(w - 44)} 44z"/>` +
+      `<path fill="url(#${id}-k)" d="M${f1(w - 31)}-0.5L${f1(w + 0.5)} 27L${f1(w - 36)} 34z"/><path fill="#56635f" d="M${f1(w - 31)}-0.5L${f1(w - 36)} 34L${f1(w - 48)}-0.5z"/>`;
+  const creased = isTorn ? ramp(`${id}-k`, [w - 38, 34], [w - 6, 8], [[0, '#8b9894'], [0.6, '#eef2f0'], [1, '#aab5b1']]) : '';
   const body =
-    `<defs><path id="${id}" d="${letters}"/><clipPath id="${id}c"><path d="${inner}"/></clipPath></defs>` +
-    `<g stroke-linejoin="round"><g id="${id}o" fill="${INK}" stroke="${INK}" stroke-width="5"><path d="${slab}${face}"/></g><use href="#${id}o" transform="translate(-1.8 2.3)"/><path fill="#04291f" d="${slab}"/>` +
-    `<path fill="${INK}" transform="translate(-1.6 2)" d="${face}"/><path fill="#00634a" d="${face}"/><path fill="#fff" fill-rule="evenodd" d="${line}${inner}"/><path fill="#00634a" d="${inner}"/>` +
-    `<path clip-path="url(#${id}c)" fill="#003a2c" d="${pathOf(shade)}"/>` +
-    `${fold}<use href="#${id}" fill="${INK}" stroke="${INK}" stroke-width="1.6" transform="translate(33.6 32.9)"/><use href="#${id}" fill="#fff" transform="${text}"/>${bolt(26)}${isTorn ? '' : bolt(w - 26)}</g>`;
+    `<defs>${defs}${creased}<path id="${id}" d="${letters}"/></defs>${back}${front}` +
+    `<use href="#${id}" fill="#00382a" opacity=".6" transform="translate(33.8 32.8)"/><use href="#${id}" fill="url(#${id}-w)" transform="translate(35 31)"/>${inner}${fold}` +
+    `${bolt(id, 26, 21.4)}${isTorn ? '' : bolt(id, w - 26, 21.4)}`;
   return { body, box: { x: -11, y: -4, w: w + 15, h: h + 18 } };
+}
+
+/** A picture of its own is cut off at its box, and the shadow falls to the lower left. */
+function roomForShadow({ x, y, w, h }: WordArt['box']): WordArt['box'] {
+  return { x: x - 10, y, w: w + 10, h: h + 12 };
 }
 
 /** Both words together, for the poster, the social card and anywhere the parts do not move. */
 function lockup(): WordArt {
   const [x, y, scale, tilt] = [250, CAP + 6, 0.86, 7];
   const strap = (sx: number, sy: number, length: number, turn: number): string =>
-    `<g transform="translate(${sx} ${sy}) rotate(${turn})"><path fill="#8b9a94" stroke="${INK}" stroke-width="3" d="M-6-14h12v${length}h-12z"/></g>`;
+    `<path fill="url(#lk-s)" transform="translate(${sx} ${sy}) rotate(${turn})" d="M-6-14h12v${length}h-12z"/>`;
   const body =
+    `<defs>${ramp('lk-s', [-6, 0], [6, 0], [[0, '#e3e9e6'], [0.35, '#9aa6a2'], [1, '#4b5855']])}</defs>` +
     `${strap(x + 24, y + 8, 40, 0)}${strap(556, CAP + 4, 34, -24)}${wrecked.body}` +
     `<g transform="translate(${x} ${y}) scale(${scale}) rotate(${tilt} 26 22)">${sign.body}</g>`;
   const bottom = y + (sign.box.h + sign.box.w * Math.sin((tilt * Math.PI) / 180)) * scale;
-  return { body, box: { ...wrecked.box, h: bottom - wrecked.box.y } };
+  return { body, box: roomForShadow({ ...wrecked.box, h: bottom - wrecked.box.y }) };
 }
 
 /** One line for headers and other small places: the word has run into the sign. Fine detail is left out. */
 function compact(): WordArt {
-  const paint: Paint = { ...LIVERY, bands: [LIVERY.bands[0]!, LIVERY.bands[1]!, LIVERY.bands[3]!, LIVERY.bands[4]!] };
-  const run = paintWord(press(word.triangles, sheet, [0.6, 0.71, 0.82].map((v) => v * CAP)), sheet, paint, DEPTH, 7, [], 'wc');
+  const run = paintWord(bent, sheet.facets, [], { id: 'wc', lip: 4, pad: 9, isPlain: true });
   const cap = 92;
   const ridge = setWord('RIDGE', cap, 0.9, 11, 0);
   const letters = pathOf(join(ridge.triangles.map((t) => t.p)));
   const [w, h] = [ridge.width + 48, cap + 44];
-  const plate = pathOf([soften([[0, 0], [w, 0], [w, h], [0, h]], 16)]);
+  const { defs, back, front } = plate('wd', w, h, [16, 16, 10]);
   const [x, y, tilt] = [run.box.x + run.box.w - 6, -8, 6];
   const body =
-    `<g transform="translate(${f1(x)} ${y}) rotate(${tilt})"><path fill="#fff" stroke="${INK}" stroke-width="14" stroke-linejoin="round" d="${plate}"/>` +
-    `<path fill="#00634a" stroke="#fff" stroke-width="7" stroke-linejoin="round" d="${plate}"/><path fill="#fff" transform="translate(24 22)" d="${letters}"/></g>${run.body}`;
+    `<g transform="translate(${f1(x)} ${y}) rotate(${tilt})"><defs>${defs}</defs>${back}${front}<path fill="url(#wd-w)" transform="translate(24 22)" d="${letters}"/></g>${run.body}`;
   const [sin, cos] = [Math.sin((tilt * Math.PI) / 180), Math.cos((tilt * Math.PI) / 180)];
   const top = Math.min(run.box.y, y - 8);
   const bottom = Math.max(run.box.y + run.box.h, y + w * sin + h * cos + 8);
-  return { body, box: { x: run.box.x, y: top, w: x + w * cos + 8 - run.box.x, h: bottom - top } };
+  return { body, box: roomForShadow({ x: run.box.x, y: top, w: x + w * cos + 8 - run.box.x, h: bottom - top }) };
 }

@@ -13,8 +13,19 @@ export function honourSeal(): SVGSVGElement {
   return svg(
     'svg',
     { viewBox: '0 0 200 200', 'aria-hidden': 'true' },
-    svg('polygon', { points, class: 'seal-foil' }),
-    svg('circle', { cx: 100, cy: 100, r: 77, class: 'seal-ring' }),
+    // Foil: bands of light and dark across it, and a ring pressed in.
+    svg(
+      'defs',
+      {},
+      svg(
+        'linearGradient',
+        { id: 'seal-foil', x2: 1, y2: 1 },
+        ...(['#ffe9a3', '#f2b52c', '#ffd968', '#e39a1b', '#ffd45c', '#c97f10'] as const).map((color, i) => svg('stop', { offset: i / 5, 'stop-color': color })),
+      ),
+    ),
+    svg('polygon', { points, fill: 'url(#seal-foil)' }),
+    svg('circle', { cx: 100, cy: 101.5, r: 77, fill: 'none', stroke: '#fff3c4', 'stroke-width': 2.5 }),
+    svg('circle', { cx: 100, cy: 100, r: 77, fill: 'none', stroke: '#8a5206', 'stroke-width': 2.5 }),
   );
 }
 

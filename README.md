@@ -1,6 +1,6 @@
 # Write-Off Ridge
 
-![An insurance adjuster with a clipboard rides a tricycle down a coast road, past a burning muscle car in mid-air.](public/assets/social-card.jpg)
+![An insurance adjuster rides a tricycle and fills in a form, unaware of the giant cone about to land on them from a somersaulting ice cream van.](public/assets/social-card.jpg)
 
 Tune a car, launch it down three kilometres of ramps, gaps and concrete pillars, and try to reach the bottom without writing it off. Finishing is hard. Finishing under 5% totaled is something to brag about. Failing should be worth watching again.
 

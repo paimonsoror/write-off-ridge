@@ -152,7 +152,7 @@ export const LIGHTNING_ALLEY: CourseSpec = {
   id: 'lightning_alley',
   name: 'Lightning Alley',
   place: 'Desert mesa',
-  forecast: 'Dry, bright, extremely loud',
+  forecast: 'Clear night, extremely loud',
   sign: 'storm',
   lengthM: LENGTH_M,
   season: 'summer',

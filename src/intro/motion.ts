@@ -25,14 +25,14 @@ export function settle(element: Element, amount: number): Promise<void> {
 
 /** Chips off the lettering, plus a bolt and some sparks, each on its own little arc. */
 const DEBRIS = [
-  { shape: '0 20, 70 0, 100 60, 30 100', color: '#fbf8ec', size: 0.34, vx: -7.4, vy: -8.2, spin: 620 },
-  { shape: '10 0, 100 30, 60 100, 0 70', color: '#d8202c', size: 0.2, vx: -9.8, vy: -5.4, spin: -900 },
-  { shape: '0 0, 100 10, 80 90, 20 100', color: '#5d7a86', size: 0.28, vx: -4.8, vy: -10.6, spin: 480 },
-  { shape: '0 30, 60 0, 100 100', color: '#ff7417', size: 0.17, vx: -11.6, vy: -8.4, spin: 1100 },
-  { shape: '20 0, 100 40, 40 100, 0 60', color: '#e3e6dc', size: 0.24, vx: -6, vy: -3.6, spin: -520 },
-  { shape: '0 0, 100 40, 30 100', color: '#ffc629', size: 0.16, vx: -8.6, vy: -11, spin: 860 },
-  { shape: '30 0, 70 0, 100 50, 70 100, 30 100, 0 50', color: '#8b9a94', size: 0.13, vx: -3.4, vy: -12.4, spin: 1400 },
-  { shape: '0 10, 90 0, 100 80, 10 100', color: '#0b4a3a', size: 0.22, vx: -10.4, vy: -2.2, spin: -760 },
+  { shape: '0% 20%, 70% 0%, 100% 60%, 30% 100%', color: '#f4efe3', size: 0.34, vx: -7.4, vy: -8.2, spin: 620 },
+  { shape: '10% 0%, 100% 30%, 60% 100%, 0% 70%', color: '#cf1f2c', size: 0.2, vx: -9.8, vy: -5.4, spin: -900 },
+  { shape: '0% 0%, 100% 10%, 80% 90%, 20% 100%', color: '#5d7a86', size: 0.28, vx: -4.8, vy: -10.6, spin: 480 },
+  { shape: '0% 30%, 60% 0%, 100% 100%', color: '#f7701a', size: 0.17, vx: -11.6, vy: -8.4, spin: 1100 },
+  { shape: '20% 0%, 100% 40%, 40% 100%, 0% 60%', color: '#ece8dd', size: 0.24, vx: -6, vy: -3.6, spin: -520 },
+  { shape: '0% 0%, 100% 40%, 30% 100%', color: '#ffc02a', size: 0.16, vx: -8.6, vy: -11, spin: 860 },
+  { shape: '30% 0%, 70% 0%, 100% 50%, 70% 100%, 30% 100%, 0% 50%', color: '#9aa6a2', size: 0.13, vx: -3.4, vy: -12.4, spin: 1400 },
+  { shape: '0% 10%, 90% 0%, 100% 80%, 10% 100%', color: '#0f5742', size: 0.22, vx: -10.4, vy: -2.2, spin: -760 },
 ] as const;
 
 /** `unit` is the height of the lettering; the arcs scale with it. */
@@ -41,8 +41,7 @@ export function fling(parent: HTMLElement, from: { x: number; y: number }, unit:
   for (const { shape, color, size, vx, vy, spin } of DEBRIS) {
     const chip = document.createElement('i');
     chip.className = 'boot-chip';
-    chip.style.cssText = `left:${from.x}px;top:${from.y}px;width:${size * unit}px;height:${size * unit * 0.7}px`;
-    chip.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="${shape}" fill="${color}" stroke="#051a16" stroke-width="${(5 / size).toFixed(0)}" stroke-linejoin="round" paint-order="stroke"/></svg>`;
+    chip.style.cssText = `left:${from.x}px;top:${from.y}px;width:${size * unit}px;height:${size * unit * 0.7}px;clip-path:polygon(${shape});background-color:${color}`;
     parent.append(chip);
     pieces.push(chip);
     const seconds = 1.15;

@@ -1,6 +1,6 @@
 import type { TunableKey, VehicleConfig } from '../shared/contract.ts';
 import { limitsOf, specOf } from '../shared/vehicle-catalog.ts';
-import { button } from './comic.ts';
+import { button } from './buttons.ts';
 import { h, LiveText, svg } from './dom.ts';
 import { direction, TUNABLE_KEYS, TUNABLES } from './tuning.ts';
 

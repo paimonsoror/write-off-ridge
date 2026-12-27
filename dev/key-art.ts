@@ -3,7 +3,7 @@
  *   ?shot=jump            one picture at 1280 wide
  *   &w=1920               width
  *   &layer=plate|cars     without the cars, or the cars alone
- *   &ink=width:0.9,hatch:0.4   changes to the pen
+ *   &looks=8               a quick draft
  *   &cam=x,y,z:x,y,z:fov[:model]  other cameras (and first car), separated by |, tiled for comparison
  */
 import type { VehicleModelId } from '../src/shared/contract.ts';
@@ -34,19 +34,19 @@ async function renderFile(request: RenderRequest): Promise<string> {
     const lettering = new Image();
     lettering.src = '/assets/wordmark.svg';
     await lettering.decode();
-    const w = width * 0.62;
+    const w = width * 0.56;
     const h = (w * lettering.naturalHeight) / lettering.naturalWidth;
-    canvas.getContext('2d')!.drawImage(lettering, width - w + 3, height - h - 22, w, h);
+    canvas.getContext('2d')!.drawImage(lettering, width - w - 14, height - h - 8, w, h);
   }
   const url = canvas.toDataURL(type, quality);
   return url.slice(url.indexOf(',') + 1);
 }
-Object.assign(window, { __renderFile: renderFile });
+Object.assign(window, { __renderFile: renderFile, __studio: studio, __Studio: Studio, __shots: SHOTS });
 
 const name = params.get('shot') as ShotName | null;
 if (name) {
-  const ink = Object.fromEntries((params.get('ink') ?? '').split(',').filter(Boolean).map((pair) => [pair.split(':')[0], Number(pair.split(':')[1])]));
-  const plan = { ...SHOTS[name], ink: { ...SHOTS[name].ink, ...ink } };
+  const plan = SHOTS[name];
+  studio.looks = Number(params.get('looks') ?? 0);
   const width = Number(params.get('w') ?? 1280);
   const layer = (params.get('layer') ?? 'all') as Layer;
   const out = document.getElementById('out')!;

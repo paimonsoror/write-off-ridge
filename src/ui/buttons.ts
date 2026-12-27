@@ -1,5 +1,5 @@
-/** Pieces of the comic page that every menu is drawn with. */
-import { h, releaseAfterClick, svg } from './dom.ts';
+/** Buttons that every menu is made of. */
+import { h, releaseAfterClick } from './dom.ts';
 
 export function button(className: string, onClick: () => void, ...children: (Node | string)[]): HTMLButtonElement {
   const el = h('button', { type: 'button', class: className }, ...children);
@@ -8,17 +8,6 @@ export function button(className: string, onClick: () => void, ...children: (Nod
     releaseAfterClick(event);
   });
   return el;
-}
-
-/** The outline of a shout: `points` spikes with valleys `inner` of the way out. */
-export function shout(points: number, inner: number): SVGSVGElement {
-  let d = '';
-  for (let i = 0; i < points * 2; i++) {
-    const angle = (i / (points * 2)) * Math.PI * 2 - Math.PI / 2;
-    const out = i % 2 ? inner : 0.86 + 0.14 * Math.abs(Math.sin(i * 7.3));
-    d += `${i ? 'L' : 'M'}${(50 + Math.cos(angle) * 50 * out).toFixed(1)} ${(30 + Math.sin(angle) * 30 * out).toFixed(1)}`;
-  }
-  return svg('svg', { viewBox: '0 0 100 60', preserveAspectRatio: 'none', class: 'shout', 'aria-hidden': 'true' }, svg('path', { d: `${d}z` }));
 }
 
 export interface Choices<Id> {

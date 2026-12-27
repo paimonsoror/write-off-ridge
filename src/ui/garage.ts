@@ -6,7 +6,7 @@ import type { VehicleSpec } from '../shared/vehicle-catalog.ts';
 import { createAdjusterCard } from './adjuster-card.ts';
 import { BUILDS, matchBuild, withPart } from './builds.ts';
 import type { Build } from './builds.ts';
-import { choices, shout, words } from './comic.ts';
+import { choices, words } from './buttons.ts';
 import { createDestination } from './destination.ts';
 import { h, LiveText, svg } from './dom.ts';
 import { createDrivingKeys } from './driving-keys.ts';
@@ -176,7 +176,7 @@ export function createGarage(callbacks: UiCallbacks): Garage {
     },
   );
   const destination = createDestination(openBoard);
-  const launch = h('button', { type: 'button', class: 'launch' }, shout(15, 0.8), h('strong', {}, 'Launch!'), h('kbd', {}, 'Enter'));
+  const launch = h('button', { type: 'button', class: 'big-sign launch' }, h('strong', {}, 'Launch!'), h('kbd', {}, 'Enter'));
   launch.addEventListener('click', () => {
     callbacks.onLaunch({ ...config });
   });
@@ -275,7 +275,7 @@ export function createGarage(callbacks: UiCallbacks): Garage {
     });
   }
 
-  const root = h('div', { class: 'screen comic garage' }, top, pen, splash, deck, board.root);
+  const root = h('div', { class: 'screen page garage' }, top, pen, splash, deck, board.root);
   new ResizeObserver(announce).observe(root);
 
   return {

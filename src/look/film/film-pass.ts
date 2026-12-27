@@ -195,6 +195,10 @@ uniform vec3 uGain;
 uniform float uSaturation;
 uniform float uVignette;
 uniform vec3 uShadeTint;
+#ifdef CLEAR
+  /** Metres over which what is far away fades to nothing. */
+  uniform vec2 uFade;
+#endif
 ${DISTANCE}
 ${LETTERS}
 /** A film curve: toe, straight middle, long shoulder, colours paling as they burn out. */
@@ -204,7 +208,13 @@ vec3 filmCurve(vec3 c) {
   return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * c, 0.0, 1.0);
 }
 void main() {
-  vec3 c = texture2D(tColor, vUv).rgb;
+  vec4 taken = texture2D(tColor, vUv);
+  vec3 c = taken.rgb;
+  #ifdef CLEAR
+    float cover = clamp(taken.a, 0.0, 1.0);
+    c /= max(cover, 1e-4);
+    cover *= 1.0 - smoothstep(uFade.x, uFade.y, distanceAt(texture2D(tDepth, vUv).x));
+  #endif
   if (!(dot(c, vec3(1.0)) < 1e4)) c = vec3(0.0);
   // Shade in a crease keeps some of its colour.
   // Pale things light their own corners.
@@ -213,8 +223,20 @@ void main() {
   bool isWord = uLetters > 0.0 && isLetter(texture2D(tDepth, vUv).x);
   if (uSmoky > 0.0) {
     vec4 smoke = texture2D(tSmoke, vUv) * (isWord ? 0.15 : 1.0);
-    c = c * (1.0 - smoke.a) + smoke.rgb;
+    #ifdef CLEAR
+      c = c * cover * (1.0 - smoke.a) + smoke.rgb;
+      cover = 1.0 - (1.0 - cover) * (1.0 - smoke.a);
+      c /= max(cover, 1e-4);
+    #else
+      c = c * (1.0 - smoke.a) + smoke.rgb;
+    #endif
   }
+  #ifdef CLEAR
+    // Fire is more light than substance. On paper it has to hide what is behind it to look as bright.
+    float solid = mix(1.0, cover, exp(-cover * max(0.0, max(c.r, max(c.g, c.b)) - 3.5)));
+    c *= cover / max(solid, 1e-4);
+    cover = solid;
+  #endif
   if (uFocusing > 0.0 && !isWord) {
     float z = distanceAt(texture2D(tDepth, vUv).x);
     float far = max(smoothstep(uFocus.y, uFocus.y + uFocus.z, z), smoothstep(uFocus.x, uFocus.x * 0.45, z) * uFocus.w) * uFocusing;
@@ -224,9 +246,15 @@ void main() {
       c = mix(c, soft.rgb / max(soft.a, 1e-4), smoothstep(0.0, 0.55, far) * step(0.002, soft.a));
     }
   }
-  if (uGlow > 0.0) c = mix(c, texture2D(tGlow, vUv).rgb, uGlow);
-  vec2 off = vUv - 0.5;
-  c *= uExposure * 1.8 * (1.0 - uVignette * smoothstep(0.12, 0.62, dot(off, off) * 1.35));
+  #ifdef CLEAR
+    // There is nothing around it, which must not make its edges darker. Nor do a cut-out's corners count as the picture's.
+    if (uGlow > 0.0) c = max(c, mix(c, texture2D(tGlow, vUv).rgb, uGlow));
+    c *= uExposure * 1.8;
+  #else
+    if (uGlow > 0.0) c = mix(c, texture2D(tGlow, vUv).rgb, uGlow);
+    vec2 off = vUv - 0.5;
+    c *= uExposure * 1.8 * (1.0 - uVignette * smoothstep(0.12, 0.62, dot(off, off) * 1.35));
+  #endif
   c = filmCurve(c);
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(vec3(l), c, uSaturation);
@@ -237,15 +265,34 @@ void main() {
   c = max(vec3(0.0), 0.662002687 * r + 0.68412206 * r2 - 0.323583601 * r3 - 0.022541147 * c);
   // The smoothing pass that follows reads brightness from alpha. Straight to the screen, alpha must be 1.
   gl_FragColor = vec4(c, uLast > 0.0 ? 1.0 : dot(c, vec3(0.299, 0.587, 0.114)));
+  #ifdef CLEAR
+    gl_FragColor.a = cover;
+  #endif
 }`;
+
+/** A single picture for paper instead of the next frame for the screen. */
+export interface Still {
+  /** Where it goes, in screen colours. Whoever asked averages several, so there is no smoothing. */
+  out: THREE.WebGLRenderTarget;
+  /** Leave whatever nothing covers clear: straight colour, and in alpha how much of the pixel is covered. */
+  isClear: boolean;
+  /** Clear pictures only: metres over which distance fades to nothing. */
+  fade: THREE.Vector2;
+  /** What time it is, for fire. Pictures repeat exactly. */
+  seconds: number;
+  /** How far the sun is moved aside, in radians: many of these make a sun of some size. */
+  sway: THREE.Vector2;
+  /** The light and air of this picture, given those of the place. */
+  mood: (mood: Mood) => Mood;
+}
 
 type Uniforms = Record<string, THREE.IUniform>;
 
 /** Linear light with room above white, and depth that later passes can read. */
-function sceneTarget(width: number, height: number, samples: number): THREE.WebGLRenderTarget {
+function sceneTarget(width: number, height: number, samples: number, hasAlpha = false): THREE.WebGLRenderTarget {
   return new THREE.WebGLRenderTarget(width, height, {
-    type: THREE.UnsignedInt101111Type,
-    format: THREE.RGBFormat,
+    type: hasAlpha ? THREE.HalfFloatType : THREE.UnsignedInt101111Type,
+    format: hasAlpha ? THREE.RGBAFormat : THREE.RGBFormat,
     depthTexture: new THREE.DepthTexture(width, height, THREE.UnsignedIntType),
     stencilBuffer: false,
     samples,
@@ -264,6 +311,9 @@ export class FilmPass {
   /** For anything parked: several looks per pixel, so that hairline panel gaps stay whole. Made when first needed. */
   private fine: THREE.WebGLRenderTarget | null = null;
   private main: THREE.WebGLRenderTarget;
+  /** For cut-outs, with how they are printed. */
+  private clear: { target: THREE.WebGLRenderTarget; develop: THREE.ShaderMaterial } | null = null;
+  still: Still | null = null;
   private edges = 2;
   private readonly tDepth: THREE.IUniform;
   private readonly developed: THREE.WebGLRenderTarget;
@@ -372,10 +422,19 @@ export class FilmPass {
     this.fine = null;
   }
 
+  private makeClear(): { target: THREE.WebGLRenderTarget; develop: THREE.ShaderMaterial } {
+    const { width, height } = this.quick;
+    const { vertexShader, fragmentShader, uniforms } = this.materials.develop;
+    uniforms['uFade'] = { value: null };
+    const develop = new THREE.ShaderMaterial({ name: 'film-cut-out', vertexShader, fragmentShader, uniforms, defines: { CLEAR: 1 }, depthTest: false, depthWrite: false, toneMapped: false, blending: THREE.NoBlending });
+    return { develop, target: sceneTarget(width, height, 0, true) };
+  }
+
   /** Take the slow, fine way to draw edges while nothing moves. */
   private choose(isStill: boolean): void {
     const { width, height } = this.quick;
-    if (isStill && this.edges > 0) this.main = this.fine ??= sceneTarget(width, height, this.edges);
+    if (this.still?.isClear) this.main = (this.clear ??= this.makeClear()).target;
+    else if (isStill && this.edges > 0) this.main = this.fine ??= sceneTarget(width, height, this.edges);
     else this.main = this.quick;
     this.tDepth.value = this.main.depthTexture;
     this.materials.develop.uniforms['tColor']!.value = this.main.texture;
@@ -385,6 +444,7 @@ export class FilmPass {
     if (this.quick.width === width && this.quick.height === height) return;
     this.quick.setSize(width, height);
     this.fine?.setSize(width, height);
+    this.clear?.target.setSize(width, height);
     this.developed.setSize(width, height);
     const half = [Math.ceil(width / 2), Math.ceil(height / 2)] as const;
     for (const target of [this.contact, this.contactEven, this.contactSoft, this.smokeTarget]) target.setSize(...half);
@@ -527,6 +587,14 @@ export class FilmPass {
       uFirst!.value = 0;
       this.draw(renderer, m.defocus, this.defocus[0]!);
     }
+    const { still, clear } = this;
+    if (still) {
+      m.develop.uniforms['uLast']!.value = 1;
+      if (clear) m.develop.uniforms['uFade']!.value = still.fade;
+      this.draw(renderer, still.isClear ? clear!.develop : m.develop, still.out);
+      info.autoReset = wasAuto;
+      return;
+    }
     m.develop.uniforms['uLast']!.value = this.main.samples;
     if (this.main.samples > 0) {
       this.draw(renderer, m.develop, null);
@@ -542,6 +610,9 @@ export class FilmPass {
 
   dispose(): void {
     this.dropFine();
+    this.clear?.target.depthTexture?.dispose();
+    this.clear?.target.dispose();
+    this.clear?.develop.dispose();
     this.quick.depthTexture?.dispose();
     for (const target of [this.quick, this.developed, this.contact, this.contactEven, this.contactSoft, this.smokeTarget, ...this.glow, ...this.defocus]) target.dispose();
     for (const material of Object.values(this.materials)) material.dispose();

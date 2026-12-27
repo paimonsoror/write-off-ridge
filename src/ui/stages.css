@@ -37,10 +37,10 @@
     width: 19.2em;
     padding: 0.5em 0.85em 0.65em;
     color: #fff;
-    background: var(--color-scenic);
+    background-color: var(--color-scenic);
     outline: 1px solid rgb(255 255 255 / 0.75);
     outline-offset: -0.25em;
-    contain: layout paint style;
+    contain: layout style;
   }
   .stage-figure {
     min-width: 1.15em;
@@ -90,7 +90,7 @@
   }
   .stage-sign[data-state='flight'] {
     color: var(--color-scenic);
-    background: #fff;
+    background-color: #fff;
     outline-color: var(--color-scenic);
     .stage-bar {
       background: #e2d6cc;
@@ -104,7 +104,7 @@
   }
   .stage-sign[data-state='swept'] {
     color: #000;
-    background: var(--color-warn);
+    background-color: var(--color-warn);
     outline-color: #000;
     .stage-bar-fill {
       background: #000;

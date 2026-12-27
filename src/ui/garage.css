@@ -1,5 +1,5 @@
 /*
- * The garage. The car is the only loud thing here: everything else is paper and ink, small, and at the
+ * The garage. The car is the only loud thing here: everything else is paper and print, small, and at the
  * edges. Pale yellow with a line under it is what is picked. Strong yellow is Launch, and nothing else.
  */
 .wo-ui .garage {
@@ -29,6 +29,7 @@
     height: 3.5em;
     padding: 0 0.9em;
     background: var(--paper);
+    box-shadow: var(--lift);
     pointer-events: auto;
   }
   .roster {
@@ -114,6 +115,7 @@
     padding: 0.8em 1em 0.6em;
     white-space: nowrap;
     background: var(--paper);
+    box-shadow: var(--lift);
   }
   .keys li {
     display: grid;
@@ -164,11 +166,12 @@
     width: 16.5em;
     padding: 0.8em 0.9em 0.55em;
     background: var(--paper);
+    box-shadow: var(--lift);
   }
   .card-picture {
     height: 8.4em;
     margin: -0.8em -0.9em 0.6em;
-    background: #e6efec;
+    background: linear-gradient(#a9cdea, #e4eff0 82%);
   }
   .card-picture > * {
     display: block;
@@ -254,6 +257,7 @@
     padding-right: 0.7em;
     text-align: left;
     background: var(--paper);
+    box-shadow: var(--lift);
   }
   .destination img {
     width: 3.2em;
@@ -281,48 +285,19 @@
     background: #fff;
   }
   .launch {
-    position: relative;
-    display: grid;
     grid-auto-flow: column;
-    place-content: center;
-    align-items: center;
     gap: 0.6em;
-    width: 14em;
-    height: 4.7em;
-    margin-right: 0.6em;
-    transition: transform 0.14s var(--spring);
-  }
-  .launch .shout path {
-    fill: var(--yellow);
-    stroke-width: 1.2;
-    filter: none;
+    width: 13em;
+    height: 3.7em;
+    margin: 0.45em 0 0.2em;
   }
   .launch strong {
-    position: relative;
     padding-top: 0.1em;
     font-size: 1.75em;
-    font-weight: 900;
-    line-height: 1;
   }
   .launch kbd {
-    position: relative;
     font-size: max(12px, 0.82em);
     font-weight: 700;
-  }
-  .launch:hover {
-    transform: scale(1.06);
-  }
-  .launch:active {
-    transform: scale(0.95);
-  }
-  .launch:focus-visible {
-    outline: 0;
-    box-shadow: none;
-  }
-  .launch:focus-visible .shout path {
-    fill: #fff;
-    stroke: var(--pen);
-    stroke-width: 3;
   }
 
   /* ---------------------------------------------------------------- what can be changed */
@@ -331,6 +306,7 @@
     position: relative;
     padding: 0.35em 0.9em 0.5em;
     background: var(--paper);
+    box-shadow: 0 -0.2em 1em rgb(8 18 36 / 0.2);
     pointer-events: auto;
   }
   .tab-row {

@@ -1,6 +1,6 @@
 import './ui.css';
 import './stages.css';
-import './comic.css';
+import './page.css';
 import './garage.css';
 import './board.css';
 import './claim.css';
