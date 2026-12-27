@@ -2,6 +2,8 @@
  * Exhaust bench. Click a car, then an exhaust, to hear the garage rev.
  *   ?measure=<modelId>,...   render every exhaust offline and report how far apart they are
  *   ?rides                   the bikes, quad, scooters and tricycle
+ *   ?trucks                  the big ones
+ *   ?weather                 rain, wind and snow with the engine off, against one car with it on
  *   ?cars=<exhaustId>        the same for all cars on one exhaust; leave it empty for factory
  *
  * Distances are in decibels: the average difference per third-octave band once both sounds are
@@ -11,7 +13,8 @@
  */
 import { GameAudio } from '../src/core/audio.ts';
 import { RIDE_SOUNDS, modsFor, resolveVehicle } from '../src/mods/index.ts';
-import type { EngineSound, ModLoadout, VehicleModelId, VehicleState } from '../src/shared/contract.ts';
+import { TRUCK_SOUNDS } from '../src/mods/truck-sounds.ts';
+import type { EngineSound, ModLoadout, VehicleModelId, VehicleState, WeatherSound } from '../src/shared/contract.ts';
 import { VEHICLE_CATALOG, VEHICLE_ORDER, specOf, stockConfig } from '../src/shared/vehicle-catalog.ts';
 import { RIDE_CATALOG, RIDE_ORDER } from '../src/shared/ride-catalog.ts';
 import { createReplayState } from '../src/core/replay.ts';
@@ -111,18 +114,30 @@ function throb(d: Float32Array, from: number, to: number): number {
 
 interface Take { name: string; idle: number[]; full: number[]; lift: number[]; peak: number; purity: ReturnType<typeof purity>; throb: number; idleThrob: number }
 
-async function record(name: string, sound: EngineSound): Promise<Take> {
+const WEATHER: Record<string, WeatherSound> = {
+  drizzle: { rain: 0.35, wind: 0.1, hush: 0.2 },
+  downpour: { rain: 1, wind: 0.45, hush: 0.4 },
+  gale: { rain: 0, wind: 1, hush: 0 },
+  snow: { rain: 0, wind: 0.35, hush: 0.9 },
+};
+
+/** With weather, only the weather: engine off, rolling at 100 km/h. */
+async function record(name: string, sound: EngineSound, weather?: WeatherSound): Promise<Take> {
   const seconds = 4.6, step = 128 * 4;
   const ctx = new OfflineAudioContext(2, seconds * RATE, RATE);
   const audio = new GameAudio(false, sound, () => ctx);
   audio.start();
   const { vehicle } = createReplayState();
   vehicle.rpm01 = 0.04;
-  audio.update(vehicle, true);
+  if (weather) {
+    audio.setWeather(weather);
+    vehicle.speedKmh = 100;
+  }
+  audio.update(vehicle, !weather);
   for (let i = step; i < seconds * RATE; i += step) {
     void ctx.suspend(i / RATE).then(() => {
       drive(vehicle, i / RATE - 0.6, step / RATE);
-      audio.update(vehicle, true);
+      audio.update(vehicle, !weather);
       void ctx.resume();
     });
   }
@@ -145,13 +160,13 @@ function apart(a: number[], b: number[]): number {
   return sum / n;
 }
 
-interface Batch { title: string; sounds: [name: string, sound: EngineSound][] }
+interface Batch { title: string; sounds: [name: string, sound: EngineSound, weather?: WeatherSound][] }
 
 async function measure(batches: Batch[]): Promise<string[]> {
   const lines: string[] = [];
   for (const { title, sounds } of batches) {
     const takes: Take[] = [];
-    for (const [name, sound] of sounds) takes.push(await record(name, sound));
+    for (const [name, sound, weather] of sounds) takes.push(await record(name, sound, weather));
     lines.push(`== ${title}`);
     for (const t of takes) lines.push(`${t.name.padEnd(16)} loudness idle ${loudness(t.idle).toFixed(0)}  full ${loudness(t.full).toFixed(0)}  lift ${loudness(t.lift).toFixed(0)} dB   peak ${t.peak.toFixed(2)}   purity ${(t.purity.share * 100).toFixed(0).padStart(3)}% at ${t.purity.hz.toFixed(0).padStart(4)} Hz   throb ${t.throb.toFixed(2)}, idle ${t.idleThrob.toFixed(2)}`);
     lines.push(`${'apart at full'.padEnd(17)}${takes.map((t) => t.name.slice(0, 8).padStart(9)).join('')}`);
@@ -170,9 +185,16 @@ const wanted = query.get('measure');
 const cars = query.get('cars');
 const out = document.querySelector('#out')!;
 const isRides = query.has('rides');
-if (wanted !== null || cars !== null || isRides) {
+const isTrucks = query.has('trucks');
+const isWeather = query.has('weather');
+if (wanted !== null || cars !== null || isRides || isTrucks || isWeather) {
   const models = (wanted ? wanted.split(',') : VEHICLE_ORDER) as VehicleModelId[];
-  const lines = await measure(isRides
+  const car = soundOf('86_coupe', undefined);
+  const lines = await measure(isWeather
+    ? [{ title: 'Weather', sounds: [['coupe', car], ['dry, coasting', car, { rain: 0, wind: 0, hush: 0 }], ...Object.entries(WEATHER).map(([name, weather]): Batch['sounds'][number] => [name, car, weather])] }]
+    : isTrucks
+    ? [{ title: 'All trucks', sounds: Object.entries(TRUCK_SOUNDS) }]
+    : isRides
     ? [{ title: 'All rides', sounds: RIDE_ORDER.map((id) => [RIDE_CATALOG[id].name, RIDE_SOUNDS[id]]) }]
     : cars !== null
     ? [{ title: `All cars, ${cars || 'factory'}`, sounds: VEHICLE_ORDER.map((id) => [VEHICLE_CATALOG[id].name, soundOf(id, cars || undefined)]) }]
@@ -199,11 +221,18 @@ if (wanted !== null || cars !== null || isRides) {
   for (const id of VEHICLE_ORDER) button('#cars', VEHICLE_CATALOG[id].name, () => { model = id; play(soundOf(id, undefined)); });
   for (const { id, name } of PIPES) button('#pipes', name, () => play(soundOf(model, id)));
   for (const id of RIDE_ORDER) button('#rides', RIDE_CATALOG[id].name, () => play(RIDE_SOUNDS[id]));
+  for (const [id, sound] of Object.entries(TRUCK_SOUNDS)) button('#rides', id, () => play(sound));
+  let sky: WeatherSound | null = null;
+  for (const [name, weather] of Object.entries(WEATHER)) button('#weather', name, () => { sky = sky === weather ? null : weather; audio.start(); audio.setWeather(sky); });
+  for (const distance of [80, 500, 1500]) button('#weather', `thunder ${distance} m`, () => { audio.start(); audio.thunder(distance); });
   const tick = (now: number): void => {
     const t = (now - started) / 1000;
     if (started >= 0 && t < 5) {
       drive(vehicle, t, (now - last) / 1000);
       audio.update(vehicle, true);
+    } else if (sky) {
+      vehicle.speedKmh = 100;
+      audio.update(vehicle, false);
     } else if (started >= 0) { audio.silence(); started = -1; }
     last = now;
     requestAnimationFrame(tick);

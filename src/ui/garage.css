@@ -1,0 +1,731 @@
+/* The garage: a roster, one splash panel for the car, and the strip where it is changed. */
+.wo-ui .garage {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  /* Not hidden: the browser would still scroll to a panel that runs off the edge. */
+  overflow: clip;
+
+  /* ---------------------------------------------------------------- roster */
+
+  .roster {
+    display: flex;
+    gap: 0.6em;
+    height: 5.6em;
+    margin: 0 -0.35em;
+    padding: 0 0.3em 0.28em;
+    background: var(--ink);
+  }
+  .seats {
+    position: relative;
+    display: flex;
+    flex: var(--count) 1 0;
+    gap: 0.28em;
+    min-width: 0;
+  }
+  .seats.is-open {
+    flex-grow: calc(var(--count) * 2.3);
+  }
+  .seats > b {
+    position: absolute;
+    left: 0;
+    top: 0;
+    padding: 0.25em 0.9em 0.05em 0.7em;
+    font-weight: 900;
+    color: var(--ink);
+    background: #fff;
+    transform: skewX(var(--lean));
+    pointer-events: none;
+  }
+  .seats.is-open > b {
+    display: none;
+  }
+  .seat {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    background: var(--sea);
+    transform: skewX(var(--lean));
+    transition: background 0.12s;
+  }
+  .seat img {
+    position: absolute;
+    left: 50%;
+    bottom: 0.3em;
+    width: auto;
+    max-width: none;
+    height: 3.7em;
+    transform: translateX(-50%) skewX(calc(-1 * var(--lean)));
+    transform-origin: 50% 100%;
+    transition: transform 0.16s var(--spring);
+  }
+  .is-open .seat img {
+    bottom: 1.35em;
+    height: 3.5em;
+  }
+  .seat span {
+    position: absolute;
+    inset: auto 0 0;
+    padding: 0.28em 0 0.1em;
+    font-size: 0.95em;
+    font-weight: 800;
+    white-space: nowrap;
+    color: #fff;
+    background: var(--ink);
+    transform: skewX(calc(-1 * var(--lean)));
+  }
+  .seats:not(.is-open) .seat span {
+    display: none;
+  }
+  .seat:hover {
+    background: #57aecb;
+  }
+  .seat:hover img {
+    transform: translateX(-50%) skewX(calc(-1 * var(--lean))) scale(1.12) rotate(-3deg);
+  }
+  .seat:focus-visible {
+    outline-offset: -0.3em;
+  }
+  .seat[aria-checked='true'] {
+    background: var(--letters);
+  }
+  .seat[aria-checked='true'] span {
+    font-weight: 900;
+    color: var(--ink);
+    background: var(--letters);
+  }
+  .seat[aria-checked='true'] img {
+    transform: translateX(-50%) skewX(calc(-1 * var(--lean))) scale(1.1);
+  }
+
+  /* ---------------------------------------------------------------- splash */
+
+  .splash {
+    position: relative;
+  }
+  /* The adjuster's pen, from the control in hand to the part of the car it changes. */
+  .pointer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+  }
+  .pointer[hidden] {
+    display: none;
+  }
+  .pointer path {
+    fill: none;
+    stroke: var(--pen);
+    stroke-width: 0.26em;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .pointer .pointer-paper {
+    stroke: #fff;
+    stroke-width: 0.62em;
+  }
+  .caption {
+    left: 0.9em;
+    top: 0.5em;
+  }
+  .caption p {
+    display: inline;
+    font-weight: 800;
+  }
+  .caption small {
+    margin-left: 0.8em;
+    font-weight: 600;
+  }
+
+  .outlook {
+    position: absolute;
+    left: 0.9em;
+    bottom: 0.8em;
+    width: 15em;
+  }
+  .carnage {
+    z-index: 1;
+    width: 12.4em;
+    height: 6em;
+    margin: 0 0 -1.15em 1.1em;
+  }
+  .carnage strong {
+    font-size: calc(1.7em + 1.5em * var(--now));
+  }
+  .outlook dl {
+    padding: 1.05em 0.7em 0.25em;
+    background: var(--paper);
+    border: 0.16em solid var(--ink);
+    box-shadow: -0.25em 0.3em 0 var(--ink);
+  }
+  .outlook dl > div {
+    display: grid;
+    grid-template-columns: 7.7em 1fr;
+    align-items: center;
+    font-size: 0.95em;
+    font-weight: 700;
+    line-height: 1.32;
+    white-space: nowrap;
+  }
+  .outlook dd {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+  }
+  .outlook b {
+    width: 1.9em;
+    font-weight: 900;
+    text-align: right;
+  }
+  .meter {
+    position: relative;
+    flex: 1;
+    height: 0.62em;
+    background: #fff;
+    border: 0.12em solid var(--ink);
+  }
+  .meter-now {
+    position: absolute;
+    inset: 0;
+    background: var(--green);
+    transform: scaleX(var(--now));
+    transform-origin: 0 0;
+  }
+  .meter-stock {
+    position: absolute;
+    top: -0.28em;
+    bottom: -0.28em;
+    left: calc(var(--stock) * 100%);
+    width: 0.16em;
+    background: var(--ink);
+  }
+
+  /* ---------------------------------------------------------------- where to, and go */
+
+  .go {
+    position: absolute;
+    right: 0.7em;
+    bottom: -0.7em;
+    z-index: 1;
+    display: grid;
+    justify-items: end;
+  }
+  .where-to {
+    position: relative;
+    width: 18em;
+    height: 6.4em;
+  }
+  .ticket {
+    position: absolute;
+    bottom: 0;
+    width: 8.9em;
+    height: 6em;
+    overflow: hidden;
+    text-align: left;
+    background: var(--paper);
+    border: 0.18em solid var(--ink);
+    transition: transform 0.16s var(--spring);
+  }
+  .ticket img {
+    position: absolute;
+    left: 0;
+    top: -1.5em;
+    width: 100%;
+    max-width: none;
+    height: auto;
+  }
+  .ticket > span {
+    position: absolute;
+    inset: auto 0 0;
+    padding: 0.3em 0.5em 0.05em;
+    white-space: nowrap;
+    background: var(--paper);
+    border-top: 0.16em solid var(--ink);
+  }
+  .ticket strong {
+    display: block;
+    font-weight: 900;
+    line-height: 1.05;
+  }
+  .ticket small {
+    font-weight: 600;
+  }
+  /* Clear of its neighbour's corner. */
+  .ticket.is-jump > span {
+    padding-left: 0.9em;
+  }
+  .ticket.is-run {
+    left: 0;
+    transform: rotate(-4deg) scale(0.94);
+  }
+  .ticket.is-jump {
+    right: 0;
+    transform: rotate(4deg) scale(0.94);
+  }
+  /* The one that is not being played waits in the shade. Its words stay as they are. */
+  .ticket::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 2.4em;
+    background: rgb(5 26 22 / 0.5);
+  }
+  .ticket:hover::after,
+  .ticket[aria-checked='true']::after {
+    content: none;
+  }
+  .ticket:focus-visible {
+    z-index: 2;
+  }
+  .ticket[aria-checked='true'] {
+    z-index: 1;
+    box-shadow:
+      0 0 0 0.24em var(--yellow),
+      0 0 0 0.42em var(--ink),
+      -0.4em 0.5em 0 0.2em var(--ink);
+  }
+  .ticket[aria-checked='true'] > span {
+    background: var(--yellow);
+  }
+  .ticket.is-run[aria-checked='true'] {
+    transform: rotate(-2deg) scale(1.04);
+  }
+  .ticket.is-jump[aria-checked='true'] {
+    transform: rotate(2deg) scale(1.04);
+  }
+  .ticket[aria-checked='true']:focus-visible {
+    box-shadow:
+      0 0 0 0.24em #fff,
+      0 0 0 0.6em var(--pen);
+  }
+  .browse {
+    position: absolute;
+    right: 0.4em;
+    top: -1.1em;
+    z-index: 2;
+    padding: 0.35em 0.7em 0.15em;
+    font-weight: 900;
+    color: #fff;
+    background: #66401f;
+    border: 0.16em solid var(--ink);
+    transform: rotate(3deg);
+  }
+  .browse:hover {
+    background: #8a5a2e;
+  }
+  .launch {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    grid-auto-flow: column;
+    place-content: center;
+    align-items: center;
+    gap: 0.6em;
+    width: 17.6em;
+    height: 5.9em;
+    margin-top: 0.1em;
+    transition: transform 0.14s var(--spring);
+  }
+  .launch .shout path {
+    fill: var(--yellow);
+  }
+  .launch strong {
+    position: relative;
+    font-size: 2.4em;
+    font-weight: 900;
+    line-height: 0.9;
+    transform: rotate(-4deg);
+  }
+  .launch kbd {
+    position: relative;
+  }
+  .launch:hover {
+    transform: scale(1.08) rotate(-2deg);
+  }
+  .launch:active {
+    transform: scale(0.94);
+  }
+  .launch:focus-visible {
+    outline-color: var(--ink);
+    outline-offset: -0.4em;
+    box-shadow: none;
+  }
+  .launch:focus-visible .shout path {
+    fill: #fff;
+    stroke: var(--pen);
+    stroke-width: 2.4;
+  }
+
+  /* ---------------------------------------------------------------- choices over the strip */
+
+  .deck {
+    position: relative;
+  }
+  .tab-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 1.4em;
+    height: 2.4em;
+    padding: 0 1em;
+  }
+  .tabs,
+  .picks {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.25em;
+  }
+  .tab {
+    padding: 0.4em 1.1em 0.2em;
+    font-size: 1.15em;
+    font-weight: 900;
+    color: #fff;
+    background: #24697f;
+    border: 0.16em solid var(--ink);
+    border-bottom: 0;
+    transform: skewX(var(--lean));
+  }
+  .tab:hover {
+    background: var(--ink);
+  }
+  .tab[aria-checked='true'] {
+    color: var(--ink);
+    background: var(--yellow);
+  }
+  .tab small:not(:empty) {
+    margin-left: 0.5em;
+    padding: 0.1em 0.45em 0;
+    font-size: 0.85em;
+    color: var(--ink);
+    background: #fff;
+  }
+  .pick {
+    padding: 0.3em 0.7em 0.15em;
+    font-weight: 700;
+    white-space: nowrap;
+    background: var(--paper);
+    border: 0.14em solid var(--ink);
+    border-bottom: 0;
+  }
+  .pick:hover {
+    background: #ffe9a8;
+  }
+  .pick[aria-checked='true'] {
+    color: #fff;
+    background: var(--ink);
+  }
+  .picks > span {
+    padding: 0.3em 0.5em 0.15em;
+    font-weight: 800;
+    white-space: nowrap;
+    color: #fff;
+    background: #24697f;
+    border: 0.14em solid var(--ink);
+    border-bottom: 0;
+  }
+  .tab:focus-visible,
+  .pick:focus-visible {
+    z-index: 1;
+  }
+
+  .note-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 2em;
+    height: 2em;
+    padding: 0 1em;
+    white-space: nowrap;
+    color: #fff;
+    background: var(--ink);
+  }
+  .note-bar b {
+    font-weight: 800;
+    color: var(--yellow);
+  }
+  .note-bar ul {
+    display: flex;
+    gap: 1em;
+    font-size: 0.95em;
+  }
+  .note-bar kbd {
+    margin-right: 0.12em;
+    padding: 0.1em 0.4em 0;
+    color: var(--ink);
+    background: #fff;
+  }
+
+  /* ---------------------------------------------------------------- setup */
+
+  .setup-strip {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    height: 11em;
+  }
+  .panel {
+    position: relative;
+    overflow: hidden;
+    background: var(--sky);
+    transform: skewX(var(--lean));
+    cursor: ew-resize;
+    pointer-events: auto;
+    touch-action: none;
+  }
+  .panel:nth-child(even) {
+    background: var(--sand);
+  }
+  .panel:hover,
+  .panel:focus-within {
+    background: #fff;
+  }
+  .panel::before {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 3.2em;
+    background: var(--paper);
+    border-top: 0.16em solid var(--ink);
+  }
+  .panel > * {
+    position: absolute;
+  }
+  .panel > svg {
+    left: -7%;
+    top: 1.3em;
+    width: 114%;
+    height: 6.5em;
+    transform: skewX(calc(-1 * var(--lean)));
+    pointer-events: none;
+  }
+  .panel > label {
+    left: 0;
+    top: 0;
+    padding: 0.3em 0.9em 0.1em 1.1em;
+    font-weight: 900;
+    color: #fff;
+    background: var(--ink);
+    cursor: inherit;
+  }
+  .panel:hover > label,
+  .panel:focus-within > label {
+    background: var(--pen);
+  }
+  .panel-value {
+    left: 0.8em;
+    bottom: 1.25em;
+    font-weight: 800;
+    white-space: nowrap;
+    transform: skewX(calc(-1 * var(--lean)));
+  }
+  .panel-value strong {
+    font-size: 1.7em;
+    font-weight: 900;
+    line-height: 1;
+  }
+  .panel-value small {
+    margin-left: 0.25em;
+  }
+  .panel.is-changed .panel-value {
+    color: var(--pen);
+  }
+  .undo {
+    right: 0.5em;
+    bottom: 1.72em;
+    font: 400 1.35em / 1 var(--font-pen);
+    color: var(--pen);
+    transform: skewX(calc(-1 * var(--lean)));
+  }
+  .undo:hover {
+    text-decoration: underline;
+  }
+  .panel-rail {
+    left: 0.8em;
+    right: 0.8em;
+    bottom: 0.62em;
+    height: 0.3em;
+    background: var(--ink);
+  }
+  .panel-rail i {
+    position: absolute;
+    top: -0.35em;
+    bottom: -0.35em;
+    left: calc(0.5em + var(--at) * (100% - 1em));
+    width: 0.2em;
+    margin-left: -0.1em;
+    background: var(--ink);
+  }
+  .panel input {
+    inset: auto 0 0;
+    width: 100%;
+    height: 1.65em;
+    margin: 0;
+    padding: 0 0.8em;
+    appearance: none;
+    background: none;
+    outline: 0;
+    box-shadow: none;
+    cursor: pointer;
+  }
+  .panel input::-webkit-slider-thumb {
+    appearance: none;
+    width: 1em;
+    height: 1.5em;
+    background: var(--yellow);
+    border: 0.16em solid var(--ink);
+  }
+  .panel input::-moz-range-thumb {
+    box-sizing: border-box;
+    width: 1em;
+    height: 1.5em;
+    background: var(--yellow);
+    border: 0.16em solid var(--ink);
+    border-radius: 0;
+  }
+  /* The lean cuts the outer corners off. */
+  .panel:first-child label {
+    padding-left: 1.5em;
+  }
+  .panel:first-child .panel-value,
+  .panel:first-child .panel-rail {
+    left: 1.7em;
+  }
+  .panel:first-child input {
+    padding-left: 1.7em;
+  }
+  .panel:last-child .panel-rail {
+    right: 1.4em;
+  }
+  .panel:last-child .undo {
+    right: 1.1em;
+  }
+  .panel:last-child input {
+    padding-right: 1.4em;
+  }
+  .panel:has(input:focus-visible)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border: 0.35em solid var(--pen);
+    box-shadow: inset 0 0 0 0.2em #fff;
+    pointer-events: none;
+  }
+
+  /* ---------------------------------------------------------------- mods */
+
+  .parts-wall {
+    height: 13.4em;
+  }
+  .shelf {
+    position: relative;
+    padding: 1.35em 0.4em 0;
+    background: var(--sky);
+    transform: skewX(calc(var(--lean) * 0.35));
+  }
+  .shelf:nth-child(even) {
+    background: var(--sand);
+  }
+  .shelf:first-child {
+    padding-left: 0.9em;
+  }
+  .shelf:last-child {
+    padding-right: 0.9em;
+  }
+  .shelf h3 {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 1;
+    padding: 0.25em 0.9em 0.05em 1em;
+    font-weight: 900;
+    color: #fff;
+    background: var(--ink);
+  }
+  .shelf > div {
+    display: grid;
+    grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+    height: 100%;
+  }
+  .part {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    min-width: 0;
+    padding-bottom: 0.15em;
+  }
+  .part img {
+    flex: 1;
+    min-height: 0;
+    width: 5.4em;
+    object-fit: contain;
+    object-position: 50% 100%;
+    transition: transform 0.14s var(--spring);
+  }
+  .part span {
+    display: grid;
+    place-items: center;
+    max-width: 6em;
+    min-height: 2.15em;
+    padding-top: 0.15em;
+    font-size: 0.95em;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .part:hover img {
+    transform: scale(1.14) rotate(-4deg);
+  }
+  .part:focus-visible {
+    outline-offset: -0.3em;
+  }
+  .part[aria-checked='true'] {
+    background: var(--yellow);
+    box-shadow: inset 0 0 0 0.16em var(--ink);
+  }
+  .part[aria-checked='true']:focus-visible {
+    box-shadow: 0 0 0 0.42em var(--pen);
+  }
+  .part[aria-checked='true'] span {
+    font-weight: 800;
+  }
+
+  .refusal {
+    grid-template-columns: auto auto 1fr;
+    align-items: center;
+    gap: 3em;
+    height: 13.4em;
+    padding: 0 3em 0 5em;
+    background: var(--sand);
+    border-bottom: 0.3em solid var(--ink);
+  }
+  .refusal[hidden],
+  .parts-wall[hidden] {
+    display: none;
+  }
+  .refusal img {
+    height: 10.6em;
+    transform: rotate(-3deg);
+  }
+  .refusal strong {
+    padding: 0.3em 0.6em 0.1em;
+    font-size: 3.4em;
+    font-weight: 900;
+    line-height: 0.95;
+    color: var(--red);
+    border: 0.14em solid;
+    border-radius: 0.2em;
+    transform: rotate(-4deg);
+  }
+  .refusal p {
+    max-width: 14em;
+    font: 400 2.4em / 1.05 var(--font-pen);
+    color: var(--pen);
+  }
+
+  /* ---------------------------------------------------------------- small windows */
+
+  @media (max-width: 1140px) {
+    /* The dashboard says these again. */
+    .note-bar li:nth-last-child(-n + 2) {
+      display: none;
+    }
+  }
+}

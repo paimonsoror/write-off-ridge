@@ -7,6 +7,7 @@ import type {
   Quat,
   RiderState,
   SurfaceKind,
+  TrailerState,
   Vec3,
   VehicleState,
   WheelState,
@@ -19,6 +20,7 @@ const BODY_FLOATS = 27;
 const DAMAGE_FLOATS = 4 + DAMAGE_ZONES.length;
 const FRAME_FLOATS = 1 + BODY_FLOATS + 4 * WHEEL_FLOATS + DAMAGE_FLOATS;
 const RIDER_FLOATS = 7 * RIDER_PARTS.length;
+const TRAILER_FLOATS = 14 + 2 * WHEEL_FLOATS;
 const SLOW_MOTION = 0.38;
 /** Impacts at least this severe get slow motion around them. */
 const HIGHLIGHT_SEVERITY = 0.45;
@@ -53,6 +55,9 @@ export class ReplayRecorder {
   /** A thrown rider's limbs, one block a frame from the throw on. Seated riders need none: the view poses them. */
   private limbs = new Float32Array(0);
   private thrownFrom = Infinity;
+  /** One block a frame, for vehicles that tow something. */
+  private towed = new Float32Array(0);
+  private hasTrailer = false;
   readonly impacts: TimedImpact[] = [];
   readonly props: TimedProp[] = [];
   readonly lostParts: TimedPart[] = [];
@@ -60,6 +65,7 @@ export class ReplayRecorder {
   reset(): void {
     this.count = 0;
     this.hasRider = false;
+    this.hasTrailer = false;
     this.thrownFrom = Infinity;
     this.impacts.length = 0;
     this.props.length = 0;
@@ -72,6 +78,7 @@ export class ReplayRecorder {
 
   record(time: number, v: VehicleState, damage: DamageState, movedProps: readonly PropState[]): void {
     if (v.rider) this.recordRider(v.rider);
+    if (v.trailer) this.recordTrailer(v.trailer);
     this.frames = withRoom(this.frames, (this.count + 1) * FRAME_FLOATS);
     const f = this.frames;
     let i = this.count++ * FRAME_FLOATS;
@@ -86,13 +93,7 @@ export class ReplayRecorder {
     f[i++] = +v.isUpsideDown;
     f[i++] = v.nitrous01 ?? -1;
     f[i++] = +(v.isBoosting ?? false);
-    for (const w of v.wheels) {
-      i = put3(f, i, w.localPosition);
-      i = put3(f, i, w.contactPoint);
-      for (const n of [w.steerAngle, w.spinAngle, w.compression, w.slip, w.health]) f[i++] = n;
-      f[i++] = +w.isGrounded + 2 * +w.isDetached;
-      f[i++] = SURFACES.indexOf(w.surface);
-    }
+    for (const w of v.wheels) i = putWheel(f, i, w);
     f[i++] = damage.totaledPercent;
     f[i++] = +damage.isWrecked;
     f[i++] = damage.steeringPull;
@@ -102,6 +103,17 @@ export class ReplayRecorder {
     for (const p of movedProps) {
       this.props.push({ time, state: { id: p.id, position: { ...p.position }, rotation: { ...p.rotation } } });
     }
+  }
+
+  private recordTrailer(trailer: TrailerState): void {
+    this.hasTrailer = true;
+    let i = this.count * TRAILER_FLOATS;
+    this.towed = withRoom(this.towed, i + TRAILER_FLOATS);
+    const f = this.towed;
+    i = put4(f, put3(f, i, trailer.position), trailer.rotation);
+    i = put3(f, put3(f, i, trailer.linearVelocity), trailer.angularVelocity);
+    f[i++] = +trailer.isHitched;
+    for (const w of trailer.wheels) i = putWheel(f, i, w);
   }
 
   private recordRider(rider: RiderState): void {
@@ -148,23 +160,28 @@ export class ReplayRecorder {
       else hi = mid;
     }
     const f = this.frames;
-    let a = lo * FRAME_FLOATS;
-    let b = hi * FRAME_FLOATS;
+    const a = lo * FRAME_FLOATS;
+    const b = hi * FRAME_FLOATS;
     const span = f[b]! - f[a]!;
     const t = span > 0 ? Math.min(1, Math.max(0, (time - f[a]!) / span)) : 0;
-    a++;
-    b++;
-    const mix = () => f[a]! + (f[b++]! - f[a++]!) * t;
-    const step = () => (b++, f[a++]!);
-    const mix3 = (v: Vec3) => { v.x = mix(); v.y = mix(); v.z = mix(); };
+    const { mix, step, mix3, mix4, wheel } = between(f, a + 1, b + 1, t);
 
     const { vehicle: v, damage: d } = out;
     v.rider = this.hasRider ? out.rider : undefined;
     if (v.rider) this.sampleRider(lo, hi, t, v.rider);
+    v.trailer = this.hasTrailer ? out.trailer : undefined;
+    if (v.trailer) {
+      const { trailer } = out;
+      const at = between(this.towed, lo * TRAILER_FLOATS, hi * TRAILER_FLOATS, t);
+      at.mix3(trailer.position);
+      at.mix4(trailer.rotation);
+      at.mix3(trailer.linearVelocity);
+      at.mix3(trailer.angularVelocity);
+      trailer.isHitched = at.step() > 0;
+      trailer.wheels.forEach(at.wheel);
+    }
     mix3(v.position);
-    mixQuat(f, a, b, t, v.rotation);
-    a += 4;
-    b += 4;
+    mix4(v.rotation);
     mix3(v.linearVelocity);
     mix3(v.angularVelocity);
     v.forwardSpeed = mix();
@@ -182,19 +199,7 @@ export class ReplayRecorder {
     const gas = step();
     v.nitrous01 = gas < 0 ? undefined : gas;
     v.isBoosting = step() > 0;
-    for (const w of v.wheels) {
-      mix3(w.localPosition);
-      mix3(w.contactPoint);
-      w.steerAngle = mix();
-      w.spinAngle = mix();
-      w.compression = mix();
-      w.slip = mix();
-      w.health = step();
-      const flags = step();
-      w.isGrounded = (flags & 1) > 0;
-      w.isDetached = (flags & 2) > 0;
-      w.surface = SURFACES[step()] ?? 'asphalt';
-    }
+    v.wheels.forEach(wheel);
     d.totaledPercent = step();
     d.isWrecked = step() > 0;
     d.steeringPull = step();
@@ -209,6 +214,8 @@ export interface ReplayState {
   vehicle: VehicleState;
   /** Handed to the vehicle whenever the recording has somebody on it. */
   rider: RiderState;
+  /** Likewise, for a recording of something that tows. */
+  trailer: TrailerState;
   damage: Mutable<DamageState> & { zones: Record<(typeof DAMAGE_ZONES)[number], number> };
 }
 
@@ -220,6 +227,10 @@ export function createReplayState(): ReplayState {
   });
   return {
     rider: { isThrown: false, isSettled: false, parts: RIDER_PARTS.map((): Pose => ({ position: zero(), rotation: { x: 0, y: 0, z: 0, w: 1 } })) },
+    trailer: {
+      position: zero(), rotation: { x: 0, y: 0, z: 0, w: 1 }, linearVelocity: zero(), angularVelocity: zero(),
+      isHitched: true, wheels: [wheel(), wheel()],
+    },
     vehicle: {
       position: zero(), rotation: { x: 0, y: 0, z: 0, w: 1 }, linearVelocity: zero(), angularVelocity: zero(),
       forwardSpeed: 0, speedKmh: 0, gear: 1, rpm01: 0, throttle: 0, brake: 0, steer: 0, handbrake: false,
@@ -316,6 +327,36 @@ function withRoom(f: Float32Array<ArrayBuffer>, length: number): Float32Array<Ar
   const grown = new Float32Array(Math.max(length, f.length * 2, RIDER_FLOATS * 600));
   grown.set(f);
   return grown;
+}
+
+/** Reads one block in step with the next one, blending the two. */
+function between(f: Float32Array, a: number, b: number, t: number) {
+  const mix = (): number => f[a]! + (f[b++]! - f[a++]!) * t;
+  const step = (): number => (b++, f[a++]!);
+  const mix3 = (v: Vec3): void => { v.x = mix(); v.y = mix(); v.z = mix(); };
+  const mix4 = (q: Quat): void => { mixQuat(f, a, b, t, q); a += 4; b += 4; };
+  const wheel = (w: WheelState): void => {
+    mix3(w.localPosition);
+    mix3(w.contactPoint);
+    w.steerAngle = mix();
+    w.spinAngle = mix();
+    w.compression = mix();
+    w.slip = mix();
+    w.health = step();
+    const flags = step();
+    w.isGrounded = (flags & 1) > 0;
+    w.isDetached = (flags & 2) > 0;
+    w.surface = SURFACES[step()] ?? 'asphalt';
+  };
+  return { mix, step, mix3, mix4, wheel };
+}
+
+function putWheel(f: Float32Array, at: number, w: WheelState): number {
+  let i = put3(f, put3(f, at, w.localPosition), w.contactPoint);
+  for (const n of [w.steerAngle, w.spinAngle, w.compression, w.slip, w.health]) f[i++] = n;
+  f[i++] = +w.isGrounded + 2 * +w.isDetached;
+  f[i++] = SURFACES.indexOf(w.surface);
+  return i;
 }
 
 function put3(f: Float32Array, i: number, v: Vec3): number {

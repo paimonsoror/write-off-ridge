@@ -23,6 +23,9 @@ const TRACKSIDE_LATERAL = 7.5;
 const EDGE_LATERAL = 11.5;
 const EDGE_HEIGHT = 2.4;
 
+/** Seconds per radian of a swaying view's swing. */
+const SWAY_S = 3.6;
+
 /** Fraction to move toward a target this frame, independent of frame rate. */
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 
@@ -36,6 +39,8 @@ export interface OrbitOptions {
   height: number;
   /** Radians per second. */
   spin: number;
+  /** Radians to swing to either side instead of going all the way round. */
+  sway?: number;
   /** Starting angle; omit to carry on from the current view. */
   angle?: number;
   /** Shift the subject right by this fraction of the screen width, clear of a side panel. */
@@ -64,7 +69,7 @@ export class CameraRig {
   private tripodFov = 50;
   private readonly cursor: () => number;
   private view: RigView = 'orbit';
-  private orbit: Required<OrbitOptions> = { radius: 7, height: 2, spin: 0.15, angle: 0.7, screenShift: 0, screenLift: 0 };
+  private orbit: Required<OrbitOptions> = { radius: 7, height: 2, spin: 0.15, sway: 0, angle: 0.7, screenShift: 0, screenLift: 0 };
 
   private readonly anchor = new THREE.Vector3();
   private readonly direction = new THREE.Vector3(0, 0, -1);
@@ -83,6 +88,9 @@ export class CameraRig {
   private time = 0;
   private dragX: number | null = null;
   private idleSpin = 1;
+  private swayFor = 0;
+  /** The player has asked their computer for less motion. */
+  private readonly isCalm: boolean;
   private readonly shakeScale: number;
   private readonly abort = new AbortController();
 
@@ -90,7 +98,8 @@ export class CameraRig {
     this.canvas = canvas;
     this.track = track;
     this.cursor = cursor;
-    this.shakeScale = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.15 : 1;
+    this.isCalm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.shakeScale = this.isCalm ? 0.15 : 1;
     const { signal } = this.abort;
     canvas.addEventListener('pointerdown', (e) => {
       if (this.view !== 'orbit') return;
@@ -126,7 +135,9 @@ export class CameraRig {
 
   startOrbit(options: OrbitOptions): void {
     const current = Math.atan2(this.camera.position.x - this.anchor.x, this.camera.position.z - this.anchor.z);
-    this.orbit = { screenShift: 0, screenLift: 0, angle: current, ...options };
+    this.orbit = { screenShift: 0, screenLift: 0, sway: 0, angle: current, ...options };
+    if (this.isCalm) this.orbit.spin = this.orbit.sway = 0;
+    this.swayFor = 0;
     this.idleSpin = 1;
     this.trauma = 0;
     this.enter('orbit');
@@ -201,14 +212,16 @@ export class CameraRig {
     const o = this.orbit;
     this.idleSpin = Math.min(1, this.idleSpin + dt * 0.35);
     if (this.dragX === null) o.angle += o.spin * this.idleSpin * dt;
+    this.swayFor += dt;
+    const angle = o.angle + o.sway * Math.sin(this.swayFor / SWAY_S);
     // From somewhere else on the mountain, cut. From the same car, glide.
     const isCut = this.anchor.distanceToSquared(state.position as THREE.Vector3) > 900;
     if (isCut) this.anchor.copy(state.position as THREE.Vector3);
     else this.anchor.lerp(state.position as THREE.Vector3, ease(8, dt));
     this.goal.set(
-      this.anchor.x + Math.sin(o.angle) * o.radius,
+      this.anchor.x + Math.sin(angle) * o.radius,
       this.anchor.y + o.height,
-      this.anchor.z + Math.cos(o.angle) * o.radius,
+      this.anchor.z + Math.cos(angle) * o.radius,
     );
     this.goal.y = Math.max(this.goal.y, this.groundHeight(this.goal) + 0.55);
     this.camera.position.lerp(this.goal, isCut ? 1 : ease(5, dt));

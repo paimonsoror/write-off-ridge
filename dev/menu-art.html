@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Menu art studio</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html, body { margin: 0; background: #7fb4de; }
+      #gl { position: absolute; left: -9999px; }
+      #out { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--cell, 200px), 1fr)); gap: 6px; font: 12px sans-serif; }
+      #out figure { margin: 0; text-align: center; }
+      #out canvas { display: block; width: 100%; height: auto; }
+    </style>
+  </head>
+  <body>
+    <div id="gl"></div>
+    <div id="out"></div>
+    <script type="module" src="./menu-art.ts"></script>
+  </body>
+</html>

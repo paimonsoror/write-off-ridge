@@ -1,0 +1,151 @@
+/* The wall of travel posters, over the garage. */
+.wo-ui .board {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  grid-template: repeat(2, minmax(0, 1fr)) / repeat(var(--columns), minmax(0, 1fr));
+  gap: 1em;
+  padding: 1em;
+  background: var(--ink);
+  pointer-events: auto;
+
+  header {
+    grid-column: span var(--spare);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: 0.6em 0.4em 0.4em;
+    color: #fff;
+  }
+  h2 {
+    font-size: 3.1em;
+    font-weight: 900;
+    line-height: 0.98;
+    letter-spacing: -0.01em;
+    transform: skewX(-6deg);
+    transform-origin: 0 0;
+  }
+  header p {
+    font: 400 1.9em / 1 var(--font-pen);
+    color: var(--yellow);
+  }
+  .board-back {
+    padding: 0.5em 0.9em 0.3em;
+    font-size: 1.1em;
+    font-weight: 900;
+    color: var(--ink);
+    background: var(--yellow);
+  }
+  .board-back:hover {
+    background: #fff;
+  }
+  .board-back kbd {
+    margin-left: 0.6em;
+  }
+
+  .poster {
+    position: relative;
+    display: flex;
+    flex-direction: column-reverse;
+    min-width: 0;
+    overflow: hidden;
+    text-align: left;
+    background: var(--paper);
+    outline: 0.22em solid var(--paper);
+    transition: transform 0.18s var(--spring);
+  }
+  .poster img {
+    flex: 1;
+    width: 100%;
+    max-width: none;
+    min-height: 0;
+    object-fit: cover;
+    transition: transform 0.3s ease-out;
+  }
+  .poster-name {
+    position: relative;
+    z-index: 1;
+    padding: 0.55em 0.6em 0.3em;
+    color: #fff;
+    background: var(--ink);
+  }
+  .poster-name strong {
+    display: block;
+    font-size: 1.54em;
+    font-weight: 900;
+    line-height: 1;
+    letter-spacing: -0.01em;
+    transform: skewX(-6deg);
+    transform-origin: 0 100%;
+  }
+  .poster-name span {
+    font-weight: 700;
+  }
+  .poster-brief {
+    position: absolute;
+    left: 0.6em;
+    right: 0.6em;
+    bottom: 4.6em;
+    z-index: 1;
+    padding: 0.45em 0.6em 0.25em;
+    font-weight: 700;
+    line-height: 1.15;
+    background: var(--paper);
+    border: 0.16em solid var(--ink);
+    opacity: 0;
+    transform: translateY(0.6em);
+    transition:
+      opacity 0.12s,
+      transform 0.16s;
+  }
+  .poster-best,
+  .poster-stamp {
+    position: absolute;
+    left: 0.4em;
+    top: 0.4em;
+    font-style: normal;
+  }
+  .poster-best {
+    padding: 0.15em 0.5em 0;
+    font: 400 1.5em / 1.05 var(--font-pen);
+    color: var(--pen);
+    background: var(--paper);
+    border: 0.1em solid var(--ink);
+    transform: rotate(-3deg);
+  }
+  .poster-stamp {
+    padding: 0.22em 0.4em 0.02em;
+    font-size: 1.2em;
+    font-weight: 900;
+    color: #fff;
+    background: var(--green);
+    border: 0.14em solid #fff;
+    outline: 0.12em solid var(--ink);
+    transform: rotate(-5deg);
+  }
+  .poster:hover,
+  .poster:focus-visible {
+    z-index: 1;
+    transform: scale(1.06) rotate(-1.2deg);
+  }
+  .poster:is(:hover, :focus-visible) .poster-brief {
+    opacity: 1;
+    transform: none;
+  }
+  .poster:is(:hover, :focus-visible) img {
+    transform: scale(1.05);
+  }
+  .poster[aria-pressed='true'] {
+    outline: 0.4em solid var(--yellow);
+  }
+  .poster[aria-pressed='true'] .poster-name {
+    color: var(--ink);
+    background: var(--yellow);
+  }
+  .poster:focus-visible {
+    outline: 0.4em solid #fff;
+    box-shadow: 0 0 0 0.75em var(--pen);
+  }
+}

@@ -1,6 +1,5 @@
-/* Survival mode: the fork in the road, the board of stages, the jump dashboard and its claim. */
+/* Survival mode: the jump dashboard and its claim. */
 .wo-ui {
-  .picture-slot,
   .picture-frame {
     display: block;
     height: 100%;
@@ -17,185 +16,6 @@
     width: 100%;
     height: 100%;
     overflow: visible;
-  }
-
-  /* ---------------------------------------------------------------- where to */
-
-  .destinations {
-    grid-area: 1 / 2;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 33em));
-    justify-content: center;
-    gap: 0.9em;
-    padding: 1.7em 1em 0;
-  }
-  .destination-slot {
-    position: relative;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .destination {
-    position: relative;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.35em;
-    padding: 0.75em 0.85em 0.6em;
-    line-height: 1.15;
-    text-align: left;
-    strong {
-      font-size: 1.5em;
-      font-weight: 900;
-      line-height: 1.05;
-    }
-    .picture-frame {
-      aspect-ratio: 300 / 62;
-      height: auto;
-      border-radius: 0.2em;
-    }
-  }
-  .destination[aria-pressed='true'] {
-    outline-color: var(--color-warn);
-    outline-width: 0.24em;
-  }
-  .destination:not([aria-pressed='true']):hover {
-    filter: brightness(1.12);
-  }
-  .destination:focus-visible {
-    outline: 0.28em solid #fff;
-    outline-offset: 0.1em;
-  }
-  .destination-line {
-    display: flex;
-    justify-content: space-between;
-    gap: 0.8em;
-    font-weight: 600;
-    white-space: nowrap;
-    b {
-      font-weight: 800;
-    }
-    > :first-child {
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-  }
-  /* The tab a highway sign wears for its exit number. */
-  .this-launch {
-    position: absolute;
-    right: 0.9em;
-    bottom: calc(100% - 0.32em);
-    padding: 0.42em 0.7em 0.3em;
-    font-size: 0.93em;
-    font-weight: 900;
-    line-height: 1;
-    color: #000;
-    background: var(--color-warn);
-    border: 0.14em solid #000;
-    border-radius: 0.4em 0.4em 0 0;
-    visibility: hidden;
-  }
-  .destination[aria-pressed='true'] .this-launch {
-    visibility: visible;
-  }
-  .browse {
-    position: absolute;
-    top: 0.65em;
-    right: 0.75em;
-    padding: 0.42em 0.7em 0.26em;
-    font-size: 0.95em;
-  }
-
-  /* ---------------------------------------------------------------- the board */
-
-  .stage-board {
-    container-type: inline-size;
-    grid-area: 1 / 2 / 4 / 3;
-    z-index: 1;
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
-    gap: 0.5em;
-    padding: 0.7em 1em 0 0;
-    overflow-y: auto;
-    scrollbar-width: thin;
-  }
-  .stage-board-head {
-    display: flex;
-    align-items: center;
-    gap: 0.9em;
-    h2 {
-      font-size: 1.9em;
-      font-weight: 900;
-      letter-spacing: -0.02em;
-      line-height: 1;
-      white-space: nowrap;
-    }
-    p {
-      flex: 1;
-      line-height: 1.15;
-      text-wrap: balance;
-    }
-    .act {
-      flex: none;
-    }
-  }
-  .stage-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: repeat(4, minmax(min-content, 1fr));
-    gap: 0.5em;
-  }
-  .stage-card {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(3em, 1fr) auto;
-    gap: 0.28em;
-    min-height: 0;
-    padding: 0.5em 0.6em 0.4em;
-    line-height: 1.15;
-    text-align: left;
-    background: #fff;
-    transition: background-color 90ms;
-  }
-  .stage-card:hover {
-    background: #fff3c9;
-  }
-  .stage-card[aria-pressed='true'] {
-    color: #fff;
-    background: var(--color-scenic);
-    outline: 0.14em solid #fff;
-    outline-offset: -0.3em;
-    border-radius: 0.5em;
-  }
-  .stage-card:focus-visible {
-    outline: 0.22em solid var(--color-pen);
-    outline-offset: 0;
-  }
-  .stage-card-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.6em;
-    font-weight: 600;
-    white-space: nowrap;
-    strong {
-      font-size: 1.2em;
-      font-weight: 900;
-    }
-  }
-  .stage-brief {
-    font-size: 0.93em;
-    text-wrap: pretty;
-  }
-  .pen-best {
-    font: 400 1.3em/0.8 var(--font-pen);
-    color: var(--color-pen);
-  }
-  .stage-card[aria-pressed='true'] .pen-best {
-    color: #fff;
-  }
-  @container (max-width: 48em) {
-    .is-roomy {
-      display: none;
-    }
   }
 
   /* ---------------------------------------------------------------- the jump */
@@ -400,33 +220,9 @@
     font-size: 1.12em;
   }
 
-  @media (max-width: 600px) {
-    .stage-grid {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: none;
-      grid-auto-rows: minmax(9em, auto);
-      overflow-y: auto;
-    }
-  }
   @media (max-width: 900px) {
     .stage-sign {
       top: 4.1em;
-    }
-    .destinations {
-      grid-area: 1 / 1;
-      padding: 1.5em 0.5em 0;
-      gap: 0.5em;
-      .picture-frame {
-        display: none;
-      }
-    }
-    .browse {
-      top: auto;
-      bottom: 0.6em;
-    }
-    .stage-board {
-      grid-area: 1 / 1 / 5 / 2;
-      padding: 0.8em 1em;
     }
   }
 }

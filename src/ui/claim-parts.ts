@@ -1,5 +1,5 @@
 import type { VehicleSpec } from '../shared/vehicle-catalog.ts';
-import { honourSeal } from './car-art.ts';
+import { honourSeal } from './emblems.ts';
 import { h } from './dom.ts';
 import type { Grade } from './grade.ts';
 

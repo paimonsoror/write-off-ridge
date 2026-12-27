@@ -1,374 +1,327 @@
 import { AIR_CONTROLS } from '../shared/contract.ts';
-import type { AirControl, ScreenArea, StageChoice, TunableKey, TunableLimit, UiCallbacks, VehicleConfig, VehicleModelId } from '../shared/contract.ts';
-import { isRide, limitsOf, LINEUP, specOf, stockConfig } from '../shared/vehicle-catalog.ts';
-import { matchBuild } from './builds.ts';
-import { createDestinations, DOWNHILL_NAME, findStage } from './destinations.ts';
-import { h, LiveText, releaseAfterClick } from './dom.ts';
-import { createModsPage } from './mods-page.ts';
+import type { AirControl, CarArea, ModSlot, StageChoice, TunableKey, UiCallbacks, VehicleConfig, VehicleModelId } from '../shared/contract.ts';
+import { isRide, LINEUP, specOf, stockConfig } from '../shared/vehicle-catalog.ts';
+import type { VehicleSpec } from '../shared/vehicle-catalog.ts';
+import { BUILDS, matchBuild, withPart } from './builds.ts';
+import type { Build } from './builds.ts';
+import { choices, shout, words } from './comic.ts';
+import { h, LiveText, svg } from './dom.ts';
+import { createPartsWall } from './parts-wall.ts';
+import { letterColor } from './pictures.ts';
+import { createRoster } from './roster.ts';
+import { createSetupStrip } from './setup-strip.ts';
 import { createStageBoard } from './stage-board.ts';
-import {
-  AIR_MODES,
-  direction,
-  effectNote,
-  estimateHandling,
-  HANDLING_LABELS,
-  matchPreset,
-  presetConfig,
-  PRESETS,
-  TUNABLE_KEYS,
-  TUNABLES,
-} from './tuning.ts';
+import { createTickets } from './tickets.ts';
+import { AIR_MODES, effectNote, estimateHandling, HANDLING_LABELS, matchPreset, presetConfig, PRESETS, TUNABLES } from './tuning.ts';
 import type { HandlingId, PresetId } from './tuning.ts';
-import { CARS, createVehiclePicker, RIDES } from './vehicle-picker.ts';
 
 export interface Garage {
   readonly root: HTMLElement;
   show(config: VehicleConfig, stages: StageChoice): void;
   /** Open on the stages the next time the garage is shown. */
   startOnStages(): void;
-  carArea(): ScreenArea;
+  carArea(): CarArea;
 }
 
-interface SliderRow {
-  readonly root: HTMLElement;
-  update(value: number, stock: number, limit: TunableLimit): void;
-}
+type Page = 'setup' | 'mods';
 
-const fraction = ({ min, max }: TunableLimit, value: number) => (value - min) / (max - min);
-
-function placeBar(el: HTMLElement, now: number, stock: number): void {
-  el.style.setProperty('--now', now.toFixed(4));
-  el.style.setProperty('--stock', stock.toFixed(4));
-  el.style.setProperty('--from', Math.min(now, stock).toFixed(4));
-  el.style.setProperty('--span', Math.abs(now - stock).toFixed(4));
-}
-
-function createSlider(key: TunableKey, onInput: (value: number) => void): SliderRow {
-  const { label, unit, format } = TUNABLES[key];
-  const id = `tune-${key}`;
-  const value = new LiveText();
-  const stockValue = new LiveText();
-  const note = new LiveText();
-  const input = h('input', { type: 'range', id, 'aria-describedby': `${id}-note` });
-  const track = h('div', { class: 'slider' }, h('i', { class: 'slider-change' }), h('i', { class: 'slider-stock' }), input);
-  const wasStock = h('span', { class: 'was-stock' }, 'stock ', stockValue.node);
-  const root = h(
-    'div',
-    { class: 'tunable' },
-    h('label', { for: id }, label),
-    wasStock,
-    h('output', { for: id, class: 'entry' }, value.node, h('small', {}, unit)),
-    track,
-    h('p', { id: `${id}-note`, class: 'note' }, note.node),
-  );
-  input.addEventListener('input', () => onInput(input.valueAsNumber));
-  let range: TunableLimit | null = null;
-  return {
-    root,
-    update(current, stock, limit) {
-      if (limit !== range) {
-        range = limit;
-        Object.assign(input, { min: String(limit.min), max: String(limit.max), step: String(limit.step) });
-      }
-      if (input.valueAsNumber !== current) input.value = String(current);
-      const text = format(current);
-      input.setAttribute('aria-valuetext', `${text} ${unit}, stock ${format(stock)}`);
-      value.set(text);
-      stockValue.set(format(stock));
-      note.set(effectNote(key, current, stock));
-      root.classList.toggle('is-changed', direction(key, current, stock) !== 0);
-      placeBar(track, fraction(limit, current), fraction(limit, stock));
-    },
-  };
-}
-
-/** Keys first, then what they do. `isExtra` hints also appear on the HUD's own buttons. */
-interface KeyHint {
-  keys: readonly string[];
-  action: string;
-  isExtra?: boolean;
-  /** Only shown while there is something for the key to do. */
-  needsBottle?: boolean;
-}
-
-const ROAD_KEYS: readonly KeyHint[] = [
-  { keys: ['W', 'A', 'S', 'D'], action: 'or arrows to drive' },
-  { keys: ['Space'], action: 'Handbrake' },
-  { keys: ['C'], action: 'Camera' },
-  { keys: ['F'], action: 'Nitrous', needsBottle: true },
-  { keys: ['R'], action: 'Restart', isExtra: true },
-  { keys: ['M'], action: 'Mute', isExtra: true },
-];
-
-const AIR_KEYS: Readonly<Record<AirControl, { lead: string; hints: readonly KeyHint[] }>> = {
-  assist: {
-    lead: 'In the air, hold',
-    hints: [
-      { keys: ['Space'], action: 'and press' },
-      { keys: ['A', 'D'], action: 'to roll' },
-      { keys: ['W', 'S'], action: 'to flip' },
-    ],
-  },
-  manual: {
-    lead: 'In the air,',
-    hints: [
-      { keys: ['A', 'D'], action: 'roll' },
-      { keys: ['W', 'S'], action: 'flip' },
-      { keys: ['Space'], action: 'full speed' },
-    ],
-  },
-  off: { lead: 'In the air, the keys do nothing.', hints: [] },
+/** What each control changes on the car, in fractions of the body: right, up, back. The pen circles it. */
+type Spot = readonly [x: number, y: number, z: number];
+const SPOTS: Readonly<Record<TunableKey | ModSlot, Spot>> = {
+  massKg: [0, 0.4, -0.6],
+  suspensionStiffness: [-1, -0.5, -0.62],
+  suspensionDamping: [-1, -0.5, 0.62],
+  tireGrip: [-1.05, -0.8, -0.62],
+  chassisDurability: [-0.6, 0.9, 0.1],
+  downforce: [0, 0.5, 0.95],
+  rideHeight: [-1, -1, 0],
+  crashBounce: [-0.3, -0.3, -1],
+  tires: [-1.05, -0.8, 0.62],
+  suspension: [-1, -0.7, -0.62],
+  aero: [0, 0.6, 0.95],
+  body: [-0.4, -0.7, -1],
+  exhaust: [-0.6, -0.7, 1],
+  nitrous: [0, 1, 0.5],
 };
 
-const keyHint = ({ keys, action, isExtra }: KeyHint) =>
-  h('li', { class: isExtra ? 'is-extra' : undefined }, ...keys.map((key) => h('kbd', {}, key)), h('span', {}, action));
-
-interface AirChoice {
-  readonly root: HTMLElement;
-  update(mode: AirControl): void;
+function driveLayout({ frontDriveShare }: VehicleSpec): string {
+  if (frontDriveShare === 0) return 'rear-wheel drive';
+  return frontDriveShare === 1 ? 'front-wheel drive' : 'all-wheel drive';
 }
 
-function createAirChoice(onPick: (mode: AirControl) => void): AirChoice {
-  const inputs = new Map<AirControl, HTMLInputElement>();
-  const note = new LiveText();
-  const options = AIR_CONTROLS.map((mode) => {
-    const input = h('input', { type: 'radio', name: 'air-control', value: mode, 'aria-describedby': 'air-note' });
-    input.addEventListener('change', () => onPick(mode));
-    inputs.set(mode, input);
-    return h('label', {}, input, AIR_MODES[mode].label);
-  });
+/** Keys first, then what they do. */
+const keyHint = (action: string, ...keys: string[]): HTMLElement => h('li', {}, ...keys.map((key) => h('kbd', {}, key)), ` ${action}`);
+
+/** The line about the car that is picked, then what it says on its papers. */
+function createCaption() {
+  const blurb = new LiveText();
+  const papers = new LiveText();
   return {
-    root: h(
-      'fieldset',
-      { class: 'air-choice' },
-      h('legend', {}, 'In the air'),
-      h('div', { class: 'air-options' }, ...options),
-      h('p', { id: 'air-note', class: 'note' }, note.node),
-    ),
-    update(mode) {
-      inputs.get(mode)!.checked = true;
-      note.set(AIR_MODES[mode].note);
+    root: h('div', { class: 'caption' }, h('p', {}, blurb.node), h('small', {}, papers.node)),
+    update(modelId: VehicleModelId) {
+      const spec = specOf(modelId);
+      blurb.set(spec.blurb);
+      const extra = isRide(modelId) ? [] : [driveLayout(spec)];
+      papers.set([spec.style, `${spec.enginePowerKw} kW`, `${spec.topSpeedKmh} km/h`, ...extra].join(', '));
     },
   };
 }
 
+/** What the adjuster expects of this setup. Carnage gets the shout. */
+function createOutlook() {
+  const score = new LiveText();
+  const carnage = h('div', { class: 'burst carnage' }, shout(13, 0.68), h('span', {}, HANDLING_LABELS.carnage), h('strong', {}, score.node));
+  const rows = (Object.keys(HANDLING_LABELS) as HandlingId[])
+    .filter((id) => id !== 'carnage')
+    .map((id) => {
+      const figure = new LiveText();
+      const meter = h('span', { class: 'meter' }, h('i', { class: 'meter-now' }), h('i', { class: 'meter-stock' }));
+      return { id, figure, meter, root: h('div', {}, h('dt', {}, HANDLING_LABELS[id]), h('dd', {}, meter, h('b', {}, figure.node))) };
+    });
+  return {
+    root: h('section', { class: 'outlook', 'aria-label': 'Estimated handling' }, carnage, h('dl', {}, ...rows.map(({ root }) => root))),
+    update(config: VehicleConfig) {
+      const now = estimateHandling(config);
+      const stock = estimateHandling(specOf(config.modelId).stock);
+      score.set((now.carnage * 10).toFixed(1));
+      carnage.style.setProperty('--now', now.carnage.toFixed(3));
+      for (const { id, figure, meter } of rows) {
+        figure.set((now[id] * 10).toFixed(1));
+        meter.style.setProperty('--now', now[id].toFixed(3));
+        meter.style.setProperty('--stock', stock[id].toFixed(3));
+      }
+    },
+  };
+}
+
+/** The garage as a splash page: the car in front of its own name, and under it the strip where it is changed. */
 export function createGarage(callbacks: UiCallbacks): Garage {
-  let config: VehicleConfig = stockConfig(LINEUP[0]);
+  let config: VehicleConfig = stockConfig(LINEUP[0]!);
+  let page: Page = 'setup';
   /** Edits made to each car this session, so browsing the line-up doesn't throw a setup away. */
   const drafts = new Map<VehicleModelId, VehicleConfig>();
-
-  const change = (next: VehicleConfig) => {
+  const change = (next: VehicleConfig): void => {
     config = next;
     render();
     callbacks.onConfigChange({ ...config });
   };
 
-  // ---- inspection sheet
-  const presetButtons = new Map<PresetId, HTMLButtonElement>();
-  for (const { id, label } of PRESETS) {
-    const button = h('button', { type: 'button', class: 'tick', 'aria-pressed': 'false' }, h('i', { class: 'tick-box' }), label);
-    button.addEventListener('click', (event) => {
-      change({ ...presetConfig(id, config.modelId), airControl: config.airControl, mods: config.mods });
-      releaseAfterClick(event);
-    });
-    presetButtons.set(id, button);
-  }
-  const customText = new LiveText();
-  const custom = h('span', { class: 'tick is-static' }, h('i', { class: 'tick-box' }), customText.node);
-  /** Ticked when no preset, or no ready-made build, matches the page that is open. */
-  const showCustom = (): void => {
-    const isMods = setupPage.hidden;
-    customText.set(isMods ? 'Custom build' : 'Custom setup');
-    custom.classList.toggle('is-ticked', (isMods ? matchBuild(config.mods) : matchPreset(config)) === null);
+  // ---- the pen
+  let pointed: { at: TunableKey | ModSlot; from: HTMLElement } | null = null;
+  /** The setting the note is about: the one in hand, or the last one that was. */
+  let topic: TunableKey | null = null;
+  let isDrawing = false;
+  const line = [svg('path', { class: 'pointer-paper' }), svg('path')];
+  const pen = svg('svg', { class: 'pointer', 'aria-hidden': 'true' }, ...line);
+  const draw = (): void => {
+    isDrawing = pointed !== null && root.isConnected && board.root.hidden !== false;
+    pen.toggleAttribute('hidden', !isDrawing);
+    if (!isDrawing) return;
+    const { x, y } = callbacks.locateOnCar(SPOTS[pointed!.at]);
+    const [tx, ty] = [x * root.clientWidth, y * root.clientHeight];
+    const box = pointed!.from.getBoundingClientRect();
+    const [fx, fy] = [box.left + box.width / 2, note.getBoundingClientRect().top];
+    const r = root.clientWidth / 90;
+    const side = Math.sign(tx - fx) || 1;
+    const n = (value: number): string => value.toFixed(1);
+    const d =
+      `M${n(fx)} ${n(fy)}Q${n(fx + (tx - fx) * 0.12)} ${n(ty + (fy - ty) * 0.35)} ${n(tx - side * r * 0.75)} ${n(ty + r * 0.75)}` +
+      `a${n(r)} ${n(r * 0.86)} -12 1 1 ${side * 3} 3`;
+    for (const path of line) path.setAttribute('d', d);
+    requestAnimationFrame(draw);
+  };
+  const point = (at: TunableKey | ModSlot | null, from: HTMLElement | null): void => {
+    pointed = at && from ? { at, from } : null;
+    if (pointed && !isDrawing) draw();
   };
 
-  const sliders = new Map<TunableKey, SliderRow>();
-  for (const key of TUNABLE_KEYS) {
-    sliders.set(key, createSlider(key, (value) => change({ ...config, [key]: value })));
-  }
-
-  const airChoice = createAirChoice((airControl) => change({ ...config, airControl }));
-
-  const meters = new Map<HandlingId, { bar: HTMLElement; score: LiveText }>();
-  const meterRows = (Object.keys(HANDLING_LABELS) as HandlingId[]).map((id) => {
-    const bar = h('i', { class: 'meter-bar' }, h('i', { class: 'meter-fill' }), h('i', { class: 'meter-stock' }));
-    const score = new LiveText();
-    meters.set(id, { bar, score });
-    return h('div', { class: 'meter' }, h('dt', {}, HANDLING_LABELS[id]), h('dd', {}, bar, h('span', {}, score.node)));
+  // ---- the car
+  const roster = createRoster((modelId) => {
+    if (modelId === config.modelId) return;
+    drafts.set(config.modelId, config);
+    topic = null;
+    change({ ...(drafts.get(modelId) ?? stockConfig(modelId)), airControl: config.airControl });
+    announce();
   });
-
-  // ---- the sheet's two pages
-  const modsPage = createModsPage((mods) => change({ ...config, mods }));
-  const setupPage = h(
-    'div',
-    { class: 'setup-page' },
-    h('div', { class: 'ticks', role: 'group', 'aria-label': 'Setup presets' }, ...presetButtons.values()),
-    h('div', { class: 'tunables' }, ...[...sliders.values()].map((row) => row.root)),
-    airChoice.root,
-  );
-  const fittedCount = new LiveText();
-  const pages = [
-    { root: setupPage, tab: h('button', { type: 'button' }, 'Setup') },
-    { root: modsPage.root, tab: h('button', { type: 'button' }, 'Mods', h('span', { class: 'pen-count' }, fittedCount.node)) },
-  ];
-  const openPage = (page: (typeof pages)[number]): void => {
-    for (const { root, tab } of pages) {
-      root.hidden = root !== page.root;
-      tab.setAttribute('aria-pressed', String(root === page.root));
-    }
-    showCustom();
-  };
-  for (const page of pages) {
-    page.tab.addEventListener('click', (event) => {
-      openPage(page);
-      releaseAfterClick(event);
-    });
-  }
-  openPage(pages[0]!);
-
-  const sheet = h(
-    'section',
-    { class: 'paper sheet', 'aria-label': 'Car setup' },
-    h(
-      'header',
-      { class: 'sheet-head' },
-      h('h1', {}, 'Write-Off Ridge'),
-      h('div', { class: 'pages', role: 'group', 'aria-label': 'Sheet page' }, ...pages.map(({ tab }) => tab)),
-      h('p', {}, 'Pre-run inspection sheet'),
-      custom,
-    ),
-    ...pages.map(({ root }) => root),
-    h('div', { class: 'handling' }, h('h2', {}, 'Estimated handling'), h('dl', {}, ...meterRows)),
-  );
+  const caption = createCaption();
+  const outlook = createOutlook();
 
   // ---- where to
   let stages: StageChoice = { selected: null, records: {}, downhill: { lengthMeters: 0, bestMeters: null, bestTotaled: null } };
-  /** Kept while the downhill run is selected, so going back to the jumps finds the same one. */
-  let lastStage: string | null = null;
   let isStartingOnStages = false;
-
-  const goTo = (selected: string | null) => {
+  const goTo = (selected: string | null): void => {
     const isNew = selected !== stages.selected;
     stages = { ...stages, selected };
-    if (selected) lastStage = selected;
-    showDestination();
+    tickets.show(stages);
     if (isNew) callbacks.onStageChange(selected);
+  };
+  const cover = (isCovered: boolean): void => {
+    for (const covered of [roster.root, splash, deck]) covered.inert = isCovered;
+  };
+  /** Keyboard users return to the button they came from. After a mouse click Enter should launch instead. */
+  let isByKeyboard = false;
+  const openBoard = (): void => {
+    isByKeyboard = tickets.browse.matches(':focus-visible');
+    cover(true);
+    board.open(stages);
+  };
+  const closeBoard = (): void => {
+    board.close();
+    cover(false);
   };
   const board = createStageBoard(
     (id) => {
       goTo(id);
       closeBoard();
-      // Enter picked the stage, so Enter again should launch.
+      // Enter picked the place, so Enter again should launch.
       launch.focus({ preventScroll: true });
     },
     () => {
       closeBoard();
-      opener?.focus({ preventScroll: true });
+      if (isByKeyboard) tickets.browse.focus({ preventScroll: true });
     },
   );
-  /** Keyboard users return to the button they came from. After a mouse click Enter should launch instead. */
-  let opener: HTMLElement | null = null;
-  const openBoard = () => {
-    opener = root.querySelector<HTMLElement>('button:focus-visible');
-    for (const covered of [destinations.root, picker.root]) covered.inert = true;
-    board.open({ ...stages, selected: stages.selected ?? lastStage });
-  };
-  const closeBoard = () => {
-    board.close();
-    for (const covered of [destinations.root, picker.root]) covered.inert = false;
-  };
-  const destinations = createDestinations({
-    onDownhill: () => goTo(null),
-    // Nobody can choose a jump before having seen the choice.
-    onStage: () => (lastStage ? goTo(lastStage) : openBoard()),
-    onBrowse: () => openBoard(),
-  });
-
-  // ---- car picker, keys, launch
-  const picker = createVehiclePicker<VehicleModelId>([CARS, RIDES], (modelId) => {
-    if (modelId === config.modelId) return;
-    drafts.set(config.modelId, config);
-    change({ ...(drafts.get(modelId) ?? stockConfig(modelId)), airControl: config.airControl });
-  });
-  const destinationName = new LiveText();
-  const launch = h(
-    'button',
-    { type: 'button', class: 'act act-primary launch' },
-    h('span', { class: 'launch-text' }, h('b', {}, 'Launch'), h('span', {}, destinationName.node)),
-    h('kbd', {}, 'Enter'),
-  );
+  const tickets = createTickets(goTo, openBoard);
+  const launch = h('button', { type: 'button', class: 'launch' }, shout(15, 0.78), h('strong', {}, 'Launch!'), h('kbd', {}, 'Enter'));
   launch.addEventListener('click', () => callbacks.onLaunch({ ...config }));
 
-  function showDestination(): void {
-    destinations.show({ ...stages });
-    destinationName.set(findStage(stages.selected)?.name ?? DOWNHILL_NAME);
-  }
+  const splash = h('div', { class: 'splash' }, caption.root, outlook.root, h('div', { class: 'go' }, tickets.root, launch));
 
-  const roadKeys = ROAD_KEYS.map((hint) => ({ hint, item: keyHint(hint) }));
-  const airKeys = h('ul', { class: 'keys', 'aria-label': 'Controls in the air' });
-  let shownAirKeys: AirControl | null = null;
+  // ---- the row of choices above the strip
+  const fitted = new LiveText();
+  const tabs = words<Page>('tab', [{ id: 'setup', label: 'Setup' }, { id: 'mods', label: 'Mods' }]);
+  tabs[1]!.el.append(h('small', {}, fitted.node));
+  const pages = choices(h('div', { class: 'tabs' }, ...tabs.map(({ el }) => el)), 'Page', tabs, (id) => {
+    page = id;
+    point(null, null);
+    render();
+    announce();
+  });
+  const row = <Id>(label: string, items: readonly { id: Id; label: string }[], onPick: (id: Id) => void, lead?: string) => {
+    const picks = words('pick', items);
+    return choices(h('div', { class: 'picks' }, ...(lead ? [h('span', {}, lead)] : []), ...picks.map(({ el }) => el)), label, picks, onPick);
+  };
+  const presets = row<PresetId>('Setup presets', PRESETS, (id) => change({ ...presetConfig(id, config.modelId), airControl: config.airControl, mods: config.mods }));
+  const builds = row<Build>('Complete builds', BUILDS.map((build) => ({ id: build, label: build.label })), ({ mods }) => change({ ...config, mods }));
+  const air = row<AirControl>('In the air', AIR_CONTROLS.map((id) => ({ id, label: AIR_MODES[id].label })), (airControl) => {
+    topic = null;
+    change({ ...config, airControl });
+  }, 'In the air');
 
-  const dock = h('section', { class: 'paper dock', 'aria-label': 'Choose a car' }, picker.root);
-  const foot = h(
-    'section',
-    { class: 'paper dock-foot', 'aria-label': 'Launch' },
-    h('div', { class: 'key-lines' }, h('ul', { class: 'keys', 'aria-label': 'Controls' }, ...roadKeys.map(({ item }) => item)), airKeys),
-    launch,
+  // ---- the strip
+  const lead = new LiveText();
+  const text = new LiveText();
+  const say = (about: string, what: string): void => {
+    lead.set(`${about}. `);
+    text.set(what);
+  };
+  const setup = createSetupStrip({
+    onInput(key, value) {
+      topic = key;
+      change({ ...config, [key]: value });
+    },
+    onPoint(key, from) {
+      if (key) topic = key;
+      point(key, from);
+      describe();
+    },
+  });
+  const parts = createPartsWall({ onFit: (slot, id) => change({ ...config, mods: withPart(config.mods, slot, id) }), onPoint: point, onHint: say });
+  const bottleKey = keyHint('nitrous', 'F');
+  const note = h(
+    'div',
+    { class: 'note-bar' },
+    h('p', { role: 'status' }, h('b', {}, lead.node), text.node),
+    h('ul', { 'aria-label': 'Controls' }, keyHint('drive', 'W', 'A', 'S', 'D'), keyHint('handbrake, tricks', 'Space'), bottleKey, keyHint('camera', 'C'), keyHint('restart', 'R'), keyHint('mute', 'M')),
   );
+  const deck = h('div', { class: 'deck' }, h('div', { class: 'tab-row' }, pages.root, presets.root, builds.root, air.root), note, setup.root, parts.root);
+
+  /** The note over the strip. While a part is being looked at, the parts wall writes it. */
+  function describe(): void {
+    const { modelId, airControl } = config;
+    if (page === 'setup') {
+      if (topic) say(TUNABLES[topic].label, effectNote(topic, config[topic], specOf(modelId).stock[topic]));
+      else say('In the air', AIR_MODES[airControl].note);
+    } else if (isRide(modelId)) say('Form 27B', 'Request to modify a vehicle with fewer than four doors.');
+    else if (!pointed) say('Mods', 'Pick a part and the car wears it straight away.');
+  }
 
   function render(): void {
-    const spec = specOf(config.modelId);
-    const limits = limitsOf(config.modelId);
-    picker.set(config.modelId);
-    const active = matchPreset(config);
-    for (const [id, button] of presetButtons) button.setAttribute('aria-pressed', String(id === active));
-    showCustom();
-    for (const [key, slider] of sliders) slider.update(config[key], spec.stock[key], limits[key]);
+    const { modelId, mods = {} } = config;
+    const isMods = page === 'mods';
+    roster.set(modelId);
+    caption.update(modelId);
+    outlook.update(config);
 
-    const mods = config.mods ?? {};
-    modsPage.update(mods, !isRide(config.modelId));
-    const count = Object.keys(mods).length;
-    fittedCount.set(count > 0 ? String(count) : '');
-    for (const { hint, item } of roadKeys) if (hint.needsBottle) item.hidden = mods.nitrous === undefined;
-
-    airChoice.update(config.airControl);
-    if (config.airControl !== shownAirKeys) {
-      shownAirKeys = config.airControl;
-      const { lead, hints } = AIR_KEYS[config.airControl];
-      airKeys.replaceChildren(h('li', {}, lead), ...hints.map(keyHint));
-    }
-
-    const now = estimateHandling(config);
-    const stock = estimateHandling(spec.stock);
-    for (const [id, { bar, score }] of meters) {
-      placeBar(bar, now[id], stock[id]);
-      score.set((now[id] * 10).toFixed(1));
-    }
+    setup.root.hidden = presets.root.hidden = air.root.hidden = isMods;
+    parts.root.hidden = !isMods;
+    builds.root.hidden = !isMods || isRide(modelId);
+    pages.mark(page);
+    presets.mark(matchPreset(config));
+    builds.mark(matchBuild(mods));
+    air.mark(config.airControl);
+    fitted.set(String(Object.keys(mods).length || ''));
+    bottleKey.hidden = mods.nitrous === undefined;
+    if (isMods) parts.update(config);
+    else setup.update(config);
+    describe();
   }
 
-  const root = h('div', { class: 'screen garage' }, sheet, destinations.root, dock, board.root, foot);
+  /** Where the page leaves the car alone, as fractions of the screen. Only measured when the layout has changed. */
+  let measured = { key: '', top: 0, bottom: 1, em: 0.02 };
+  function span(): typeof measured {
+    const key = `${innerWidth} ${innerHeight} ${page} ${isRide(config.modelId)}`;
+    if (key !== measured.key && root.isConnected) {
+      const height = root.offsetHeight;
+      measured = { key, top: splash.offsetTop / height, bottom: deck.offsetTop / height, em: parseFloat(getComputedStyle(root).fontSize) / height };
+    }
+    return measured;
+  }
+
+  /** Puts the name of the car up behind it. */
+  function announce(): void {
+    if (!root.isConnected) return;
+    const { top, bottom, em } = span();
+    callbacks.onHeadline({
+      text: specOf(config.modelId).name.toUpperCase(),
+      color: letterColor(config.modelId),
+      area: { left: 0.012, right: 0.988, top: top + em * 2.3, bottom: Math.min(top + em * 11.8, top + (bottom - top) * 0.52) },
+    });
+  }
+
+  const root = h('div', { class: 'screen comic garage' }, roster.root, pen, splash, deck, board.root);
+  new ResizeObserver(announce).observe(root);
+
   return {
     root,
     show(next, choice) {
       config = { ...next };
       stages = choice;
-      if (choice.selected) lastStage = choice.selected;
+      topic = null;
+      pointed = null;
       render();
-      showDestination();
+      tickets.show(stages);
       closeBoard();
       if (isStartingOnStages) openBoard();
       isStartingOnStages = false;
+      announce();
     },
     startOnStages() {
       isStartingOnStages = true;
     },
     carArea() {
-      const all = root.getBoundingClientRect();
-      const left = sheet.getBoundingClientRect().right / all.width;
-      // Stacked on narrow screens: the car has the page to itself.
-      if (!(left < 0.9)) return { left: 0, top: 0, right: 1, bottom: 1 };
-      const top = destinations.root.getBoundingClientRect().bottom / all.height;
-      return { left, top, right: 1, bottom: dock.getBoundingClientRect().top / all.height };
+      const { top, bottom } = span();
+      const room = bottom - top;
+      // Riders sit well above the middle of their machine.
+      if (isRide(config.modelId)) return { left: 0.18, right: 0.8, top: top + room * 0.42, bottom: top + room * 0.97, distance: 8.8, height: 1 };
+      const { halfExtents } = specOf(config.modelId);
+      const { tires, suspension, aero, nitrous } = config.mods ?? {};
+      const load = Math.max(aero === 'picnic_table' ? 0.7 : 0, aero === 'track_wing' ? 0.4 : 0, nitrous ? 0.3 : 0);
+      const metres = config.rideHeight + halfExtents.y * 2 + (suspension === 'stilts' ? 0.5 : 0) + (tires === 'balloons' ? 0.35 : 0) + load;
+      // Long ones already stand further back, which makes them less tall as well.
+      const tall = metres / Math.max(1, (halfExtents.z * 2) / 5.4);
+      const raise = Math.min(0.36, Math.max(0, tall - 1.6) * 0.2);
+      return { left: 0.18, right: 0.8, top: top + room * (0.22 + raise), bottom, distance: 9.4 * Math.max(0.74, tall / 2.8), height: 1 };
     },
   };
 }

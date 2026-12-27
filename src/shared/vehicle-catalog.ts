@@ -1,5 +1,6 @@
 import { AIR_CONTROLS, CONFIG_LIMITS } from './contract.ts';
 import type { CarModelId, RideModelId, TunableKey, TunableLimit, VehicleConfig, VehicleModelId, Vec3 } from './contract.ts';
+import { FLEET_CATALOG } from './fleet-catalog.ts';
 import { RIDE_CATALOG, RIDE_ORDER } from './ride-catalog.ts';
 
 /**
@@ -9,7 +10,11 @@ import { RIDE_CATALOG, RIDE_ORDER } from './ride-catalog.ts';
  */
 export interface VehicleSpec {
   modelId: VehicleModelId;
+  /** Garage tab. */
+  group: VehicleGroupId;
   name: string;
+  /** What to call it in a sentence. Missing means "car". */
+  noun?: string;
   /** Body style, shown under the name. */
   style: string;
   blurb: string;
@@ -19,8 +24,10 @@ export interface VehicleSpec {
   beltline: number;
   wheelRadius: number;
   wheelWidth: number;
-  /** Distance between front and rear axles. Wheels sit at z = -/+ wheelbase / 2. */
+  /** Distance between front and rear axles. Wheels sit at z = axleOffset -/+ wheelbase / 2. */
   wheelbase: number;
+  /** How far the middle of the wheelbase is behind the middle of the body. Missing means 0. */
+  axleOffset?: number;
   /** Distance between left and right wheel centres. Wheels sit at x = -/+ trackWidth / 2. */
   trackWidth: number;
   /** Centre of mass relative to the chassis-box centre, metres. */
@@ -32,12 +39,34 @@ export interface VehicleSpec {
   frontDriveShare: number;
   /** Default paint, sRGB hex. */
   paint: number;
+  trailer?: TrailerSpec;
+  /** Slider ranges that differ from `CONFIG_LIMITS`. */
+  limits?: Readonly<Partial<Record<TunableKey, readonly [min: number, max: number]>>>;
   stock: VehicleConfig;
 }
+
+/** A box on wheels behind a tractor. `massKg` in the config is the two together. */
+export interface TrailerSpec {
+  halfExtents: Vec3;
+  /** Where they couple: on the tractor in chassis space, on the trailer in its own. */
+  hitch: Vec3;
+  pin: Vec3;
+  /** Middle of its axles, trailer space. */
+  axleZ: number;
+  wheelRadius: number;
+  wheelWidth: number;
+  trackWidth: number;
+  centerOfMass: Vec3;
+  /** The tractor's part of `massKg`. The rest is trailer and cargo. */
+  tractorKg: number;
+}
+
+export type VehicleGroupId = 'cars' | 'heavies' | 'rides';
 
 export const VEHICLE_CATALOG: Readonly<Record<CarModelId, VehicleSpec>> = {
   '86_coupe': {
     modelId: '86_coupe',
+    group: 'cars',
     name: 'Kestrel 1600',
     style: '80s boxy coupe',
     blurb: 'Light, honest and easy to place. Folds like a lawn chair.',
@@ -68,6 +97,7 @@ export const VEHICLE_CATALOG: Readonly<Record<CarModelId, VehicleSpec>> = {
   },
   v12_wedge: {
     modelId: 'v12_wedge',
+    group: 'cars',
     name: 'Stiletto V12',
     style: '70s wedge supercar',
     blurb: 'Knee-high and very fast. The nose finds every bump first.',
@@ -98,6 +128,7 @@ export const VEHICLE_CATALOG: Readonly<Record<CarModelId, VehicleSpec>> = {
   },
   muscle_gt: {
     modelId: 'muscle_gt',
+    group: 'cars',
     name: 'Bulwark 427',
     style: 'Heavy muscle car',
     blurb: 'All torque and front bumper. Shrugs off hits, argues with corners.',
@@ -128,6 +159,7 @@ export const VEHICLE_CATALOG: Readonly<Record<CarModelId, VehicleSpec>> = {
   },
   hyper_halo: {
     modelId: 'hyper_halo',
+    group: 'cars',
     name: 'Halo RS-1',
     style: 'Modern hypercar',
     blurb: 'Glued down and absurdly quick. One wrong ramp costs a fortune.',
@@ -158,6 +190,7 @@ export const VEHICLE_CATALOG: Readonly<Record<CarModelId, VehicleSpec>> = {
   },
   baja_hauler: {
     modelId: 'baja_hauler',
+    group: 'cars',
     name: 'Dune Hauler',
     style: 'Long-travel desert truck',
     blurb: 'Built to land. Leans like a ferry and stops like one too.',
@@ -188,6 +221,7 @@ export const VEHICLE_CATALOG: Readonly<Record<CarModelId, VehicleSpec>> = {
   },
   micro_van: {
     modelId: 'micro_van',
+    group: 'cars',
     name: 'Breadbox 660',
     style: 'Micro delivery van',
     blurb: 'Tall, narrow and slow to start. You are the crumple zone.',
@@ -235,10 +269,12 @@ export const isRide = (modelId: string): modelId is RideModelId => Object.hasOwn
 /** For ids that come from storage or an address bar. */
 export const isVehicle = (id: unknown): id is VehicleModelId => (LINEUP as readonly unknown[]).includes(id);
 
-export const specOf = (modelId: VehicleModelId): VehicleSpec => (isRide(modelId) ? RIDE_CATALOG[modelId] : VEHICLE_CATALOG[modelId]);
+const ALL = { ...VEHICLE_CATALOG, ...FLEET_CATALOG, ...RIDE_CATALOG } as unknown as Readonly<Record<string, VehicleSpec>>;
+
+export const specOf = (modelId: VehicleModelId): VehicleSpec => ALL[modelId]!;
 
 /** What to call it in a sentence. */
-export const nounOf = (modelId: VehicleModelId): string => (isRide(modelId) ? RIDE_CATALOG[modelId].noun : 'car');
+export const nounOf = (modelId: VehicleModelId): string => specOf(modelId).noun ?? 'car';
 
 export const stockConfig = (modelId: VehicleModelId): VehicleConfig => ({ ...specOf(modelId).stock });
 
@@ -246,20 +282,26 @@ const TUNABLE_KEYS = Object.keys(CONFIG_LIMITS) as TunableKey[];
 /** A bike's sliders cover a fraction of a car's range, so they move in smaller steps. */
 const RIDE_STEPS: Readonly<Partial<Record<TunableKey, number>>> = { massKg: 5, suspensionStiffness: 0.5, suspensionDamping: 0.1, downforce: 2 };
 
-const rideLimits = new Map(
-  RIDE_ORDER.map((id) => {
-    const { limits } = RIDE_CATALOG[id];
+/** Nobody weighs a bus to the nearest ten kilos. */
+const HEAVY_MASS = { from: 5000, step: 50 };
+
+function stepFor(modelId: string, key: TunableKey, max: number): number {
+  const { step } = CONFIG_LIMITS[key];
+  if (isRide(modelId)) return RIDE_STEPS[key] ?? step;
+  return key === 'massKg' && max > HEAVY_MASS.from ? HEAVY_MASS.step : step;
+}
+
+const limitsById = new Map(
+  Object.values(ALL).map(({ modelId, limits }) => {
     const own = TUNABLE_KEYS.map((key) => {
-      const { min, max, step } = CONFIG_LIMITS[key];
-      const [low, high] = limits[key] ?? [min, max];
-      return [key, { min: low, max: high, step: RIDE_STEPS[key] ?? step }] as const;
+      const [min, max] = limits?.[key] ?? [CONFIG_LIMITS[key].min, CONFIG_LIMITS[key].max];
+      return [key, { min, max, step: stepFor(modelId, key, max) }] as const;
     });
-    return [id, Object.fromEntries(own) as Record<TunableKey, TunableLimit>];
+    return [modelId as string, Object.fromEntries(own) as Record<TunableKey, TunableLimit>];
   }),
 );
 
-export const limitsOf = (modelId: VehicleModelId): Readonly<Record<TunableKey, TunableLimit>> =>
-  isRide(modelId) ? rideLimits.get(modelId)! : CONFIG_LIMITS;
+export const limitsOf = (modelId: VehicleModelId): Readonly<Record<TunableKey, TunableLimit>> => limitsById.get(modelId)!;
 
 /** Inside the vehicle's own slider ranges, with factory values for anything unreadable. */
 export function clampConfig(config: VehicleConfig): VehicleConfig {

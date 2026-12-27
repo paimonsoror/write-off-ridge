@@ -1,6 +1,8 @@
-import type { EngineSound, ImpactEvent, VehicleState } from '../shared/contract.ts';
+import type { EngineSound, ImpactEvent, VehicleState, WeatherSound } from '../shared/contract.ts';
+import { Chime } from './chime.ts';
 import { EngineVoice } from './engine-voice.ts';
 import { SoundKit } from './sound-kit.ts';
+import { WeatherVoice } from './weather-voice.ts';
 
 const MASTER_LEVEL = 0.55;
 /** Loudest peak the final stage can still round off instead of chopping. */
@@ -16,11 +18,15 @@ export class GameAudio {
   private cabin!: BiquadFilterNode;
   private kit!: SoundKit;
   private voice!: EngineVoice;
+  private chime!: Chime;
+  private weatherVoice!: WeatherVoice;
+  private weather: WeatherSound | null = null;
   private engine: EngineSound;
   private boostGain!: GainNode;
   private windGain!: GainNode;
   private windFilter!: BiquadFilterNode;
   private tyreGain!: GainNode;
+  private crunchGain!: GainNode;
 
   private isMuted: boolean;
   private isInside = false;
@@ -67,12 +73,21 @@ export class GameAudio {
     this.cabin.connect(this.master);
 
     this.voice = new EngineVoice(kit, this.cabin, this.engine);
+    this.chime = new Chime(kit, this.cabin);
     this.boostGain = kit.gain(0, this.cabin);
     kit.noiseLoop('bandpass', 2400, 0.7, this.boostGain);
     this.windGain = kit.gain(0, this.cabin);
     this.windFilter = kit.noiseLoop('lowpass', 500, 0.5, this.windGain);
     this.tyreGain = kit.gain(0, this.cabin);
     kit.noiseLoop('bandpass', 1500, 7, this.tyreGain);
+    this.crunchGain = kit.gain(0, this.cabin);
+    // Snow packs down in grains, so the hiss of it is chopped up by slower noise.
+    const grains = kit.gain(0.25, this.crunchGain);
+    kit.noiseLoop('bandpass', 1700, 0.7, grains);
+    const chop = kit.gain(5, grains.gain);
+    kit.noiseLoop('bandpass', 45, 0.8, chop);
+    this.weatherVoice = new WeatherVoice(kit, this.cabin, this.master);
+    this.weatherVoice.set(this.weather);
     this.setInside(this.isInside);
   }
 
@@ -82,17 +97,31 @@ export class GameAudio {
     if (this.ctx) this.voice.set(sound);
   }
 
+  /** Another course, with its own weather; null for a fine day. */
+  setWeather(weather: WeatherSound | null): void {
+    this.weather = weather;
+    if (this.ctx) this.weatherVoice.set(weather);
+  }
+
+  /** Lightning, so many metres away. The sound takes its time. */
+  thunder(distance: number): void {
+    if (this.ctx) this.weatherVoice.thunder(distance);
+  }
+
   /** Muffle the outside world when the camera is in the driver's seat. */
   setInside(isInside: boolean): void {
     this.isInside = isInside;
     if (this.ctx) this.cabin.frequency.setTargetAtTime(isInside ? CABIN_HZ : this.kit.openHz, this.ctx.currentTime, 0.05);
   }
 
-  update(state: VehicleState, isRunning: boolean): void {
+  /** `wear`: 0 for a sound vehicle, 1 for a write-off, null when nobody should be playing tunes. */
+  update(state: VehicleState, isRunning: boolean, wear: number | null = 0): void {
     const ctx = this.ctx;
     if (!ctx) return;
     const t = ctx.currentTime;
     this.voice.update(state, isRunning);
+    // It outlives the engine. Of course it does.
+    if (this.engine.hasChime && wear !== null) this.chime.update(wear);
     this.boostGain.gain.setTargetAtTime(state.isBoosting ? 0.3 : 0, t, state.isBoosting ? 0.03 : 0.12);
 
     const speed = Math.min(1, Math.abs(state.speedKmh) / 260);
@@ -102,7 +131,11 @@ export class GameAudio {
     let slip = 0;
     for (const w of state.wheels) if (w.isGrounded && w.surface !== 'grass') slip = Math.max(slip, w.slip);
     const squeal = Math.min(1, Math.max(0, slip - 0.55) * 1.6) * Math.min(1, Math.abs(state.speedKmh) / 40);
-    this.tyreGain.gain.setTargetAtTime(squeal * 0.3, t, 0.05);
+    const hush = this.weather?.hush ?? 0;
+    this.tyreGain.gain.setTargetAtTime(squeal * 0.3 * (1 - hush), t, 0.05);
+    const rolling = state.isAirborne ? 0 : Math.min(1, Math.abs(state.speedKmh) / 90) * (0.5 + Math.min(1, slip) * 0.5);
+    this.crunchGain.gain.setTargetAtTime(hush * rolling * 0.4, t, 0.05);
+    this.weatherVoice.update(Math.abs(state.speedKmh) / 3.6);
   }
 
   impact(event: ImpactEvent): void {
@@ -154,7 +187,9 @@ export class GameAudio {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     this.voice.silence(t);
-    for (const g of [this.boostGain, this.windGain, this.tyreGain]) {
+    this.chime.rewind();
+    this.weatherVoice.silence(t);
+    for (const g of [this.boostGain, this.windGain, this.tyreGain, this.crunchGain]) {
       g.gain.setTargetAtTime(0, t, 0.15);
     }
   }

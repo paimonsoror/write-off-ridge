@@ -42,6 +42,11 @@ export type CarModelId =
 /** Machines with somebody on top. */
 export type RideModelId = 'sport_bike' | 'dirt_bike' | 'quad' | 'moped' | 'kick_scooter' | 'tricycle';
 
+/** Big ones. They become `CarModelId`s once every table that lists cars has an entry for them. */
+export type FleetModelId =
+  | 'family_suv' | 'crew_cab' | 'semi' | 'school_bus'
+  | 'motorhome' | 'stretch_limo' | 'fire_engine' | 'ice_cream_truck';
+
 export type VehicleModelId = CarModelId | RideModelId;
 
 /**
@@ -63,7 +68,7 @@ export const MOD_SLOTS: readonly ModSlot[] = ['tires', 'suspension', 'aero', 'bo
 export type ModLoadout = Partial<Record<ModSlot, string>>;
 
 /** What a lifted throttle sets off in the pipes. */
-export type Overrun = 'none' | 'pops' | 'gunfire' | 'bangs' | 'hiss';
+export type Overrun = 'none' | 'pops' | 'gunfire' | 'bangs' | 'hiss' | 'brake';
 
 /** The pipes: what makes one exhaust recognisable with your eyes closed, on any engine. */
 export interface ExhaustVoice {
@@ -108,6 +113,10 @@ export interface EngineSound {
   crackle: number;
   /** 0 - 1. Turbo or supercharger whistle that climbs with rpm. */
   whine: number;
+  /** Something loose that clatters along over bumps. `hz`: a low ladder or high teacups. */
+  rattle?: { amount: number; hz: number };
+  /** Plays a tune from the roof, which goes sour as the vehicle falls apart. */
+  hasChime?: boolean;
   voice: ExhaustVoice;
 }
 
@@ -127,7 +136,8 @@ export interface NitrousSpec {
 export interface ModPartSpec {
   /** Unique on the car, e.g. "front_splitter". */
   id: string;
-  slot: ModSlot;
+  /** A fixture came with the vehicle: roof boxes, ladders, a giant cone. */
+  slot: ModSlot | 'fixture';
   /** Box around the piece, in chassis space. */
   position: Vec3;
   halfExtents: Vec3;
@@ -251,6 +261,8 @@ export interface ImpactEvent {
   /** Contact point in chassis space. */
   localPoint: Vec3;
   surface: SurfaceKind;
+  /** The trailer took the hit: `localPoint` is in its space and `zone` is a side of it. The points count as `rear`. */
+  body?: 'trailer';
 }
 
 // ---------------------------------------------------------------- physics
@@ -306,6 +318,18 @@ export interface RiderState {
   parts: readonly Pose[];
 }
 
+/** Something towed, with a mind of its own. Its space is centred on its box, with the front at -Z. */
+export interface TrailerState {
+  position: Vec3;
+  rotation: Quat;
+  linearVelocity: Vec3;
+  angularVelocity: Vec3;
+  /** False once the hitch has let go. It carries on down the mountain by itself. */
+  isHitched: boolean;
+  /** Left and right, in trailer space. Each stands for every wheel on its side. */
+  wheels: readonly [WheelState, WheelState];
+}
+
 export interface VehicleState {
   /** Chassis-centre pose, interpolated for rendering. */
   position: Vec3;
@@ -338,6 +362,8 @@ export interface VehicleState {
   wheels: readonly [WheelState, WheelState, WheelState, WheelState];
   /** Absent in cars. */
   rider?: RiderState;
+  /** Only for vehicles that tow one. */
+  trailer?: TrailerState;
 }
 
 export interface PropState {
@@ -421,7 +447,7 @@ export interface TrackFrame {
 
 /** Flat description of a hazard, for the test driver and balance tools. */
 export interface ObstacleInfo {
-  kind: 'speed_bump' | 'washboard' | 'ramp' | 'gap' | 'pillar' | 'barrier' | 'drop' | 'narrows' | 'prop';
+  kind: 'speed_bump' | 'washboard' | 'ramp' | 'gap' | 'pillar' | 'barrier' | 'drop' | 'narrows' | 'prop' | 'ice' | 'water' | 'drift';
   /** Metres along the centreline to the obstacle's start. */
   distance: number;
   length: number;
@@ -432,7 +458,40 @@ export interface ObstacleInfo {
   isSolid: boolean;
 }
 
+/**
+ * What the weather has done to a course. Asked about every wheel 120 times a second, so keep the
+ * functions cheap and free of allocation.
+ */
+export interface RoadConditions {
+  /** Grip left, as a share of dry: 1 is dry, 0.1 sheet ice. `speed` in m/s, as deep water only floats a fast tire. */
+  gripAt(surface: SurfaceKind, position: Vec3, speed: number): number;
+  /** Extra rolling drag as a share of the load on the wheel: 0 is dry, 0.15 deep snow. */
+  dragAt(surface: SurfaceKind, position: Vec3): number;
+  /** World velocity of the air, m/s. Pushes on everything, most of all on what is off the ground. */
+  readonly wind: Vec3;
+  /**
+   * Called before every physics step, for weather that moves: gusts, slides, things coming down the
+   * mountain. `car` is the chassis centre; `throwProp` wakes a prop and gives it a velocity.
+   */
+  advance?(dtSeconds: number, car: Vec3, throwProp: (id: number, velocity: Vec3) => void): void;
+  /** Called on every respawn, so each run gets the same weather. */
+  reset?(): void;
+  /** How hard it is blowing right now, 0 between gusts to 1 at the height of one. */
+  readonly gust01?: number;
+}
+
+/** What the weather on a course sounds like. All 0 - 1. */
+export interface WeatherSound {
+  /** 0.3 patters, 1 drowns out a small engine. */
+  rain: number;
+  wind: number;
+  /** How far snow or water quiets the tires: 0 squeals like dry asphalt, 1 only crunches. */
+  hush: number;
+}
+
 export interface TrackLayout {
+  /** Absent in fine weather. */
+  conditions?: RoadConditions;
   lengthMeters: number;
   /** Drivable asphalt width, edge to edge. */
   roadWidth: number;
@@ -607,6 +666,8 @@ export interface RunSummary {
   previousBestStuntPoints: number | null;
   /** True when there is a stunt or crash to watch again. */
   canReplay: boolean;
+  /** Photographs of the best moments, in the order they happened. */
+  evidence?: readonly import('../look/evidence.ts').Evidence[];
   /** Only in survival mode, where these are the results that count. */
   stage?: { report: StageReport; previousBest: StageRecord | null };
 }
@@ -628,6 +689,13 @@ export interface UiCallbacks {
   onLaunch(config: VehicleConfig): void;
   /** Choose where the next launch goes: a survival stage, or null for the downhill run. */
   onStageChange(stageId: string | null): void;
+  /** Words to stand behind the car in the garage, or null for none. */
+  onHeadline(headline: Headline | null): void;
+  /**
+   * Where a point on the car is on the screen, as fractions from the top left. `spot` is in fractions
+   * of the body's half size: x right, y up, z back. Cheap enough to call every frame.
+   */
+  locateOnCar(spot: readonly [x: number, y: number, z: number]): { x: number; y: number };
   /** Restart the run with the same config. */
   onRestart(): void;
   /** End the run now and show the summary. */
@@ -651,10 +719,26 @@ export interface ScreenArea {
   bottom: number;
 }
 
+/** Words in letters the size of a billboard, standing behind the car. */
+export interface Headline {
+  text: string;
+  color: string;
+  /** Where on the screen. The letters fill it. */
+  area: ScreenArea;
+}
+
+/** The part of the screen left for the car, and where to look at it from. */
+export interface CarArea extends ScreenArea {
+  /** Metres away, for a car; the game stands closer to small things and further from big ones. */
+  distance?: number;
+  /** Metres above the car. */
+  height?: number;
+}
+
 export interface GameUi {
   showGarage(config: VehicleConfig, stages: StageChoice): void;
-  /** What the open garage leaves clear for the car. Measures the page, so not for every frame. */
-  carArea(): ScreenArea;
+  /** What the open garage or claim leaves clear for the car. Measures the page, so not for every frame. */
+  carArea(): CarArea;
   /** With a stage, the dashboard is about the jump; otherwise about the way down. */
   showHud(zones: readonly TrackZone[], trackLengthMeters: number, stage?: StageLayout): void;
   /** Called every frame while racing; must not allocate heavily or force layout. */

@@ -17,6 +17,7 @@ export interface RideSpec extends VehicleSpec {
 export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
   sport_bike: {
     modelId: 'sport_bike',
+    group: 'rides',
     name: 'Switchblade 900',
     noun: 'bike',
     style: 'Sport motorcycle',
@@ -40,6 +41,7 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
   },
   dirt_bike: {
     modelId: 'dirt_bike',
+    group: 'rides',
     name: 'Mudskipper 450',
     noun: 'bike',
     style: 'Dirt bike',
@@ -63,6 +65,7 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
   },
   quad: {
     modelId: 'quad',
+    group: 'rides',
     name: 'Bullfrog 700',
     noun: 'quad',
     style: 'Quad',
@@ -86,6 +89,7 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
   },
   moped: {
     modelId: 'moped',
+    group: 'rides',
     name: 'Biscotto 125',
     noun: 'moped',
     style: 'Step-through scooter',
@@ -109,6 +113,7 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
   },
   kick_scooter: {
     modelId: 'kick_scooter',
+    group: 'rides',
     name: 'Last Mile E1',
     noun: 'scooter',
     style: 'Stand-up electric scooter',
@@ -132,6 +137,7 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
   },
   tricycle: {
     modelId: 'tricycle',
+    group: 'rides',
     name: 'Trundle',
     noun: 'tricycle',
     style: 'Adult tricycle',

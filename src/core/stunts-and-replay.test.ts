@@ -202,3 +202,36 @@ describe('replay of a rider', () => {
     assert.equal(out.vehicle.rider, undefined);
   });
 });
+
+describe('replay of something in tow', () => {
+  const recorder = new ReplayRecorder();
+  const { vehicle, trailer } = createReplayState();
+  vehicle.trailer = trailer;
+  for (let i = 0; i <= 1200; i++) {
+    const time = i * DT;
+    trailer.position.z = -time * 20;
+    trailer.isHitched = time < 6;
+    trailer.wheels[1].spinAngle = -time * 40;
+    trailer.wheels[1].isDetached = time >= 8;
+    recorder.record(time, vehicle, damage, []);
+  }
+
+  it('follows the trailer, hitched or not, wheels and all', () => {
+    const out = createReplayState();
+    recorder.sample(5.004, out);
+    assert.equal(out.vehicle.trailer, out.trailer);
+    assert.ok(Math.abs(out.trailer.position.z + 5.004 * 20) < 0.01);
+    assert.ok(Math.abs(out.trailer.wheels[1].spinAngle + 5.004 * 40) < 0.02);
+    assert.deepEqual([out.trailer.isHitched, out.trailer.wheels[1].isDetached], [true, false]);
+    recorder.sample(9, out);
+    assert.deepEqual([out.trailer.isHitched, out.trailer.wheels[0].isDetached, out.trailer.wheels[1].isDetached], [false, false, true]);
+  });
+
+  it('forgets it for the next vehicle', () => {
+    recorder.reset();
+    recorder.record(0, createReplayState().vehicle, damage, []);
+    const out = createReplayState();
+    recorder.sample(0, out);
+    assert.equal(out.vehicle.trailer, undefined);
+  });
+});

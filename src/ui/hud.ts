@@ -1,7 +1,7 @@
 import { VOLATILE_GAS } from '../mods/index.ts';
 import type { CameraMode, HudFrame, StageLayout, TrackZone, UiCallbacks } from '../shared/contract.ts';
 import { shownTenths } from './breakdown.ts';
-import { createZoneSign } from './car-art.ts';
+import { createZoneSign } from './emblems.ts';
 import { createCameraControl, keyButton } from './controls.ts';
 import { animate, h, LiveText, svg } from './dom.ts';
 import { group, metres } from './format.ts';

@@ -40,6 +40,8 @@ export class EngineVoice {
   private readonly whine: BiquadFilterNode;
   private readonly whineGain: GainNode;
 
+  private readonly lastTravel = [0, 0, 0, 0];
+  private nextRattle = 0;
   private lastThrottle = 0;
   private overrunUntil = 0;
   private nextShot = 0;
@@ -132,14 +134,16 @@ export class EngineVoice {
     this.engineRate = (cycleHz * SAMPLES_PER_CYCLE) / this.kit.ctx.sampleRate;
     this.engine!.playbackRate.setTargetAtTime(this.engineRate, t, e.flywheel);
     this.sub.frequency.setTargetAtTime((cycleHz * e.firing.length) / 2, t, 0.03);
-    this.lope.frequency.setTargetAtTime(cycleHz * 0.5, t, 0.05);
+    // An engine brake lets each stroke out through an open valve: flat, hard and loud.
+    const braking = voice.overrun === 'brake' && load < 0.1 && revs > 0.2 ? e.crackle * Math.min(1, (revs - 0.2) * 3) : 0;
+    this.lope.frequency.setTargetAtTime(cycleHz * (braking > 0 ? 1.5 : 0.5), t, 0.05);
 
     // A screaming V12 needs a wider pipe than a lazy V8 to be heard at all.
     const width = Math.sqrt((e.firing.length * e.redlineRpm) / TUNED_ON);
-    const muffled = voice.openHz * width * (0.75 + e.rasp * 0.5) * (0.3 + load * 0.4 + revs * 0.3);
+    const muffled = voice.openHz * width * (0.75 + e.rasp * 0.5) * (0.3 + load * 0.4 + revs * 0.3) * (1 + braking);
     this.muffler.frequency.setTargetAtTime(Math.min(this.kit.openHz, muffled), t, 0.04);
-    this.level.gain.setTargetAtTime(isRunning ? e.loudness * (0.17 + load * 0.22 + revs * 0.1) : 0, t, 0.06);
-    this.lopeGain.gain.setTargetAtTime(e.burble * 0.55 * (1 - revs) ** 2 + voice.lope * 0.55, t, 0.05);
+    this.level.gain.setTargetAtTime(isRunning ? e.loudness * (0.17 + load * 0.22 + revs * 0.1 + braking * 0.2) : 0, t, 0.06);
+    this.lopeGain.gain.setTargetAtTime(e.burble * 0.55 * (1 - revs) ** 2 + voice.lope * 0.55 + braking * 0.45, t, 0.05);
     this.subGain.gain.setTargetAtTime(voice.sub * 0.7, t, 0.05);
     const breath = voice.breath * (0.25 + load * 0.75) * (0.4 + revs * 0.6);
     this.breathGain.gain.setTargetAtTime(breath * 0.5, t, 0.04);
@@ -147,6 +151,7 @@ export class EngineVoice {
     this.whine.frequency.setTargetAtTime(1500 + revs * 4500, t, 0.12);
     this.whineGain.gain.setTargetAtTime(isRunning ? e.whine * revs ** 2 * (0.1 + load * 0.35) : 0, t, 0.08);
     this.overrun(load, revs, isRunning, t);
+    this.rattle(state, t);
   }
 
   silence(t: number): void {
@@ -156,12 +161,27 @@ export class EngineVoice {
     this.whineGain.gain.setTargetAtTime(0, t, 0.15);
   }
 
+  /** Whatever isn't screwed down answers every bump, engine or no engine. */
+  private rattle({ wheels }: VehicleState, t: number): void {
+    const { rattle, loudness } = this.sound;
+    let jolt = 0;
+    for (let i = 0; i < 4; i++) {
+      const { compression } = wheels[i]!;
+      jolt = Math.max(jolt, Math.abs(compression - this.lastTravel[i]!));
+      this.lastTravel[i] = compression;
+    }
+    if (!rattle || t < this.nextRattle || jolt < 0.004) return;
+    const level = Math.min(1, jolt * 9) * rattle.amount * Math.min(1.2, 0.5 + loudness * 0.5);
+    this.kit.burst(this.outlet, rattle.hz * (0.75 + Math.random() * 0.6), 9, level, 0.05 + Math.random() * 0.05);
+    this.nextRattle = t + 0.035 + Math.random() * 0.06;
+  }
+
   /** What comes out after lifting off at high revs. */
   private overrun(load: number, revs: number, isRunning: boolean, t: number): void {
     const { kit, outlet, sound: { crackle, loudness, voice } } = this;
     const hasLifted = this.lastThrottle > 0.5 && load <= 0.5 && revs > 0.45;
     this.lastThrottle = load;
-    if (!isRunning || crackle < 0.05 || voice.overrun === 'none') return;
+    if (!isRunning || crackle < 0.05 || voice.overrun === 'none' || voice.overrun === 'brake') return;
     const loud = Math.min(1, crackle * (0.4 + loudness * 0.45));
     if (hasLifted) {
       this.nextShot = t;

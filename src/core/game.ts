@@ -26,8 +26,10 @@ import { GameAudio } from './audio.ts';
 import { CameraRig } from './camera-rig.ts';
 import { createHighway, createStage, disposeCourse, resetCourse, type Course, type StageRun } from './course.ts';
 import { KeyboardInput } from './input.ts';
+import { frameWreck, takeEvidence } from '../look/evidence.ts';
 import { createLook } from '../look/index.ts';
 import type { Look } from '../look/index.ts';
+import { Marquee } from '../look/marquee.ts';
 import { createRenderer } from './renderer.ts';
 import { ReplayPlayer, ReplayRecorder, createReplayState, type ReplaySink } from './replay.ts';
 import type { RunJudge } from './run-judge.ts';
@@ -70,6 +72,9 @@ const STAGE_REPLAY_MAX_S = 18;
 /** How close to stand to a machine that is half the size of a car. */
 const RIDE_ORBIT = 0.62;
 const RIDE_CHASE = 0.74;
+/** Anything longer than this many metres is seen from further back. */
+const LONGEST_CAR = 5.4;
+const GARAGE_ANGLE = Math.PI * 1.33;
 const IDLE_INPUT: DriverInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 const HOLD_INPUT: DriverInput = { throttle: 0, brake: 1, steer: 0, handbrake: true };
 const STOP_INPUT: DriverInput = { throttle: 0, brake: 0.7, steer: 0, handbrake: false };
@@ -92,6 +97,7 @@ export class Game {
   private readonly scene = new THREE.Scene();
   /** Null draws the plain materials, for comparing cost and pictures. */
   private readonly look: Look | null;
+  private readonly marquee = new Marquee(() => this.seen.position);
   /** Kept so the shaders every car shares stay loaded while cars are swapped. */
   private readonly warmCars: VehicleView[] = [];
   /** The downhill run, which is also where the garage stands. */
@@ -136,6 +142,7 @@ export class Game {
   private isRightingHintUp = false;
   private isCovering = false;
   private revFor = 0;
+  private readonly spot = new THREE.Vector3();
   private readonly revState = createReplayState();
   private titleShot = -1;
   private titleLeft = 0;
@@ -193,6 +200,7 @@ export class Game {
 
     this.renderer = renderer;
     this.look = isInked ? createLook(this.renderer) : null;
+    this.scene.add(this.marquee.mesh);
     this.showCourse();
 
     this.rig = new CameraRig(this.renderer.domElement, track, () =>
@@ -234,6 +242,8 @@ export class Game {
         this.stageId = id;
         this.save.stageId = id;
       },
+      onHeadline: (headline) => this.marquee.show(headline, stage.clientWidth, stage.clientHeight),
+      locateOnCar: (spot) => this.locateOnCar(spot),
       onRestart: () => this.launch(),
       onFinishRun: () => this.finishRun('retired'),
       onTweak: () => this.cover(() => this.enterGarage()),
@@ -400,19 +410,27 @@ export class Game {
       records: this.save.stageRecords,
       downhill: { lengthMeters: this.highway.track.lengthMeters, ...this.save.bestOverall },
     });
-    this.rig.startOrbit({ radius: 9.4 * this.orbitScale, height: 1.7, spin: 0.16, angle: Math.PI * 0.82 });
+    this.rig.startOrbit({ radius: 9.4 * this.orbitScale, height: 1.7, spin: 0.16, angle: GARAGE_ANGLE });
     this.frameGarage();
   }
 
   private get orbitScale(): number {
-    return isRide(this.config.modelId) ? RIDE_ORBIT : 1;
+    const { modelId } = this.config;
+    return isRide(modelId) ? RIDE_ORBIT : Math.max(1, (specOf(modelId).halfExtents.z * 2) / LONGEST_CAR);
+  }
+
+  private locateOnCar([x, y, z]: readonly [number, number, number]): { x: number; y: number } {
+    const { halfExtents: h } = this.fitted.spec;
+    const at = this.ensureView().root.localToWorld(this.spot.set(x * h.x, y * h.y, z * h.z)).project(this.rig.camera);
+    return { x: at.x / 2 + 0.5, y: 0.5 - at.y / 2 };
   }
 
   /** Centre the car in whatever the form and the car cards leave free. */
   private frameGarage(): void {
-    const { left, top, right, bottom } = this.ui.carArea();
+    const { left, top, right, bottom, distance = 9.4 * Math.max(1, 0.45 / Math.max(0.2, bottom - top)), height = 1.7 } = this.ui.carArea();
     this.rig.frameOrbit({
-      radius: 9.4 * this.orbitScale * Math.max(1, 0.45 / Math.max(0.2, bottom - top)),
+      radius: distance * this.orbitScale,
+      height,
       screenShift: (left + right) / 2 - 0.5,
       screenLift: 0.5 - (top + bottom) / 2,
     });
@@ -424,7 +442,8 @@ export class Game {
     this.save.config = this.config;
     this.fitted = resolveVehicle(this.config);
     this.ensureView(this.config).showStatic(this.track.spawn, this.fitted.config);
-    if (before.modelId !== this.config.modelId && this.phase === 'garage') this.frameGarage();
+    // Big tires and tall loads need more room too.
+    if (this.phase === 'garage') this.frameGarage();
     if (before.modelId !== this.config.modelId || before.mods?.exhaust !== this.config.mods?.exhaust) this.blipThrottle();
   }
 
@@ -451,6 +470,7 @@ export class Game {
   }
 
   private launch(): void {
+    this.marquee.show(null, 0, 0);
     this.save.config = this.config;
     this.audio.start();
     this.revFor = 0;
@@ -549,14 +569,42 @@ export class Game {
         this.stunts.points,
       );
     }
+    this.summary.evidence = this.photographRun(this.summary);
     this.presentSummary(this.summary);
+  }
+
+  /** Goes back over the recording for the claim's pictures. Ends with everything as the run left it. */
+  private photographRun(summary: RunSummary): RunSummary['evidence'] {
+    const view = this.ensureView();
+    view.setCockpitView(false);
+    return takeEvidence({
+      scene: this.scene,
+      renderer: this.renderer,
+      draw: (scene, camera) => (this.look ?? this.renderer).render(scene, camera),
+      recorder: this.recorder,
+      vehicle: this.physics.vehicle,
+      damage: this.physics.damage,
+      view,
+      scenery: this.trackView.root,
+      jump: this.stageRun,
+      resetProps: () => this.trackView.resetProps(),
+      sink: this.quietSink(view),
+    }, summary);
   }
 
   private presentSummary(summary: RunSummary): void {
     this.ensureView().setCockpitView(false);
     this.ui.showPostRun(summary);
-    // The claim sheet covers the left side, so park the wreck in the clear space beside it.
-    this.rig.startOrbit({ radius: 8.5 * this.orbitScale, height: 2.4, spin: 0.2, screenShift: 0.28 });
+    // The claim covers part of the screen, so park the wreck in the clear space beside it.
+    const { left, top, right, bottom, distance } = this.ui.carArea();
+    const isMeasured = distance !== undefined;
+    this.rig.startOrbit({
+      ...frameWreck(this.trackView.root, summary, this.seen, this.physics.vehicle),
+      spin: 0,
+      sway: 0.28,
+      screenShift: isMeasured ? (left + right) / 2 - 0.5 : 0.28,
+      screenLift: isMeasured ? 0.5 - (top + bottom) / 2 : 0,
+    });
   }
 
   // ------------------------------------------------------------ cameras and replay
@@ -693,7 +741,7 @@ export class Game {
     if (was !== seen) this.leaveSaddle(seen, this.replayCamera);
     this.replayCursor = this.track.locate(seen.position, this.replayCursor).distance;
     view.update(dt * replay.rate, vehicle, damage);
-    this.audio.update(vehicle, !damage.isWrecked);
+    this.audio.update(vehicle, !damage.isWrecked, damage.totaledPercent / 100);
     this.trackView.update(dt, seen.position, this.replayCursor);
     this.rig.update(dt, seen);
     if (replay.isOver) this.exitReplay();
@@ -747,7 +795,8 @@ export class Game {
     }
     this.trackView.syncProps(this.physics.movedProps);
     view.update(dt, vehicle, damage);
-    this.audio.update(vehicle, !damage.isWrecked && this.phase !== 'summary');
+    const isOver = this.phase === 'summary';
+    this.audio.update(vehicle, !damage.isWrecked && !isOver, isOver ? null : damage.totaledPercent / 100);
     if (this.phase === 'summary') return;
     if (isRecording) {
       this.recorder.record(this.clock, vehicle, damage, this.physics.movedProps);
@@ -891,7 +940,8 @@ export class Game {
     this.view = createVehicleView(modelId, mods);
     this.scene.add(this.view.root, this.view.effects);
     this.rig.mounts = this.view.mounts;
-    this.rig.closeness = isRide(modelId) ? RIDE_CHASE : 1;
+    this.rig.closeness = isRide(modelId) ? RIDE_CHASE : Math.max(1, (specOf(modelId).halfExtents.z * 2) / LONGEST_CAR);
+    Marquee.lift(this.view.root);
     return this.view;
   }
 
@@ -915,6 +965,7 @@ export class Game {
     if (w === 0 || h === 0) return;
     this.renderer.setSize(w, h);
     this.rig.resize(w, h);
+    this.marquee.resize(w, h);
     if (this.phase === 'garage') this.frameGarage();
   }
 
@@ -928,6 +979,7 @@ export class Game {
     this.view?.dispose();
     for (const car of this.warmCars) car.dispose();
     this.look?.dispose();
+    this.marquee.dispose();
     disposeCourse(this.highway);
     if (this.stageCourse) disposeCourse(this.stageCourse);
     this.renderer.dispose();

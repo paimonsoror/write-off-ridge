@@ -1,4 +1,5 @@
 import type { EngineSound, ExhaustVoice, RideModelId, CarModelId } from '../shared/contract.ts';
+import { TRUCK_SOUNDS } from './truck-sounds.ts';
 import type { ExhaustEffect } from './types.ts';
 
 /** Nothing left behind the manifold. */
@@ -8,6 +9,7 @@ const OPEN_PIPE: ExhaustVoice = {
 
 /** How each car sounds from the factory. No two share a rhythm, a pitch range or a set of pipes. */
 export const ENGINE_SOUNDS: Readonly<Record<CarModelId, EngineSound>> = {
+  ...TRUCK_SOUNDS,
   // An old twin-cam four: thin, buzzy and working hard.
   '86_coupe': {
     firing: [1, 0.55, 0.85, 0.4], rough: 0.45, idleRpm: 900, redlineRpm: 6800, flywheel: 0.06, loudness: 1, rasp: 0.75, burble: 0.15, crackle: 0.25, whine: 0,

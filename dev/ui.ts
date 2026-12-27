@@ -2,7 +2,7 @@
  * Every UI screen on mock data.
  *   ?screen=garage&car=baja_hauler&preset=bouncy_baja|stiff_track|tumbleweed|custom&air_mode=manual|off
  *     &mods=slot:id,slot:id|<build name>&page=mods
- *     &stage=<stage id>&best&board&rides=<ride id>
+ *     &stage=<stage id>&best&board
  *   ?screen=hud&total=55&zone=3&speed=180&air=1.4&heat=0.9&gear=3&rpm=0.9&hit=6.2&muted&live
  *     &gas=0.7&boost
  *     &stunt=live|landed|missed|crash&camera=cockpit
@@ -32,7 +32,6 @@ import { BUILDS } from '../src/ui/builds.ts';
 import { createGameUi } from '../src/ui/index.ts';
 import { presetConfig } from '../src/ui/tuning.ts';
 import type { PresetId } from '../src/ui/tuning.ts';
-import { CARS, createVehiclePicker, RIDES } from '../src/ui/vehicle-picker.ts';
 
 const query = new URLSearchParams(location.search);
 const text = (key: string, fallback: string) => query.get(key) ?? fallback;
@@ -90,6 +89,8 @@ const ui = createGameUi(document.querySelector<HTMLElement>('#ui')!, {
   onConfigChange: record('config'),
   onLaunch: record('launch'),
   onStageChange: record('stage'),
+  onHeadline: record('headline'),
+  locateOnCar: () => ({ x: 0.5, y: 0.5 }),
   onRestart: record('restart'),
   onFinishRun: record('finish'),
   onTweak: record('tweak'),
@@ -131,12 +132,7 @@ if (screen === 'garage') {
     },
   );
   if (query.has('board')) document.querySelector<HTMLElement>('.browse')!.click();
-  if (query.has('rides')) {
-    const picker = createVehiclePicker<string>([CARS, RIDES], (id) => picker.set(id));
-    picker.set(text('rides', '') || 'moped');
-    document.querySelector('.picker')!.replaceWith(picker.root);
-  }
-  if (text('page', '') === 'mods') document.querySelector<HTMLElement>('.pages button:last-child')!.click();
+  if (text('page', '') === 'mods') document.querySelector<HTMLElement>('.tab:last-child')!.click();
 }
 
 if (screen === 'hud') {

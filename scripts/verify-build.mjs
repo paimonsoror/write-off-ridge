@@ -180,9 +180,8 @@ async function checkSurvival({ page, issues }) {
 
 /** The tricycle, picked by clicking and ridden into the bumps far too fast: somebody has to come off. */
 async function checkRides({ page, issues }) {
-  await page.getByRole('button', { name: /downhill run/i }).first().click();
-  await page.getByRole('button', { name: 'Rides', exact: true }).click();
-  await page.getByRole('button', { name: /tricycle/i }).click();
+  await page.getByRole('radio', { name: /downhill run/i }).click();
+  await page.getByRole('radio', { name: /tricycle/i }).click();
   await page.getByRole('button', { name: /^launch/i }).click();
   await phase(page, 'racing');
   await page.evaluate(() => {

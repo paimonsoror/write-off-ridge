@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ENGINE_SOUNDS } from '../mods/engine-sounds.ts';
-import { VEHICLE_CATALOG, VEHICLE_ORDER } from '../shared/vehicle-catalog.ts';
 import { SAMPLES_PER_CYCLE, renderFiring } from './firing-loop.ts';
 
 function seeded(): () => number {
@@ -21,9 +20,8 @@ function evenness(d: Float32Array, cylinders: number): number {
 }
 
 describe('engine strokes', () => {
-  for (const id of VEHICLE_ORDER) {
-    const { firing, rasp, rough } = ENGINE_SOUNDS[id];
-    it(`${VEHICLE_CATALOG[id].name} is level, centred and never a clean tone`, () => {
+  for (const [id, { firing, rasp, rough }] of Object.entries(ENGINE_SOUNDS)) {
+    it(`${id} is level, centred and never a clean tone`, () => {
       const d = renderFiring(firing, rasp, rough, seeded());
       const mean = d.reduce((a, b) => a + b, 0) / d.length;
       const rms = Math.sqrt(d.reduce((a, b) => a + b * b, 0) / d.length);
@@ -38,6 +36,7 @@ describe('engine strokes', () => {
   });
 
   it('gives no two cars the same rhythm', () => {
-    assert.equal(new Set(VEHICLE_ORDER.map((id) => ENGINE_SOUNDS[id].firing.join())).size, VEHICLE_ORDER.length);
+    const rhythms = Object.values(ENGINE_SOUNDS).map(({ firing }) => firing.join());
+    assert.equal(new Set(rhythms).size, rhythms.length);
   });
 });
