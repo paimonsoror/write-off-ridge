@@ -1,6 +1,7 @@
 import type { EngineSound, ImpactEvent, VehicleState, WeatherSound } from '../shared/contract.ts';
 import { Chime } from './chime.ts';
 import { EngineVoice } from './engine-voice.ts';
+import { RollingVoice } from './rolling-voice.ts';
 import { SoundKit } from './sound-kit.ts';
 import { WeatherVoice } from './weather-voice.ts';
 import { bleat } from './sheep-voice.ts';
@@ -20,6 +21,8 @@ export class GameAudio {
   private cabin!: BiquadFilterNode;
   private kit!: SoundKit;
   private voice!: EngineVoice;
+  /** Instead of an engine, for whatever has none. */
+  private rolling: RollingVoice | null = null;
   private chime!: Chime;
   private weatherVoice!: WeatherVoice;
   private weather: WeatherSound | null = null;
@@ -91,12 +94,24 @@ export class GameAudio {
     this.weatherVoice = new WeatherVoice(kit, this.cabin, this.master);
     this.weatherVoice.set(this.weather);
     this.setInside(this.isInside);
+    this.pickVoice();
   }
 
   /** Swap the engine note: a different car, a different exhaust, or an exhaust that just fell off. */
   setEngine(sound: EngineSound): void {
     this.engine = sound;
-    if (this.ctx) this.voice.set(sound);
+    if (!this.ctx) return;
+    this.pickVoice();
+    if (!sound.rolls) this.voice.set(sound);
+  }
+
+  /** Something that rolls gets a voice of its own for as long as it is on the road. */
+  private pickVoice(): void {
+    const { rolls } = this.engine;
+    if (this.rolling?.id === rolls) return;
+    this.rolling?.dispose();
+    this.rolling = rolls ? new RollingVoice(this.kit, this.cabin, rolls) : null;
+    if (rolls) this.voice.silence(this.kit.now);
   }
 
   /** Another course, with its own weather; null for a fine day. */
@@ -131,7 +146,10 @@ export class GameAudio {
     const ctx = this.ctx;
     if (!ctx) return;
     const t = ctx.currentTime;
-    this.voice.update(state, isRunning);
+    const hush = this.weather?.hush ?? 0;
+    if (!this.rolling) this.voice.update(state, isRunning);
+    else if (wear !== null) this.rolling.update(state, wear, hush);
+    else this.rolling.silence(t);
     // It outlives the engine. Of course it does.
     if (this.engine.hasChime && wear !== null) this.chime.update(wear);
     this.boostGain.gain.setTargetAtTime(state.isBoosting ? 0.3 : 0, t, state.isBoosting ? 0.03 : 0.12);
@@ -143,8 +161,7 @@ export class GameAudio {
     let slip = 0;
     for (const w of state.wheels) if (w.isGrounded && w.surface !== 'grass') slip = Math.max(slip, w.slip);
     const squeal = Math.min(1, Math.max(0, slip - 0.55) * 1.6) * Math.min(1, Math.abs(state.speedKmh) / 40);
-    const hush = this.weather?.hush ?? 0;
-    this.tyreGain.gain.setTargetAtTime(squeal * 0.3 * (1 - hush), t, 0.05);
+    this.tyreGain.gain.setTargetAtTime(squeal * 0.3 * (1 - hush) * (this.rolling?.squeal ?? 1), t, 0.05);
     const rolling = state.isAirborne ? 0 : Math.min(1, Math.abs(state.speedKmh) / 90) * (0.5 + Math.min(1, slip) * 0.5);
     this.crunchGain.gain.setTargetAtTime(hush * rolling * 0.4, t, 0.05);
     this.weatherVoice.update(Math.abs(state.speedKmh) / 3.6);
@@ -153,6 +170,7 @@ export class GameAudio {
   impact(event: ImpactEvent): void {
     const ctx = this.ctx;
     if (!ctx || event.severity < 0.03) return;
+    if (this.rolling) return this.rolling.impact(event);
     const now = ctx.currentTime;
     if (now - this.lastHit < 0.045) return;
     this.lastHit = now;
@@ -199,6 +217,7 @@ export class GameAudio {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     this.voice.silence(t);
+    this.rolling?.silence(t);
     this.chime.rewind();
     this.weatherVoice.silence(t);
     for (const g of [this.boostGain, this.windGain, this.tyreGain, this.crunchGain]) {
@@ -209,6 +228,6 @@ export class GameAudio {
   dispose(): void {
     if (this.ctx) this.kit.dispose();
     if (this.ctx instanceof AudioContext) void this.ctx.close();
-    this.ctx = null;
+    this.ctx = this.rolling = null;
   }
 }

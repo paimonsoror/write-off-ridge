@@ -20,9 +20,10 @@ export class Thumbs implements InputSource {
   /** Change the way of steering. */
   use(id: SchemeId): void {
     if (id === this.scheme.id) return;
-    const { hasBoost } = this.scheme;
+    const { hasBoost, isRoller } = this.scheme;
     this.scheme = createScheme(id, this.glass);
     this.scheme.hasBoost = hasBoost;
+    this.scheme.isRoller = isRoller;
   }
 
   resize(glass: Glass): void {
@@ -32,6 +33,7 @@ export class Thumbs implements InputSource {
 
   begin(vehicle: VehicleState): void {
     this.scheme.hasBoost = vehicle.nitrous01 !== undefined;
+    this.scheme.isRoller = vehicle.roller !== undefined;
   }
 
   read(dtSeconds: number, vehicle: VehicleState, phase: StagePhase | null): DriverInput {

@@ -2,21 +2,15 @@ import type { StuntEvent } from '../shared/contract.ts';
 
 export type StuntResult = 'landed' | 'missed' | 'crash';
 
-export const RESULT_WORDS: Readonly<Record<StuntResult, string>> = {
-  landed: 'Landed',
-  missed: 'Not landed',
-  crash: 'Crash',
-};
-
 export function stuntResult(stunt: StuntEvent): StuntResult {
   if (stunt.kind === 'crash') return 'crash';
   return stunt.isLanded ? 'landed' : 'missed';
 }
 
-/** How the claim form words it. A crash's label already says how it ended. */
+/** How the claim words it. Only what didn't come off needs saying: its points say the rest. */
 export function incidentText(stunt: StuntEvent): string {
-  const result = stuntResult(stunt);
-  return result === 'crash' ? stunt.label : `${stunt.label}, ${RESULT_WORDS[result].toLowerCase()}`;
+  if (stuntResult(stunt) !== 'missed') return stunt.label;
+  return stunt.label.endsWith('!') ? `${stunt.label} Not landed` : `${stunt.label}, not landed`;
 }
 
 /** A result always stays up this long, even if the next stunt has already begun. */

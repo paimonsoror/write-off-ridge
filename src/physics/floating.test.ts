@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { after, describe, test } from 'node:test';
 import type { DriverInput, RoadConditions, TrackLayout, Vec3, VehicleModelId } from '../shared/contract.ts';
-import { LINEUP, specOf } from '../shared/vehicle-catalog.ts';
+import { isRoller, LINEUP, specOf } from '../shared/vehicle-catalog.ts';
 import { createPhysics } from './index.ts';
 import { coast, drive, FRAME, run, stock, tiltDeg } from './test-kit.ts';
 import type { Engine } from './test-kit.ts';
 import { testTrack } from './test-tracks.ts';
 import type { TestTrackOptions } from './test-tracks.ts';
 
-/** Deep water, and the side wind. */
+/** Deep water, and the side wind. The rollers have tests of their own. */
+
+const ON_TIRES = LINEUP.filter((id) => !isRoller(id));
 
 const engines: Engine[] = [];
 after(() => engines.forEach((p) => p.dispose()));
@@ -58,7 +60,7 @@ describe('deep water', async () => {
 
   test('1.3 m of it lifts everything off the road, and carries it along the right way up', () => {
     calm();
-    for (const id of LINEUP) {
+    for (const id of ON_TIRES) {
       p.reset(stock(id));
       p.launch({ speed: 10 });
       let half = 0, most = 0, worst = 0, least = Infinity, sunk = 0;
@@ -129,7 +131,7 @@ describe('deep water', async () => {
   test('falling into it costs nothing', () => {
     calm();
     flood.run = 0;
-    for (const id of LINEUP) {
+    for (const id of ON_TIRES) {
       p.reset(stock(id));
       p.launch({ lift: 1.3 + 3, speed: 15 });
       let top = 0;
@@ -179,7 +181,7 @@ describe('deep water', async () => {
   });
 
   test('as it drains, the car comes down on its tires without a jolt', () => {
-    for (const id of LINEUP) {
+    for (const id of ON_TIRES) {
       calm();
       p.reset(stock(id));
       p.launch({ speed: 24 });
@@ -333,7 +335,7 @@ describe('side wind', async () => {
 
   test('on the road it tips nothing over, and can be steered against', () => {
     gust.x = 1;
-    for (const id of LINEUP) {
+    for (const id of ON_TIRES) {
       p.reset(stock(id));
       p.launch({ speed: 25 });
       let worst = 0;

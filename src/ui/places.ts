@@ -1,4 +1,5 @@
 /** Everywhere there is to crash: every way down, and every jump. */
+import type { BoardEntry } from '../core/leaderboard.ts';
 import type { DownhillBest, StageChoice, StageRecord, StageSpec } from '../shared/contract.ts';
 import { STAGES } from '../stages/plans.ts';
 import type { CourseSpec } from '../track/course-spec.ts';
@@ -56,3 +57,6 @@ export const JUMPS: readonly Place[] = STAGES.map((stage) => {
 export const PLACES: readonly Place[] = [...RUNS, ...JUMPS];
 
 export const findPlace = (id: string | null): Place => PLACES.find((place) => place.id === id) ?? RUNS[0]!;
+
+/** The ten best at a place. The first course has no id here, but it has one on the board. */
+export const boardAt = (choice: StageChoice, id: string | null): readonly BoardEntry[] => choice.board?.(id ?? COURSES[0]!.id) ?? [];

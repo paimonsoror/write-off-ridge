@@ -141,8 +141,12 @@ export async function startPhone({ stage, uiRoot, style, debug, engine }: Start)
   });
   // A call or another app can take the sound away. The next tap gets it back.
   uiRoot.addEventListener('click', () => game?.unlockAudio());
-  // A thumb that rests is not asking for a menu, and two are not zooming.
-  for (const type of ['contextmenu', 'gesturestart']) document.addEventListener(type, (event) => event.preventDefault());
+  // A thumb that rests is not asking for a menu, and two are not zooming. On a name being typed it may be.
+  for (const type of ['contextmenu', 'gesturestart']) {
+    document.addEventListener(type, (event) => {
+      if (!(event.target instanceof HTMLInputElement && event.target.type === 'text')) event.preventDefault();
+    });
+  }
 
   const lobby = createLobby({
     picks: pickThree(save.isNew ? null : save.config),

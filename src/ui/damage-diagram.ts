@@ -1,5 +1,5 @@
 import type { DamageState, VehicleModelId } from '../shared/contract.ts';
-import { specOf } from '../shared/vehicle-catalog.ts';
+import { isRoller, specOf } from '../shared/vehicle-catalog.ts';
 import type { VehicleSpec } from '../shared/vehicle-catalog.ts';
 import { svg } from './dom.ts';
 import { plan } from './pictures.ts';
@@ -40,8 +40,16 @@ function loop({ x0, y0, x1, y1 }: Box): SVGPathElement {
 const WIDTH = 300;
 const HEIGHT = 150;
 
+type Zones = Record<'front' | 'rear' | 'sides' | 'roof' | 'belly', Box> & { wheels: Box[] };
+
+/** A roller is one big circle: whatever side of it got hit is on that side of the picture. */
+function zonesOnWheel({ x0, y0, x1, y1 }: Box): Zones {
+  const part = (left: number, top: number, right: number, bottom: number): Box => ({ x0: x0 + (x1 - x0) * left, y0: y0 + (y1 - y0) * top, x1: x0 + (x1 - x0) * right, y1: y0 + (y1 - y0) * bottom });
+  return { front: part(0.74, 0.2, 1, 0.8), rear: part(0, 0.2, 0.26, 0.8), sides: part(0.3, 0.3, 0.7, 0.7), roof: part(0.22, 0, 0.78, 0.26), belly: part(0.2, 0.76, 0.8, 1), wheels: [] };
+}
+
 /** Where the vehicle's damage zones are in its picture: side on, nose to the right, wheels on the bottom edge. */
-function zonesIn(spec: VehicleSpec, frame: Box): Record<'front' | 'rear' | 'sides' | 'roof' | 'belly', Box> & { wheels: Box[] } {
+function zonesIn(spec: VehicleSpec, frame: Box): Zones {
   const { halfExtents, wheelbase, axleOffset = 0, wheelRadius, beltline, trailer, stock } = spec;
   const axles = [axleOffset - wheelbase / 2, axleOffset + wheelbase / 2].map((z) => ({ z, r: wheelRadius }));
   let tail = halfExtents.z;
@@ -80,7 +88,7 @@ export function damageDiagram(modelId: VehicleModelId, { zones }: DamageState): 
     const scale = Math.min(WIDTH / image.naturalWidth, (HEIGHT - 4) / image.naturalHeight);
     const [width, height] = [image.naturalWidth * scale, image.naturalHeight * scale];
     const frame = { x0: (WIDTH - width) / 2, x1: (WIDTH + width) / 2, y0: HEIGHT - 2 - height, y1: HEIGHT - 2 };
-    const at = zonesIn(specOf(modelId), frame);
+    const at = isRoller(modelId) ? zonesOnWheel(frame) : zonesIn(specOf(modelId), frame);
     const drawing = (): SVGImageElement => svg('image', { href: image.src, x: frame.x0, y: frame.y0, width, height });
     const areas = [
       { box: at.front, points: zones.front },

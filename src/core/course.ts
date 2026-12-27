@@ -81,6 +81,8 @@ export function resetCourse({ view, judge, stage }: Course): void {
   judge.reset();
   if (!stage) return;
   stage.judge.reset();
+  // The dashboard reads this before the first step of the new run.
+  Object.assign(stage.progress, { phase: 'in_run', toLipMeters: stage.layout.lipMeters, cleared: 0, jumpMeters: 0 } satisfies StageProgress);
   stage.lipS = stage.touchS = null;
 }
 

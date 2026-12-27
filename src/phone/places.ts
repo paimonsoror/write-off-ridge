@@ -1,7 +1,10 @@
 import type { StageChoice } from '../shared/contract.ts';
+import { leaderText, placeText } from '../ui/board-words.ts';
 import { h } from '../ui/dom.ts';
 import { picture, poster } from '../ui/pictures.ts';
-import { JUMPS, RUNS } from '../ui/places.ts';
+import { JUMPS, RUNS, boardAt } from '../ui/places.ts';
+import type { Place } from '../ui/places.ts';
+import { tenBest } from './board.ts';
 import { tap } from './controls.ts';
 
 export interface Places {
@@ -19,19 +22,29 @@ const KINDS: readonly { id: Kind; label: string }[] = [
 export function createPlaces(onPick: (placeId: string | null) => void, onBack: () => void): Places {
   const root = h('section', { class: 'places' });
 
-  function draw(stages: StageChoice, placeId: string | null, kind: Kind): void {
+  function draw(stages: StageChoice, placeId: string | null, kind: Kind, lookAt = placeId): void {
     const tabs = KINDS.map(({ id, label }) => {
       const el = tap('', () => draw(stages, placeId, id), label);
       el.setAttribute('aria-pressed', String(id === kind));
       return el;
     });
     const posters = (kind === 'jumps' ? JUMPS : RUNS).map((place) => {
-      const el = tap('poster', () => onPick(place.id), picture(poster(place.id)), h('span', {}, h('b', {}, place.name), h('small', {}, place.best(stages)?.text ?? place.facts)));
-      if (place.id === placeId) el.setAttribute('aria-current', 'true');
-      return el;
+      const { id, name, facts } = place;
+      const leader = leaderText(boardAt(stages, id));
+      const pick = tap('pick', () => onPick(id), picture(poster(id)), h('span', {}, h('b', {}, name), h('small', {}, place.best(stages)?.text ?? facts)));
+      if (id === placeId) pick.setAttribute('aria-current', 'true');
+      const el = h('article', { class: 'poster' }, pick, leader ? tap('leader', () => drawBoard(stages, placeId, kind, place), leader, h('i', {}, '›')) : h('p', { class: 'leader' }, 'No names yet'));
+      return { id, el };
     });
-    root.replaceChildren(h('header', {}, h('b', {}, 'Where to?'), ...tabs, tap('back', onBack, 'Back')), h('div', { class: 'posters' }, ...posters));
-    root.querySelector('[aria-current]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    root.replaceChildren(h('header', {}, h('b', {}, 'Where to?'), ...tabs, tap('back', onBack, 'Back')), h('div', { class: 'posters' }, ...posters.map(({ el }) => el)));
+    posters.find(({ id }) => id === lookAt)?.el.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }
+
+  function drawBoard(stages: StageChoice, placeId: string | null, kind: Kind, { id, name }: Place): void {
+    root.replaceChildren(
+      h('header', {}, h('b', {}, placeText(null, name)), tap('back', () => draw(stages, placeId, kind, id), 'Back'), tap('there', () => onPick(id), 'Go there')),
+      tenBest(boardAt(stages, id), null, true),
+    );
   }
 
   return {

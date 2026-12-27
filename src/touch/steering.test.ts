@@ -119,6 +119,24 @@ describe('sliding', () => {
     assert.deepEqual([input.handbrake, input.throttle], [false, 1]);
   });
 
+  it('winds a roller up instead of throwing it: away is the way it rolls, towards you is backspin', () => {
+    const scheme = slide();
+    scheme.isRoller = true;
+    read(scheme, AIR, HOP_S + 0.1);
+    scheme.press(2, 700, 250);
+    scheme.drag(2, 700 + 10, 250 - 80);
+    const forward = { ...read(scheme, AIR) };
+    assert.deepEqual([forward.handbrake, forward.steer, forward.throttle, forward.brake], [false, 0, 1, 0]);
+    read(scheme, AIR, THROW_S);
+    scheme.drag(2, 700, 250 + 80);
+    const back = { ...read(scheme, AIR) };
+    assert.deepEqual([back.handbrake, back.throttle, back.brake], [false, 0, 1]);
+    read(scheme, AIR, THROW_S);
+    scheme.drag(2, 700 + 80, 250);
+    const aside = { ...read(scheme, AIR) };
+    assert.deepEqual([aside.handbrake, aside.steer], [true, 1], 'sideways still turns it over');
+  });
+
   it('sets off nitrous with its button only if there is any, and does not brake for it', () => {
     const scheme = slide();
     const boost = scheme.pads.find(({ id }) => id === 'boost')!;

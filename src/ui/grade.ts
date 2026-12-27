@@ -1,6 +1,7 @@
 import type { RunOutcome, RunSummary, VehicleModelId } from '../shared/contract.ts';
 import { RIDE_CATALOG } from '../shared/ride-catalog.ts';
-import { isRide, nounOf } from '../shared/vehicle-catalog.ts';
+import { ROLLER_CATALOG } from '../shared/roller-catalog.ts';
+import { isRide, isRoller, nounOf } from '../shared/vehicle-catalog.ts';
 import { group } from './format.ts';
 
 export type GradeTone = 'honour' | 'good' | 'fair' | 'bad';
@@ -14,16 +15,18 @@ export interface Grade {
 interface Tier extends Grade {
   /** Applies below this value. */
   below: number;
+  /** The verdict on something without doors or a steering wheel. */
+  rolled?: string;
 }
 
 /** Finishers, by displayed Totaled %. */
 const FINISH_TIERS: readonly Tier[] = [
   { below: 0.05, stamp: 'No-claims bonus', tone: 'honour', verdict: 'Not a mark on it. There is nothing to claim for.' },
   { below: 5, stamp: 'No-claims bonus', tone: 'honour', verdict: 'Under 5% totaled. Almost nobody manages this.' },
-  { below: 15, stamp: 'Minor claim', tone: 'good', verdict: 'A few panels and some paint.' },
-  { below: 35, stamp: 'Repairable', tone: 'good', verdict: 'It needs a body shop, not a funeral.' },
+  { below: 15, stamp: 'Minor claim', tone: 'good', verdict: 'A few panels and some paint.', rolled: 'A few scuffs. Turn that side to the wall.' },
+  { below: 35, stamp: 'Repairable', tone: 'good', verdict: 'It needs a body shop, not a funeral.', rolled: 'Still round, if you are not strict about it.' },
   { below: 60, stamp: 'Major repair', tone: 'fair', verdict: 'The repair quote runs to three pages.' },
-  { below: 80, stamp: 'Unroadworthy', tone: 'fair', verdict: 'It no longer drives straight, but it got here.' },
+  { below: 80, stamp: 'Unroadworthy', tone: 'fair', verdict: 'It no longer drives straight, but it got here.', rolled: 'It is no longer round, but it got here.' },
   { below: Infinity, stamp: 'Scrap value', tone: 'bad', verdict: 'It crossed the line as a loose collection of parts.' },
 ];
 
@@ -36,20 +39,26 @@ const WRECK_VERDICTS: readonly { below: number; verdict: string }[] = [
   { below: Infinity, verdict: 'Totaled within sight of the finish.' },
 ];
 
-/** What crashed, and who was on it. */
+/** What crashed, and who was on it or in it. */
 export interface Party {
   noun: string;
   rider?: string;
+  /** All of it is wheel. */
+  isRolling?: boolean;
 }
 
-export const partyOf = (modelId: VehicleModelId): Party => ({ noun: nounOf(modelId), ...(isRide(modelId) ? { rider: RIDE_CATALOG[modelId].riderName } : {}) });
+export function partyOf(modelId: VehicleModelId): Party {
+  const noun = nounOf(modelId);
+  if (isRoller(modelId)) return { noun, rider: ROLLER_CATALOG[modelId].riderName, isRolling: true };
+  return isRide(modelId) ? { noun, rider: RIDE_CATALOG[modelId].riderName } : { noun };
+}
 
 /** `total` is the figure shown to the player, so the grade never contradicts it. */
-export function gradeRun(outcome: RunOutcome, total: number, courseFraction: number, { noun, rider = 'The rider' }: Party = { noun: 'car' }): Grade {
+export function gradeRun(outcome: RunOutcome, total: number, courseFraction: number, { noun, rider = 'The rider', isRolling }: Party = { noun: 'car' }): Grade {
   switch (outcome) {
     case 'finished': {
-      const { stamp, tone, verdict } = FINISH_TIERS.find((tier) => total < tier.below)!;
-      return { stamp, tone, verdict };
+      const { stamp, tone, verdict, rolled } = FINISH_TIERS.find((tier) => total < tier.below)!;
+      return { stamp, tone, verdict: (isRolling && rolled) || verdict };
     }
     case 'wrecked':
       return {
@@ -97,13 +106,11 @@ export interface Comparison {
 export interface Comparisons {
   distance: Comparison;
   totaled: Comparison;
-  /** Null when there is no earlier score to compare with. */
-  stunts: Comparison | null;
 }
 
 /** This run against earlier ones in the same car. */
 export function compareBests(summary: RunSummary, total: number): Comparisons {
-  const { previousBestMeters, previousBestTotaled, previousBestStuntPoints, stuntPoints } = summary;
+  const { previousBestMeters, previousBestTotaled } = summary;
   const isFinish = summary.outcome === 'finished';
 
   let distance: Comparison = { text: 'First run', isRecord: false };
@@ -119,12 +126,5 @@ export function compareBests(summary: RunSummary, total: number): Comparisons {
     const isRecord = isFinish && total < best;
     totaled = { text: `${isRecord ? 'Was ' : ''}${best.toFixed(1)}%`, isRecord };
   }
-
-  let stunts: Comparison | null = null;
-  if (previousBestStuntPoints !== null && previousBestStuntPoints > 0) {
-    const best = Math.round(previousBestStuntPoints);
-    const isRecord = Math.round(stuntPoints) > best;
-    stunts = { text: `${isRecord ? 'was' : 'best is'} ${group(best)}`, isRecord };
-  }
-  return { distance, totaled, stunts };
+  return { distance, totaled };
 }

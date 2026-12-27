@@ -1,11 +1,11 @@
 import { DAMAGE_ZONES, MOD_SLOTS } from '../shared/contract.ts';
 import type { DamageZone, EngineSound, ModLoadout, ModSlot, Vec3, VehicleConfig } from '../shared/contract.ts';
-import { isRide, restHubY, specOf } from '../shared/vehicle-catalog.ts';
+import { isRide, isRoller, restHubY, specOf } from '../shared/vehicle-catalog.ts';
 import type { VehicleSpec } from '../shared/vehicle-catalog.ts';
 import { BODY_FIT } from './body-fit.ts';
 import type { BodyFit } from './body-fit.ts';
 import { findMod } from './catalog.ts';
-import { ENGINE_SOUNDS, openSound, reshapeSound, RIDE_SOUNDS } from './engine-sounds.ts';
+import { ENGINE_SOUNDS, openSound, reshapeSound, RIDE_SOUNDS, ROLLER_SOUNDS } from './engine-sounds.ts';
 import { exhaustOutlets, fitParts, FLARE_DEPTH } from './parts.ts';
 import type { PartChoice } from './parts.ts';
 import { fixturesFor } from './fixtures.ts';
@@ -80,7 +80,7 @@ function stanceFor(
   return { radius, width, track, rideHeight };
 }
 
-/** Nothing bolts on to a bike, so it is exactly what the sliders say. */
+/** Nothing bolts on to a bike or a wheel, so it is exactly what the sliders say. */
 function resolveRide(config: VehicleConfig, sound: EngineSound): ResolvedVehicle {
   const base: VehicleConfig = { ...config };
   delete base.mods;
@@ -110,6 +110,7 @@ function resolveRide(config: VehicleConfig, sound: EngineSound): ResolvedVehicle
 export function resolveVehicle(config: VehicleConfig): ResolvedVehicle {
   const { modelId } = config;
   if (isRide(modelId)) return resolveRide(config, RIDE_SOUNDS[modelId]);
+  if (isRoller(modelId)) return resolveRide(config, ROLLER_SOUNDS[modelId]);
   const stock = specOf(modelId);
   const fit = BODY_FIT[modelId];
   const mods = sanitizeMods(config.mods);

@@ -31,12 +31,12 @@ it('tells opening and turning from an address bar that went away', () => {
 });
 
 it('offers three machines, with the last one first and just as it was', () => {
-  assert.deepEqual(pickThree(null).map(({ modelId }) => modelId), ['86_coupe', 'micro_van', 'muscle_gt']);
+  assert.deepEqual(pickThree(null).map(({ modelId }) => modelId), ['86_coupe', 'micro_van', 'hamster_ball']);
   const mine = { ...stockConfig('tricycle'), tireGrip: 2 };
   const picks = pickThree(mine);
   assert.equal(picks.length, 3);
   assert.equal(picks[0], mine);
-  assert.deepEqual(pickThree(stockConfig('micro_van')).map(({ modelId }) => modelId), ['micro_van', '86_coupe', 'muscle_gt']);
+  assert.deepEqual(pickThree(stockConfig('micro_van')).map(({ modelId }) => modelId), ['micro_van', '86_coupe', 'hamster_ball']);
 });
 
 it('remembers how somebody steers, and survives nonsense', () => {
@@ -45,7 +45,8 @@ it('remembers how somebody steers, and survives nonsense', () => {
   assert.equal(prefs.get('scheme'), 'slide');
   prefs.set('scheme', 'sides');
   prefs.set('quality', 3);
-  assert.deepEqual([new Prefs().get('scheme'), new Prefs().get('quality')], ['sides', 3]);
+  prefs.set('rollerRuns', 2);
+  assert.deepEqual([new Prefs().get('scheme'), new Prefs().get('quality'), new Prefs().get('rollerRuns'), new Prefs().get('runs')], ['sides', 3, 2, 0]);
   disk.set('write-off-ridge:phone', '{"scheme":"tilt","quality":"best"}');
   assert.deepEqual([new Prefs().get('scheme'), new Prefs().get('quality')], ['slide', 0]);
   disk.set('write-off-ridge:phone', 'not json');

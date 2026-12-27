@@ -3,6 +3,7 @@
  * 100 by 60, ground at 52, in the sun like everything else. Redrawn on every change, so they stay plain strings.
  */
 import type { TunableKey } from '../shared/contract.ts';
+import type { VehicleGroupId } from '../shared/vehicle-catalog.ts';
 
 const GROUND = 52;
 /** For what is not a thing: movement, and measurements. */
@@ -78,8 +79,8 @@ function damping(t: number): string {
   );
 }
 
-function rideHeight(t: number, paint: string, art: string, isRide: boolean): string {
-  if (isRide) return rideOnStilts(t, art);
+function rideHeight(t: number, paint: string, art: string, group: VehicleGroupId): string {
+  if (group === 'rides') return rideOnStilts(t, art);
   const gap = mix(1.5, 21, t);
   const y = GROUND - gap;
   const cone = Math.min(17, gap - 0.5);
@@ -107,7 +108,7 @@ function rideOnStilts(t: number, art: string): string {
   );
 }
 
-function grip(t: number): string {
+function grip(t: number, _paint: string, art: string, group: VehicleGroupId): string {
   const sticky = Math.max(0, (t - 0.3) / 0.7);
   const slick = Math.max(0, (0.34 - t) / 0.34);
   const x = 50 + slick * 14;
@@ -124,7 +125,9 @@ function grip(t: number): string {
   const slide = slick > 0
     ? solid(`M4 ${GROUND}q10-4 30-3t46 0t16 3z`, '#a9def4') + line(`M8 22h${n(18 + slick * 8)}M3 31h${n(20 + slick * 10)}M10 40h${n(12 + slick * 8)}`, 2.2)
     : '';
-  return road() + shadow(x, 19) + slide + WHEEL(x, 27.5, 23.5) + gum;
+  // A roller is all wheel: it is the one that sticks.
+  const wheel = group === 'rollers' ? `<image href="${art}" x="${n(x - 40)}" y="3" width="80" height="50"/>` : WHEEL(x, 27.5, 23.5);
+  return road() + shadow(x, 19) + slide + wheel + gum;
 }
 
 function downforce(t: number, _paint: string, art: string): string {
@@ -186,7 +189,7 @@ function bounce(t: number, _paint: string, art: string): string {
   return `${road()}<path d="${path}" fill="none" stroke="${MARK}" stroke-width="1.4" stroke-dasharray="3.5 2.6"/>${ghosts}`;
 }
 
-const PICTURES: Readonly<Record<TunableKey, (t: number, paint: string, art: string, isRide: boolean) => string>> = {
+const PICTURES: Readonly<Record<TunableKey, (t: number, paint: string, art: string, group: VehicleGroupId) => string>> = {
   massKg: weight,
   suspensionStiffness: springs,
   suspensionDamping: damping,
@@ -198,7 +201,7 @@ const PICTURES: Readonly<Record<TunableKey, (t: number, paint: string, art: stri
 };
 
 /** `paint` and `art` belong to the player's own vehicle: that is the one being squashed. */
-export const drawSetting = (key: TunableKey, t: number, paint: string, art: string, isRide: boolean): string =>
+export const drawSetting = (key: TunableKey, t: number, paint: string, art: string, group: VehicleGroupId): string =>
   '<defs><linearGradient id="set-lit" x1="0.2" x2="0.45" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="0.42" stop-color="#fff" stop-opacity="0"/><stop offset="0.5" stop-color="#1d2650" stop-opacity="0.02"/><stop offset="1" stop-color="#1d2650" stop-opacity="0.42"/></linearGradient>' +
   `<linearGradient id="set-road" gradientUnits="userSpaceOnUse" x2="0" y1="${GROUND}" y2="64"><stop offset="0" stop-color="#8b8890"/><stop offset="0.12" stop-color="#6c6a73"/><stop offset="1" stop-color="#4b4a55"/></linearGradient></defs>` +
-  `<g stroke-linecap="round" stroke-linejoin="round">${PICTURES[key](t, paint, art, isRide)}</g>`;
+  `<g stroke-linecap="round" stroke-linejoin="round">${PICTURES[key](t, paint, art, group)}</g>`;

@@ -6,6 +6,7 @@ import type {
   ModLoadout,
   Pose,
   PropState,
+  Quat,
   Vec3,
   VehicleConfig,
   VehicleModelId,
@@ -33,6 +34,10 @@ export interface VehicleView {
   readonly effects: Group;
   /** Set by the game: the course is under snow, so wheels and wrecks throw up powder. */
   isOnSnow: boolean;
+  /** Likewise: rain has left the road wet. */
+  isWet?: boolean;
+  /** Likewise: how many runs whoever is inside has been through. */
+  runs?: number;
   /** Garage display: stand the car on a ground pose at its configured ride height, wheels at rest. */
   showStatic(ground: Pose, config: VehicleConfig): void;
   /** Apply pose, wheels, lights and ongoing effects. Called once per rendered frame. */
@@ -43,6 +48,8 @@ export interface VehicleView {
   losePart(event: LostPartEvent): void;
   /** Driver's eye and a bonnet camera, per car. */
   readonly mounts: { readonly cockpit: CameraMount; readonly hood: CameraMount };
+  /** Where the driver looks from in the world, for a machine that turns round its driver. Used instead of the cockpit mount. */
+  readonly eye?: { readonly position: Vec3; readonly rotation: Quat };
   /**
    * True while the camera sits in the driver's seat: show the detailed interior and hide or thin
    * whatever would block the view. False: the cheap interior seen through the glass is enough.

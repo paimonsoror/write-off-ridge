@@ -1,28 +1,20 @@
 import * as THREE from 'three';
 import type { DamageState, VehicleState } from '../../../shared/contract.ts';
+import { RIDER_PARTS } from '../../../shared/contract.ts';
 import type { V3 } from '../../mesh/geo.ts';
-import { LooseBody, stepLooseBody } from '../../effects/loose-bodies.ts';
 import type { Machine } from '../machines/machine.ts';
 import type { Palette } from '../skin.ts';
-import { Face } from './face.ts';
-import { Noodles } from './noodles.ts';
+import { Figure } from './figure.ts';
+import type { RoadFrame } from './figure.ts';
 import type { RiderModel } from './rider-kit.ts';
-import { THUMB } from './rider-kit.ts';
-import { BALL, BONE, facing, FIST, JOINTS, POSED, reach, RiderPose, RIDER_BODY, TAIL_LINKS } from './skeleton.ts';
-import { RIDER_PARTS } from '../../../shared/contract.ts';
+import { BALL, BONE, facing, FIST, JOINTS, reach, TAIL_LINKS } from './skeleton.ts';
 
 /** What the machine tells the rider each frame. */
-export interface RideFrame {
-  dt: number;
+export interface RideFrame extends RoadFrame {
   state: VehicleState;
   damage: DamageState;
-  root: THREE.Object3D;
   /** Chassis-space matrix of a machine bone. */
   bone(name: string): THREE.Matrix4;
-  groundPoint: THREE.Vector3;
-  groundNormal: THREE.Vector3;
-  /** First frame since the machine was new: anything already lost is simply not there. */
-  isFresh: boolean;
   isInside: boolean;
 }
 
@@ -37,10 +29,6 @@ const q1 = new THREE.Quaternion();
 const q2 = new THREE.Quaternion();
 const e1 = new THREE.Euler();
 const m1 = new THREE.Matrix4();
-const m2 = new THREE.Matrix4();
-const toRoot = new THREE.Matrix4();
-const down = new THREE.Vector3();
-const wind = new THREE.Vector3();
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 /** Seen from the saddle, a barrel chest and a shoulder hide half the road: hold them in. */
 const HELD_IN = new THREE.Matrix4().makeScale(1, 1, 0.4).setPosition(0, 0, 0.09);
@@ -53,66 +41,25 @@ const ASIDE = new THREE.Matrix4().makeTranslation(-0.05, 0, 0.22);
 const UP = new THREE.Vector3(0, 1, 0);
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 const ease = (rate: number, dt: number): number => 1 - Math.exp(-rate * dt);
-const rand = (spread: number): number => (Math.random() - 0.5) * 2 * spread;
 
 const WRIST = vec(JOINTS.wrist);
 const GRIP_FROM_WRIST = vec(FIST).sub(WRIST);
 const BALL_FROM_ANKLE = vec(BALL).sub(vec(JOINTS.ankle));
 const EYE = new THREE.Vector3(0, 1.635, -0.13);
-const thumbBase = vec(THUMB.base);
-const thumbWrapped = vec(THUMB.tip).sub(thumbBase).normalize();
-const thumbUp = new THREE.Quaternion().setFromUnitVectors(thumbWrapped, new THREE.Vector3(0.12, 0.05, -1).normalize());
-const LIMB_HALF = RIDER_PARTS.map((p) => RIDER_BODY[p].length / 2);
-const LIMB_RADIUS = RIDER_PARTS.map((p) => RIDER_BODY[p].radius);
-
-/** Seconds a thrown rider takes to leave the pose they were riding in. */
-const LETTING_GO = 0.14;
 const HEAD = BONE.head;
-const STILL_FOR = 0.6;
+const CARRIER = [BONE.upperArm, BONE.forearm, BONE.hand, BONE.thumb] as const;
 
-/** Poses the rider: riding, flying, and sitting up afterwards to say that all is well. */
-export class RiderDriver {
+/** Poses the rider on the machine. */
+export class RiderDriver extends Figure {
   /** Rider's eye in chassis space, moving a little with the head. */
   readonly eye = new THREE.Vector3();
-  isThrown = false;
   private readonly machine: Machine;
-  private readonly model: RiderModel;
-  private readonly palette: Palette;
-  private readonly pose = new RiderPose();
-  private readonly face: Face;
-  private readonly noodles = new Noodles();
-  /** Whoever is watching, in world space. */
-  private readonly watcher = new THREE.Vector3();
-  /** Acceleration of what the head is on, in the pose's space, and the head's own speed once it is flying. */
-  private readonly shake = new THREE.Vector3();
-  private readonly headAt = new THREE.Vector3();
-  private readonly headSpeed = new THREE.Vector3();
-  /** Heads are soft: how much taller than usual this one is, and how far it nods. */
-  private squash = 0;
-  private squashSpeed = 0;
+  /** How far a soft head nods. */
   private nod = 0;
   private nodSpeed = 0;
-  /** Ragdoll and sitting poses, in world space. */
-  private readonly ragdoll = new RiderPose();
-  private readonly sitting = new RiderPose();
-  private readonly offsetAt = new THREE.Vector3();
-  private readonly offsets = Array.from({ length: POSED }, () => new THREE.Quaternion());
-  private letGo = 0;
-  private stillFor = 0;
-  private upFor = -1;
-  private readonly restedAt = new THREE.Vector3();
-  private readonly lastPelvis = new THREE.Vector3();
-  private readonly flight = new THREE.Vector3();
-  private readonly course = new THREE.Vector3(0, 0, -1);
-  /** The last second or so of sliding: how far, and how far down. It gives away the slope. */
-  private readonly slide = new THREE.Vector3();
-  private readonly ground = new THREE.Vector3(0, 1, 0);
-  private lastLow = 0;
-  private readonly lastVelocity = new THREE.Vector3();
   private readonly nominalEye: THREE.Vector3;
   /** Where the head is when nothing is happening; the camera moves with the head from there. */
   private readonly headHome = new THREE.Vector3();
-  private time = 0;
   private corner = 0;
   private tuck = 0;
   private stand = 0;
@@ -123,32 +70,13 @@ export class RiderDriver {
   private flopSpeed = 0;
   private sway = 0;
   private swaySpeed = 0;
-  private wreckedFor = 0;
   private hasVelocity = false;
-  private readonly bodies: LooseBody[] = [];
-  private readonly isDropped: boolean[] = [];
-  private readonly tailTurns = Array.from({ length: TAIL_LINKS }, () => new THREE.Vector3(0, -1, 0));
-  private leaked = 0;
 
   constructor(machine: Machine, model: RiderModel, palette: Palette) {
+    super(model, palette);
     this.machine = machine;
-    this.model = model;
-    this.palette = palette;
-    this.face = new Face(model.eyes);
     this.nominalEye = vec(machine.eye.at);
     this.eye.copy(this.nominalEye);
-    for (const p of model.props) {
-      const b = new LooseBody();
-      b.half.set(...p.half);
-      this.bodies.push(b);
-      this.isDropped.push(false);
-    }
-  }
-
-  /** Tells the rider where the camera is. They look back. */
-  watch(from: THREE.Matrix4): void {
-    this.watcher.setFromMatrixPosition(from);
-    this.face.sight.hasCamera = true;
   }
 
   /** A knock through the frame: the body flops, and paperwork gets out. */
@@ -162,19 +90,10 @@ export class RiderDriver {
   }
 
   reset(): void {
-    this.isThrown = this.hasVelocity = false;
-    this.letGo = this.stillFor = this.corner = this.tuck = this.stand = this.panic = this.bob = this.bobSpeed = 0;
-    this.flop = this.flopSpeed = this.sway = this.swaySpeed = this.wreckedFor = this.leaked = this.time = 0;
-    this.squash = this.squashSpeed = this.nod = this.nodSpeed = 0;
-    this.shake.set(0, 0, 0);
-    // No wind left over from the last ride to blow a cape about.
-    this.lastVelocity.set(0, 0, 0);
-    this.flight.set(0, 0, 0);
-    this.face.rest();
-    this.upFor = -1;
-    this.isDropped.fill(false);
-    for (const b of this.bodies) b.active = false;
-    for (const t of this.tailTurns) t.set(0, -1, 0);
+    this.standUp();
+    this.hasVelocity = false;
+    this.corner = this.tuck = this.stand = this.panic = this.bob = this.bobSpeed = 0;
+    this.flop = this.flopSpeed = this.sway = this.swaySpeed = this.nod = this.nodSpeed = 0;
     this.eye.copy(this.nominalEye);
   }
 
@@ -184,7 +103,7 @@ export class RiderDriver {
     this.face.rest();
     this.ride(bone, root, 0, false);
     this.hang(1, root, false);
-    this.write(root, false, false);
+    this.pack(root, false, false);
   }
 
   /** Still in the garage, but nobody sits that still. */
@@ -192,7 +111,7 @@ export class RiderDriver {
     this.time += dt;
     this.ride(bone, root, dt, false);
     this.hang(dt, root, false);
-    this.write(root, false, false);
+    this.pack(root, false, false);
   }
 
   update(f: RideFrame): void {
@@ -213,7 +132,7 @@ export class RiderDriver {
     }
     this.hang(dt, root, isThrown);
     this.carry(f, isThrown);
-    this.write(root, isThrown, f.isInside);
+    this.pack(root, isThrown, f.isInside);
   }
 
   // ------------------------------------------------------------------ riding
@@ -268,15 +187,6 @@ export class RiderDriver {
     sight.isThrown = false;
     sight.satFor = -1;
     if (sight.speed > 0.5) sight.heading.copy(v1).divideScalar(sight.speed).applyQuaternion(q1);
-  }
-
-  /** A soft head on a stiff body: it flattens when shoved up, and springs back. */
-  private squeeze(dt: number): void {
-    const h = Math.min(dt, 1 / 60);
-    v1.copy(this.shake).applyQuaternion(q1.copy(this.pose.turns[HEAD]!).invert());
-    this.squashSpeed += (-v1.y * 0.95 - this.squash * 420 - this.squashSpeed * 8) * h;
-    this.squash = clamp(this.squash + this.squashSpeed * h, -0.26, 0.2);
-    this.pose.stretch[HEAD] = 1 + this.squash;
   }
 
   private ride(bone: (name: string) => THREE.Matrix4, root: THREE.Object3D, dt: number, isInside: boolean): void {
@@ -404,340 +314,24 @@ export class RiderDriver {
     reach(pose, BONE.upperArm, target, pole.set(-machine.seat.elbows[0], -0.5, 0.6).normalize(), 1);
   }
 
-  /** Right arm out, fist closed, thumb up, clear of a large face. `ahead` is the way the rider faces. */
-  private signal(share: number, ahead: THREE.Vector3, up: THREE.Vector3, pose = this.pose): void {
-    if (share <= 0) return;
-    const right = v4.crossVectors(ahead, up).normalize();
-    const pump = Math.sin(clamp((this.upFor > 0 ? this.upFor : this.wreckedFor) - 1.7, 0, 1.2) * 11) * 0.025;
-    pose.locate(BONE.torso, v1.set(JOINTS.shoulder[0], JOINTS.shoulder[1], JOINTS.shoulder[2]), target);
-    target.addScaledVector(right, 0.19).addScaledVector(up, 0.03 + pump).addScaledVector(ahead, 0.38);
-    // Thumb side up, back of the hand outward.
-    q1.setFromRotationMatrix(m1.makeBasis(right, v2.copy(ahead).negate(), v1.copy(up).negate()));
-    ARM.forEach((limb, i) => saved[i]!.copy(pose.turns[limb]!));
-    pose.turns[BONE.hand + 1]!.copy(q1);
-    target.sub(v1.copy(GRIP_FROM_WRIST).applyQuaternion(q1));
-    reach(pose, BONE.upperArm + 1, target, pole.copy(right).multiplyScalar(0.7).addScaledVector(up, -1), 1);
-    ARM.forEach((limb, i) => pose.turns[limb]!.copy(saved[i]!.slerp(pose.turns[limb]!, share)));
-    pose.join();
-  }
-
-  // ------------------------------------------------------------------ thrown
-
-  private readRagdoll(state: VehicleState): void {
-    const { ragdoll } = this;
-    const parts = state.rider!.parts;
-    ragdoll.stretch.fill(1);
-    ragdoll.pelvis.copy(parts[0]!.position as THREE.Vector3);
-    for (let i = 0; i < RIDER_PARTS.length; i++) ragdoll.turns[i]!.copy(parts[i]!.rotation as THREE.Quaternion);
-  }
-
-  /** The moment of parting: remember how far the seated pose is from the ragdoll's, and forget it gradually. */
-  private leave(f: RideFrame): void {
-    this.letGo = f.isFresh ? 0 : 1;
-    this.stillFor = 0;
-    this.upFor = -1;
-    this.lastPelvis.copy(this.ragdoll.pelvis);
-    this.ragdoll.join();
-    this.lastLow = this.lowest(UP);
-    this.slide.set(0, 0, 0);
-    this.ground.copy(f.groundNormal);
-    this.headAt.copy(f.state.rider!.parts[HEAD]!.position as THREE.Vector3);
-    this.headSpeed.copy(this.lastVelocity);
-    this.shake.set(0, 0, 0);
-    this.noodles.reset();
-    this.noodles.apply(this.ragdoll, 0);
-    this.face.stray(Math.random() < 0.5 ? 0 : 1, 0.6);
-    this.offsetAt.copy(this.pose.pelvis).applyQuaternion(f.root.quaternion).add(f.root.position).sub(this.ragdoll.pelvis);
-    this.pose.turns.forEach((q, i) => this.offsets[i]!.copy(f.root.quaternion).multiply(q).multiply(q1.copy(this.ragdoll.turns[i]!).invert()));
-  }
-
-  private fall(f: RideFrame): void {
-    const { pose, ragdoll, sitting } = this;
-    const { dt } = f;
-    this.flight.subVectors(ragdoll.pelvis, this.lastPelvis).divideScalar(Math.max(dt, 1e-3)).clampLength(0, 90);
-    const speed = this.flight.length();
-    ragdoll.join();
-    this.feelGround(dt);
-    this.lastPelvis.copy(ragdoll.pelvis);
-    if (dt > 0) this.stillFor = speed < 0.4 ? this.stillFor + dt : 0;
-    if (this.upFor < 0 && this.stillFor > STILL_FOR) {
-      this.upFor = 0;
-      this.restedAt.copy(ragdoll.pelvis);
-      this.sitDown();
-    } else if (this.upFor >= 0 && (speed > 2.5 || this.restedAt.distanceTo(ragdoll.pelvis) > 0.7)) {
-      // Hit by something else. Back to being a ragdoll.
-      this.letGo = 1;
-      this.offsetAt.copy(pose.pelvis).sub(ragdoll.pelvis);
-      pose.turns.forEach((q, i) => this.offsets[i]!.copy(q).multiply(q1.copy(ragdoll.turns[i]!).invert()));
-      this.upFor = -1;
-      this.stillFor = 0;
-    }
-
-    pose.copy(ragdoll);
-    this.noodles.apply(pose, dt);
-    // In flight there is nothing below to catch on.
-    this.noodles.keepOut(pose, ragdoll, this.ground, this.lowest(this.ground) - clamp((Math.abs(this.flight.dot(this.ground)) - 3) * 0.1, 0, 0.4));
-    if (this.letGo > 0) {
-      const share = smoothstep(this.letGo, 0, 1);
-      pose.pelvis.addScaledVector(this.offsetAt, share);
-      pose.turns.forEach((q, i) => q.premultiply(q1.identity().slerp(this.offsets[i]!, share)));
-      this.letGo = Math.max(0, this.letGo - dt / LETTING_GO);
-    }
-    if (this.upFor >= 0) {
-      this.upFor += dt;
-      const t = this.upFor;
-      pose.blend(sitting, (limb) => {
-        if (limb === BONE.pelvis || (limb >= BONE.thigh && limb < BONE.hand) || limb >= BONE.foot) return smoothstep(t, 0.05, 0.75);
-        if (limb === BONE.head) return smoothstep(t, 0.35, 1.1);
-        return smoothstep(t, 0.2, 0.95);
-      });
-      // Seeing stars.
-      const dizzy = (1 - smoothstep(t, 1.4, 2.4)) * smoothstep(t, 0.5, 1);
-      pose.turns[BONE.head]!.multiply(q1.setFromEuler(e1.set(Math.sin(t * 9) * 0.16 * dizzy, Math.sin(t * 6.3) * 0.3 * dizzy, Math.cos(t * 9) * 0.2 * dizzy)));
-      pose.join();
-      this.signal(smoothstep(t, 1.15, 1.5), this.ahead, this.up);
-    }
-    this.gape(f, speed);
-    pose.join();
-  }
-
-  /** What a face does in the air, on the way down, and sitting in the road. */
-  private gape({ dt, state }: RideFrame, speed: number): void {
-    const { pose, face, flight, headAt, headSpeed, shake } = this;
-    const { sight } = face;
-    if (dt > 0) {
-      v1.subVectors(state.rider!.parts[HEAD]!.position as THREE.Vector3, headAt).divideScalar(dt);
-      headAt.addScaledVector(v1, dt);
-      shake.subVectors(v1, headSpeed).divideScalar(Math.max(dt, 1 / 60)).clampLength(0, 70);
-      headSpeed.copy(v1);
-    }
-    this.squeeze(dt);
-    sight.isThrown = true;
-    sight.satFor = this.upFor;
-    sight.speed = speed;
-    sight.falling = -flight.y;
-    sight.airTime = sight.reading = sight.panic = 0;
-    if (speed > 0.5) sight.heading.copy(flight).divideScalar(speed);
-    sight.camera.copy(this.watcher);
-    const head = pose.turns[HEAD]!;
-    face.think(dt, head, pose.centers[HEAD]!);
-    if (this.upFor >= 0) head.multiply(q1.setFromEuler(e1.set(face.pitch, -face.yaw, 0, 'YXZ')));
-    face.look(dt, head, v1.copy(shake).applyQuaternion(q2.copy(head).invert()));
-  }
-
-  private readonly ahead = new THREE.Vector3(0, 0, 1);
-  private readonly up = new THREE.Vector3(0, 1, 0);
-
-  /** The lowest part of a tumbling body follows the road. */
-  private feelGround(dt: number): void {
-    const { slide, lastPelvis, ragdoll, ground } = this;
-    const low = this.lowest(UP);
-    v1.subVectors(ragdoll.pelvis, lastPelvis).setY(low - this.lastLow);
-    this.lastLow = low;
-    slide.multiplyScalar(Math.exp(-dt / 1.2)).add(v1);
-    if (Math.hypot(slide.x, slide.z) < 0.6) return;
-    v2.crossVectors(slide, UP).normalize();
-    v1.crossVectors(v2, slide).normalize();
-    if (v1.y > 0.8) ground.copy(v1);
-  }
-
-  /** How far along `up` the lowest part of the ragdoll is. Of a body at rest, that part is on the ground. */
-  private lowest(up: THREE.Vector3): number {
-    const { ragdoll } = this;
-    let low = Infinity;
-    for (let i = 0; i < RIDER_PARTS.length; i++) {
-      v1.set(0, 1, 0).applyQuaternion(ragdoll.turns[i]!);
-      low = Math.min(low, ragdoll.centers[i]!.dot(up) - Math.abs(v1.dot(up)) * Math.max(0, LIMB_HALF[i]! - LIMB_RADIUS[i]!) - LIMB_RADIUS[i]!);
-    }
-    return low;
-  }
-
-  /** Works out how to sit where the ragdoll has come to rest, facing back up the hill. */
-  private sitDown(): void {
-    const { sitting, ragdoll, up, ahead, ground } = this;
-    const low = this.lowest(ground);
-    up.copy(ground).add(UP).normalize();
-    ahead.copy(this.course).negate().applyAxisAngle(UP, 0.42);
-    ahead.addScaledVector(up, -ahead.dot(up)).normalize();
-    const right = v2.crossVectors(ahead, up).normalize().clone();
-    const seat = ragdoll.pelvis.clone().addScaledVector(ground, low - ragdoll.pelvis.dot(ground));
-    const frame = new THREE.Quaternion().setFromRotationMatrix(m1.makeBasis(right, up, v1.copy(ahead).negate()));
-    const place = (x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 => out.set(x, y, z).applyQuaternion(frame).add(seat);
-    // The same, but `y` above the road instead of the seat.
-    const onRoad = (x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 => place(x, y, z, out).addScaledVector(ground, low + y - out.dot(ground));
-
-    sitting.stretch.fill(1);
-    place(0, 0.13, 0, sitting.pelvis);
-    const turn = (limb: number, x: number, y: number, z: number): void => {
-      sitting.turns[limb]!.copy(frame).multiply(q1.setFromEuler(e1.set(x, y, z, 'YXZ')));
-    };
-    turn(BONE.pelvis, 0.3, 0, 0);
-    turn(BONE.torso, 0.08, 0, 0.05);
-    turn(BONE.head, 0.05, 0, 0);
-    turn(BONE.foot, 0.15, 0.35, 0);
-    turn(BONE.foot + 1, 0.3, -0.4, 0);
-    turn(BONE.hand, 0.2, 0, 0);
-    turn(BONE.hand + 1, 0, 0, 0);
-    sitting.join();
-    for (const k of [0, 1] as const) {
-      const side = k ? 1 : -1;
-      onRoad(side * (k ? 0.2 : 0.15), 0.11, k ? -0.72 : -0.56, target);
-      reach(sitting, BONE.thigh + k, target, pole.copy(up).addScaledVector(right, side * 0.35), -1);
-    }
-    onRoad(-0.36, 0.12, 0.2, target);
-    reach(sitting, BONE.upperArm, target, pole.copy(right).multiplyScalar(-0.5).addScaledVector(ahead, -1), 1);
-    place(0.2, 0.42, -0.3, target);
-    reach(sitting, BONE.upperArm + 1, target, pole.copy(right).multiplyScalar(0.6).addScaledVector(up, -1), 1);
-  }
-
-  // ------------------------------------------------------------------ cloth and cargo
-
-  /** Cape or tie: every link swings toward where gravity and the wind would have it, later links later. */
-  private hang(dt: number, root: THREE.Object3D, isWorld: boolean): void {
-    const { tail } = this.model;
-    if (!tail) return;
-    const { pose, palette, time } = this;
-    const isCape = tail.flutter <= 1;
-    // Down and wind, in the space the pose is in.
-    down.set(0, -1, 0);
-    wind.copy(isWorld ? this.flight : this.lastVelocity).negate();
-    if (!isWorld) {
-      q1.copy(root.quaternion).invert();
-      down.applyQuaternion(q1);
-      wind.applyQuaternion(q1);
-    }
-    const speed = wind.length();
-    const gust = smoothstep(speed, 1.5, 17);
-    if (speed > 0.1) wind.divideScalar(speed);
-    const torso = pose.turns[tail.limb]!;
-    const back = v3.set(0, 0, isCape ? 1 : -1).applyQuaternion(torso);
-    const across = v4.set(1, 0, 0).applyQuaternion(torso);
-    pose.locate(tail.limb, target.set(...tail.joints[0]!), target);
-    for (let i = 0; i < TAIL_LINKS; i++) {
-      const wave = Math.sin(time * (9 + gust * 11) - i * 1.15) * 0.2 * tail.flutter * (0.15 + gust) * (0.5 + i * 0.3);
-      const goal = pole.copy(down).multiplyScalar(1.05 - gust * 0.85).addScaledVector(wind, gust * tail.lift);
-      if (isCape) goal.addScaledVector(down, -0.12 * gust);
-      else goal.addScaledVector(across, gust * (i === 0 ? 0.55 : 0.4)).addScaledVector(down, -gust * (i === 0 ? 2.6 : 0.75));
-      goal.addScaledVector(back, wave).addScaledVector(across, wave * 0.35);
-      // It lies on the body, not in it.
-      const clear = goal.dot(back) - (isCape ? 0.1 : i === 0 ? 0.12 : gust > 0.4 ? -2 : 0);
-      if (clear < 0) goal.addScaledVector(back, -clear);
-      goal.normalize();
-      const link = this.tailTurns[i]!;
-      link.lerp(goal, dt >= 1 ? 1 : ease(16 - i * 2.4, dt)).normalize();
-      const [a, b] = [tail.joints[i]!, tail.joints[i + 1]!];
-      // The modelled link hangs a little off vertical; turn that direction on to the wanted one.
-      facing(v2.copy(link).negate(), isCape ? back : pole.copy(back).negate(), q1);
-      q2.setFromAxisAngle(v2.set(1, 0, 0), Math.atan2(b[2] - a[2], a[1] - b[1]));
-      q1.multiply(q2);
-      const length = Math.hypot(b[1] - a[1], b[2] - a[2]);
-      palette.matrices[BONE.tail + i]!.compose(target, q1, ONE).multiply(m1.makeTranslation(-a[0], -a[1], -a[2]));
-      target.addScaledVector(link, length);
-    }
-  }
-
-  /** Hold on to things while seated; let everything go when thrown. */
-  private carry(f: RideFrame, isThrown: boolean): void {
-    const { props } = this.model;
-    const { dt } = f;
-    let papersOut = 0;
-    props.forEach((p, i) => {
-      const b = this.bodies[i]!;
-      if (p.isPaper && this.isDropped[i]) papersOut++;
-      if (!this.isDropped[i] && (isThrown || (p.isPaper && papersOut < this.leaked))) {
-        this.isDropped[i] = true;
-        papersOut += p.isPaper ? 1 : 0;
-        if (f.isFresh) return;
-        this.pose.matrix(p.limb, m2);
-        if (!isThrown) m2.premultiply(f.root.matrixWorld);
-        m2.decompose(v1, b.rotation, v2);
-        b.position.set(...p.center).applyMatrix4(m2);
-        b.velocity.copy(f.state.linearVelocity as THREE.Vector3).multiplyScalar(p.isPaper ? 0.75 : 0.96);
-        b.velocity.x += rand(p.isPaper ? 3.5 : 1.6);
-        b.velocity.y += (p.isPaper ? 1.5 : 2.4) + Math.random() * 2.6;
-        b.velocity.z += rand(p.isPaper ? 3.5 : 1.6);
-        b.spin.set(rand(7), rand(7), rand(7));
-        b.launch();
-      }
-      if (!b.active || b.isAsleep) return;
-      if (b.position.distanceToSquared(f.root.position) < 144) {
-        b.planePoint.copy(f.groundPoint);
-        b.planeNormal.copy(f.groundNormal);
-      }
-      if (p.isPaper) flutter(b, dt, i, this.time);
-      else stepLooseBody(b, dt);
+  /** From the saddle, hide what would hide the road. */
+  private pack(root: THREE.Object3D, isWorld: boolean, isInside: boolean): void {
+    this.write(root, isWorld);
+    if (!isInside || isWorld) return;
+    const { matrices } = this.palette;
+    matrices[HEAD]!.copy(HIDDEN);
+    matrices[BONE.torso]!.multiply(HELD_IN);
+    for (let k = 0; k < 2; k++) matrices[BONE.upperArm + k]!.multiply(SHRUNK[k]!);
+    const { seat, eye } = this.machine;
+    const isInTheWay = seat.carry !== null && seat.carry.at[1] > eye.at[1] - 0.2;
+    if (isInTheWay) for (const limb of CARRIER) matrices[limb]!.premultiply(ASIDE);
+    for (let i = BONE.pupil; i <= BONE.collar; i++) matrices[i]!.copy(HIDDEN);
+    // A tie in the face hides the bars.
+    for (let i = 0; i < TAIL_LINKS; i++) matrices[BONE.tail + i]!.copy(HIDDEN);
+    this.model.props.forEach((p, i) => {
+      if (this.isDropped[i]) return;
+      if (p.limb === BONE.head) matrices[BONE.prop + i]!.copy(HIDDEN);
+      else if (isInTheWay && !p.isHidden) matrices[BONE.prop + i]!.premultiply(ASIDE);
     });
   }
-
-  /** Bone matrices for the shader, in the machine's space. */
-  private write(root: THREE.Object3D, isWorld: boolean, isInside: boolean): void {
-    const { pose, palette, model } = this;
-    const { matrices } = palette;
-    root.updateMatrixWorld();
-    toRoot.copy(root.matrixWorld).invert();
-    for (let i = 0; i < POSED; i++) {
-      pose.matrix(i, matrices[i]!);
-      if (isWorld) matrices[i]!.premultiply(toRoot);
-    }
-    if (isWorld && model.tail) for (let i = 0; i < TAIL_LINKS; i++) matrices[BONE.tail + i]!.premultiply(toRoot);
-    const isSignalling = smoothstep(this.upFor > 0 ? this.upFor : this.wreckedFor + 0.45, 1.35, 1.5);
-    for (const k of [0, 1]) {
-      const thumb = matrices[BONE.thumb + k]!.copy(matrices[BONE.hand + k]!);
-      if (k === 0 || isSignalling <= 0) continue;
-      const big = 1 + 0.8 * isSignalling;
-      m1.compose(thumbBase, q1.identity().slerp(thumbUp, isSignalling), v1.set(big, big, big)).multiply(m2.makeTranslation(-thumbBase.x, -thumbBase.y, -thumbBase.z));
-      thumb.multiply(m1);
-    }
-    model.props.forEach((p, i) => {
-      const m = matrices[BONE.prop + i]!;
-      const b = this.bodies[i]!;
-      if (!this.isDropped[i]) m.copy(p.isHidden ? HIDDEN : matrices[p.limb]!);
-      else if (!b.active) m.copy(HIDDEN);
-      else m.compose(b.position, b.rotation, ONE).multiply(m1.makeTranslation(-p.center[0], -p.center[1], -p.center[2])).premultiply(toRoot);
-    });
-    matrices[BONE.collar]!.copy(matrices[BONE.torso]!);
-    this.face.write(matrices, matrices[HEAD]!);
-    if (isInside && !isWorld) {
-      matrices[HEAD]!.copy(HIDDEN);
-      matrices[BONE.torso]!.multiply(HELD_IN);
-      for (let k = 0; k < 2; k++) matrices[BONE.upperArm + k]!.multiply(SHRUNK[k]!);
-      const { seat, eye } = this.machine;
-      const isInTheWay = seat.carry !== null && seat.carry.at[1] > eye.at[1] - 0.2;
-      if (isInTheWay) for (const limb of CARRIER) matrices[limb]!.premultiply(ASIDE);
-      for (let i = BONE.pupil; i <= BONE.collar; i++) matrices[i]!.copy(HIDDEN);
-      // A tie in the face hides the bars.
-      for (let i = 0; i < TAIL_LINKS; i++) matrices[BONE.tail + i]!.copy(HIDDEN);
-      model.props.forEach((p, i) => {
-        if (this.isDropped[i]) return;
-        if (p.limb === BONE.head) matrices[BONE.prop + i]!.copy(HIDDEN);
-        else if (isInTheWay && !p.isHidden) matrices[BONE.prop + i]!.premultiply(ASIDE);
-      });
-    }
-  }
-}
-
-const ONE = new THREE.Vector3(1, 1, 1);
-const CARRIER = [BONE.upperArm, BONE.forearm, BONE.hand, BONE.thumb] as const;
-const ARM = [BONE.upperArm + 1, BONE.forearm + 1, BONE.hand + 1] as const;
-const saved = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()];
-
-/** A sheet of paper: quick to stop, slow to land, never straight down. */
-function flutter(b: LooseBody, dt: number, seed: number, time: number): void {
-  b.age += dt;
-  const gap = v1.subVectors(b.position, b.planePoint).dot(b.planeNormal);
-  if (gap < 0.02) {
-    b.position.addScaledVector(b.planeNormal, 0.012 - gap);
-    b.velocity.multiplyScalar(1 - ease(6, dt));
-    b.velocity.addScaledVector(b.planeNormal, -Math.min(0, b.velocity.dot(b.planeNormal)));
-    q1.setFromUnitVectors(v1.set(0, 1, 0).applyQuaternion(b.rotation).multiplyScalar(Math.sign(v1.dot(b.planeNormal)) || 1), b.planeNormal);
-    b.rotation.premultiply(q2.identity().slerp(q1, ease(8, dt))).normalize();
-    b.rest(dt);
-    return;
-  }
-  const phase = time * 3.1 + seed * 2.4;
-  v2.set(Math.sin(phase) * 1.7, -1.15 + 0.7 * Math.cos(phase * 2), Math.cos(phase * 0.8) * 1.5);
-  b.velocity.lerp(v2, ease(b.velocity.lengthSq() > 40 ? 2.6 : 3.4, dt));
-  b.position.addScaledVector(b.velocity, dt);
-  q1.setFromEuler(e1.set(Math.cos(phase) * 3.4 * dt, 1.6 * dt, Math.sin(phase) * 3.4 * dt));
-  b.rotation.premultiply(q1).normalize();
 }

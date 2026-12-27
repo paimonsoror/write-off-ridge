@@ -10,7 +10,9 @@ import { StuntTracker } from '../src/core/stunt-tracker.ts';
 import { createPhysics } from '../src/physics/index.ts';
 import { type RunOutcome, type VehicleConfig, type VehicleModelId } from '../src/shared/contract.ts';
 import { FLEET_CATALOG } from '../src/shared/fleet-catalog.ts';
-import { clampConfig, isRide, LINEUP, specOf, stockConfig, VEHICLE_ORDER } from '../src/shared/vehicle-catalog.ts';
+import { createRollerAutopilot } from '../src/physics/rollers/autopilot.ts';
+import type { RollerState } from '../src/physics/rollers/index.ts';
+import { clampConfig, isRide, isRoller, LINEUP, specOf, stockConfig, VEHICLE_ORDER } from '../src/shared/vehicle-catalog.ts';
 import { LOOKS } from '../dev/track-looks.ts';
 import { courseById } from '../src/track/courses/index.ts';
 import { createTrackLayout } from '../src/track/layout.ts';
@@ -71,7 +73,9 @@ async function createRunner(course: string): Promise<(job: Job) => Result> {
     stunts.reset();
     // Never less than the driver's own idea of a car, so tables for ordinary cars stay comparable.
     const halfWidth = Math.max(1, specOf(job.car).halfExtents.x);
-    const pilot = createAutopilot(track, { ...DRIVERS[job.driver], halfWidth, seed: job.seed });
+    const driver = DRIVERS[job.driver];
+    const pilot = isRoller(job.car) ? null : createAutopilot(track, { ...driver, halfWidth, seed: job.seed });
+    const roller = isRoller(job.car) ? createRollerAutopilot(track, job.car, { cruiseKmh: driver?.cruiseKmh, wander: driver?.wander, seed: job.seed }) : null;
     const byCourseZone: Record<string, number> = {};
     const log: string[] = [];
     let outcome: RunOutcome | null = null;
@@ -79,7 +83,7 @@ async function createRunner(course: string): Promise<(job: Job) => Result> {
     let bestDistance = 0;
     let bestAt = 0;
     while (!outcome && judge.elapsed < TIME_LIMIT_S) {
-      physics.step(STEP, pilot.drive(physics.vehicle));
+      physics.step(STEP, roller ? roller.drive(physics.vehicle as RollerState) : pilot!.drive(physics.vehicle));
       outcome = judge.update(STEP, physics.vehicle, physics.damage, subject.follow(STEP, physics.vehicle));
       if (judge.distance > bestDistance + 1) {
         bestDistance = judge.distance;
@@ -99,7 +103,7 @@ async function createRunner(course: string): Promise<(job: Job) => Result> {
         const v = physics.vehicle;
         const at = track.locate(v.position, judge.cursor);
         log.push(
-          `  t=${judge.elapsed.toFixed(0)} d=${at.distance.toFixed(0)} lat=${at.lateral.toFixed(1)}/${pilot.lineAt(at.distance).toFixed(1)}` +
+          `  t=${judge.elapsed.toFixed(0)} d=${at.distance.toFixed(0)} lat=${at.lateral.toFixed(1)}/${pilot?.lineAt(at.distance).toFixed(1) ?? '-'}` +
             ` h=${at.height.toFixed(1)} ${v.speedKmh.toFixed(0)}km/h g${v.gear} heat=${v.brakeHeat01.toFixed(2)} dmg=${physics.damage.totaledPercent.toFixed(1)} ${zone}`,
         );
       }
@@ -139,7 +143,7 @@ if (!isMainThread) {
     return i >= 0 ? args[i + 1] : undefined;
   };
   const wanted = opt('cars');
-  const groups: Record<string, readonly string[]> = { rides: LINEUP.filter(isRide), fleet: Object.keys(FLEET_CATALOG) };
+  const groups: Record<string, readonly string[]> = { rides: LINEUP.filter(isRide), rollers: LINEUP.filter(isRoller), fleet: Object.keys(FLEET_CATALOG) };
   const cars = (groups[wanted ?? ''] ?? wanted?.split(',') ?? VEHICLE_ORDER) as VehicleModelId[];
   const drivers = opt('drivers')?.split(',') ?? ['expert', 'good', 'rookie'];
   const seeds = Number(opt('seeds') ?? 4);

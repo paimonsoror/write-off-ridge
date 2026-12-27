@@ -1,5 +1,5 @@
 import type { RunSummary, VehicleConfig } from '../shared/contract.ts';
-import { isRide, specOf } from '../shared/vehicle-catalog.ts';
+import { isRide, isRoller, specOf } from '../shared/vehicle-catalog.ts';
 import type { Breakdown, SectionId } from './breakdown.ts';
 import { partyOf } from './grade.ts';
 import { sliderShare } from './tuning.ts';
@@ -47,6 +47,38 @@ const LEVERS: Readonly<Record<SectionId, readonly Lever[]>> = {
     { applies: (c) => c.tireGrip > 1.5, advice: 'Less tire grip lets it slide instead of tripping over.' },
     { applies: always, advice: 'Hit the ramps square, with the wheels straight.' },
   ],
+};
+
+/** A wheel with somebody in it has no nose to brake with and no belly to scrape. */
+const ROLLER_BLAME: Readonly<Record<SectionId, string>> = {
+  front: 'Most of it is from rolling straight into things.',
+  rear: 'Most of it came from behind.',
+  roof: 'Most of it came down on top.',
+  sides: 'The sides took most of it.',
+  wheels: 'The landings took most of it.',
+};
+
+const ROLLER_LEVERS: Readonly<Record<SectionId, readonly Lever[]>> = {
+  wheels: [
+    { applies: (c) => c.crashBounce < 0.8, advice: 'Turn crash bounce up. What bounces breaks less.' },
+    { applies: (c) => c.chassisDurability < 1.7, advice: 'Make it stronger. It lands a lot.' },
+    { applies: always, advice: 'Come down where the road goes down too. It hurts less.' },
+  ],
+  front: [
+    { applies: (c) => c.tireGrip < 2.2, advice: 'More grip gets it around things, and not into them.' },
+    { applies: (c) => sliderShare(c, 'massKg') < 0.75, advice: 'Make it heavier, and let the other thing get out of the way.' },
+    { applies: always, advice: 'Look further ahead. It needs a long think before every bend.' },
+  ],
+  rear: [
+    { applies: (c) => c.chassisDurability < 1.7, advice: 'Make it stronger, and mind who is behind you.' },
+    { applies: always, advice: 'Keep it rolling. What stands still gets hit.' },
+  ],
+  sides: [
+    { applies: (c) => c.modelId !== 'hamster_ball' && c.tireGrip > 1.2, advice: 'Less grip lets it land sideways without tripping.' },
+    { applies: (c) => c.modelId !== 'hamster_ball', advice: 'It only stands up for as long as it rolls, so do not let it get slow.' },
+    { applies: always, advice: 'Turn early. It takes its time.' },
+  ],
+  roof: [{ applies: always, advice: 'Keep it rolling. There is always more where that came from.' }],
 };
 
 /** What to know about a stretch of road that no slider helps with, by course and by the name of the stretch. */
@@ -99,10 +131,23 @@ function blameFor(id: SectionId, { config, upsideDownSeconds = 0 }: RunSummary):
   return isLong ? 'It spent too long on its roof.' : BLAME.roof;
 }
 
+const worstOf = ({ rows }: Breakdown): Breakdown['rows'][number] => rows.reduce((a, b) => (b.points > a.points ? b : a));
+
+function rollerTip({ outcome, config }: RunSummary, breakdown: Breakdown, local: string | undefined): string {
+  if (outcome === 'finished' && breakdown.total < 5) return `Nothing to fix. ${partyOf(config.modelId).rider} would like to get out now.`;
+  if (outcome === 'overboard') return `It cleared the guard rail. ${local ?? 'Lift off before the edge. It rolls on by itself.'}`;
+  if (outcome === 'thrown') return 'No seat belts were fitted, and nobody had asked for any. A stronger shell keeps people in it.';
+  if (breakdown.total < 3) return `Hardly a mark on it. ${outcome === 'stranded' ? 'It just stopped, so keep it rolling.' : 'Stay in next time and see what the later zones do.'}`;
+  const { id } = worstOf(breakdown);
+  const { applies, advice } = ROLLER_LEVERS[id].find((lever) => lever.applies(config))!;
+  return `${ROLLER_BLAME[id]} ${applies === always && local ? local : advice}`;
+}
+
 /** One line of advice from what actually did the damage. Avoids "%", which the pen font lacks. */
 export function pickTip(summary: RunSummary, breakdown: Breakdown): string {
   const { outcome, config, courseId = '', peakBrakeHeat01 = 0, telemetry } = summary;
   const local = LOCAL_ADVICE[courseId]?.[telemetry.currentZone];
+  if (isRoller(config.modelId)) return rollerTip(summary, breakdown, local);
   if (outcome === 'finished' && breakdown.total < 5) {
     if (isRide(config.modelId)) return config.modelId === 'tricycle' ? 'Nothing to fix. I have told everyone in the office.' : 'Nothing to fix. Now do it on the tricycle.';
     return config.modelId === 'micro_van'
@@ -128,7 +173,7 @@ export function pickTip(summary: RunSummary, breakdown: Breakdown): string {
       ? 'Hardly a mark on it, so this was balance or grip. Lower the ride height to keep it upright.'
       : 'Hardly a mark on it. Stay in next time and see what the later zones do.';
   }
-  const worst = breakdown.rows.reduce((a, b) => (b.points > a.points ? b : a));
+  const worst = worstOf(breakdown);
   const blame = blameFor(worst.id, summary);
   // Never turned over, so whatever hit the roof came from above.
   if (worst.id === 'roof' && summary.upsideDownSeconds === 0) return `${blame} ${local ?? 'Something came down on it, so keep moving.'}`;

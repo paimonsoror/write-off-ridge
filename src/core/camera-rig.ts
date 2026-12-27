@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { CameraMode, TrackLayout, Vec3, VehicleState } from '../shared/contract.ts';
-import type { CameraMount } from '../shared/view-contract.ts';
+import type { CameraMount, VehicleView } from '../shared/view-contract.ts';
 import { stageCameraAt, stageShot } from '../stages/index.ts';
 import type { StageCamera } from '../stages/index.ts';
 
@@ -71,6 +71,8 @@ export class CameraRig {
   across: { readonly narrowest: number; readonly widest: number } | null = null;
   /** Set by the game whenever the car changes. */
   mounts: { readonly cockpit: CameraMount; readonly hood: CameraMount } | null = null;
+  /** See `VehicleView.eye`. */
+  eye: VehicleView['eye'] | null = null;
 
   private readonly canvas: HTMLElement;
   private track: TrackLayout;
@@ -308,6 +310,11 @@ export class CameraRig {
 
   /** Bolted to the car: rolls over with it. */
   private updateMounted(dt: number, state: VehicleState, view: 'hood' | 'cockpit'): void {
+    if (view === 'cockpit' && this.eye) {
+      this.camera.position.copy(this.eye.position as THREE.Vector3);
+      this.camera.quaternion.copy(this.eye.rotation as THREE.Quaternion);
+      return;
+    }
     const mount = this.mounts?.[view];
     if (!mount) return;
     const rotation = this.quat.copy(state.rotation as THREE.Quaternion);

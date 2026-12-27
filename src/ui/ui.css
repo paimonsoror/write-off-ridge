@@ -243,7 +243,7 @@
     left: 0;
     right: 0;
     /* Leaves room for the controls on the left, and keeps the sign centred. */
-    width: min(26em, 100% - 46em);
+    width: min(26em, 100% - 60em);
     margin: 0 auto;
   }
   .progress {
@@ -388,6 +388,25 @@
     display: grid;
     justify-items: end;
     gap: 0.5em;
+    > div:first-child {
+      display: flex;
+      gap: 0.5em;
+    }
+  }
+  .disaster {
+    padding: 0.5em 0.75em 0.32em;
+    line-height: 1.1;
+    font-weight: 700;
+    contain: layout style;
+    opacity: 0;
+    transition: opacity 400ms;
+    b {
+      font-weight: 900;
+    }
+  }
+  .disaster.is-on {
+    opacity: 1;
+    transition: none;
   }
   .stunt-total {
     padding: 0.5em 0.75em 0.32em;
@@ -404,15 +423,15 @@
     visibility: visible;
   }
   .stunt-call {
-    display: grid;
-    grid-template-columns: 1fr auto;
+    display: flex;
     align-items: baseline;
-    column-gap: 1em;
-    min-width: 11em;
-    max-width: 17em;
-    padding: 0.6em 0.85em 0.35em;
+    justify-content: space-between;
+    gap: 0.9em;
+    min-width: 9em;
+    padding: 0.55em 0.85em 0.35em;
+    font-size: 1.15em;
     line-height: 1.1;
-    font-weight: 700;
+    white-space: nowrap;
     color: #fff;
     background-color: var(--color-scenic);
     outline: 1px solid rgb(255 255 255 / 0.75);
@@ -421,20 +440,16 @@
     contain: layout style;
     opacity: 0;
     transition: opacity 250ms;
+    b {
+      font-weight: 800;
+    }
   }
   .stunt-call.is-on {
     opacity: 1;
     transition: none;
   }
-  .stunt-label {
-    grid-column: 1 / -1;
-    font-size: 1.15em;
-    font-weight: 800;
-  }
   .stunt-score {
-    font-size: 1.4em;
-    font-weight: 900;
-    line-height: 1.15;
+    font-size: 1.2em;
   }
   .stunt-call[data-state='live'] .stunt-score {
     display: none;
@@ -798,10 +813,8 @@
     }
     .stunt-call {
       position: absolute;
-      top: 13.6em;
+      top: 11.6em;
       right: 0;
-      width: max-content;
-      min-width: 11em;
     }
     .diamond {
       display: none;
@@ -815,6 +828,7 @@
   @media (prefers-reduced-motion: reduce) {
     .act,
     .hit,
+    .disaster,
     .air,
     .progress {
       transition: none;

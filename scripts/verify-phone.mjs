@@ -1,11 +1,12 @@
 // Pre-deploy gate for the phone version. Start `npm run preview` first, then:
-//   node scripts/verify-phone.mjs [http://localhost:4173] [folded|opened|start|changes|lost|machines|places|leaks]
+//   node scripts/verify-phone.mjs [http://localhost:4173] [folded|opened|board|start|changes|lost|machines|rollers|places|leaks]
 // Plays with touches only, on a page the size of a folding phone. Nothing here says how fast a real phone is.
 // `folded` and `opened` play from the first screen to the yard and back, on the small screen and the large one.
-// `start` is about what gets loaded and what a browser may lack, `changes` about turning, folding and leaving the
-// page in the middle of a run, `lost` about the graphics being taken away. `machines` takes all of them for a drive,
+// `board` puts names on it, on both screens. `start` is about what gets loaded and what a browser may lack, `changes` about turning, folding and leaving the
+// page in the middle of a run, `lost` about the graphics being taken away. `machines` takes all of them for a drive, `rollers` looks at the ones that are nothing but a wheel,
 // `places` goes everywhere, `leaks` watches memory. `all`, or nothing, is everything, one after the other.
 import { mkdirSync } from 'node:fs';
+import { ROLLER_CATALOG, ROLLER_SLIDERS } from '../src/shared/roller-catalog.ts';
 import { LINEUP, specOf } from '../src/shared/vehicle-catalog.ts';
 import { STAGES } from '../src/stages/plans.ts';
 import { COURSES } from '../src/track/courses/index.ts';
@@ -94,27 +95,39 @@ async function fingersOn(page) {
 }
 
 /** Everything there is to touch: big enough, on the screen, and not on top of something else. */
-async function checkReach(page, label) {
-  const bad = await page.evaluate((least) => {
+const whatIsInTheWay = (page) =>
+  page.evaluate((least) => {
     const seen = [...document.querySelectorAll('#ui button, #ui input, .photos canvas')].filter((e) => {
       if (!e.getClientRects().length) return false;
       const cover = [...document.querySelectorAll('.cover:not([hidden])')].at(-1);
-      return !cover || cover.contains(e);
+      if (cover) return cover.contains(e);
+      // The sheet lies on top of the claim, but not on the buttons it leaves free.
+      const sheet = document.querySelector('.sheet');
+      return getComputedStyle(e).visibility !== 'hidden' && (!sheet || sheet.contains(e) || !!e.closest('.acts'));
     });
     const name = (e) => (e.getAttribute('aria-label') || e.textContent || e.className || e.tagName).slice(0, 24);
+    /** As much of it as its row lets through. */
+    const shown = (e) => {
+      const [r, row] = [e, e.closest('.row, .posters')].map((x) => x?.getBoundingClientRect());
+      return { left: Math.max(r.left, row?.left ?? r.left), right: Math.min(r.right, row?.right ?? r.right), top: r.top, bottom: r.bottom };
+    };
     const found = [];
     for (const [i, e] of seen.entries()) {
       const r = e.getBoundingClientRect();
+      const mine = shown(e);
       if (e.tagName !== 'CANVAS' && Math.min(r.width, r.height) < least) found.push(`${name(e)} is ${Math.round(r.width)}x${Math.round(r.height)}`);
       const scrolls = e.closest('.row, .posters');
       if (!scrolls && (r.left < 0 || r.top < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5)) found.push(`${name(e)} is off the screen`);
       for (const other of seen.slice(i + 1)) {
-        const o = other.getBoundingClientRect();
-        if (r.left < o.right - 1 && o.left < r.right - 1 && r.top < o.bottom - 1 && o.top < r.bottom - 1) found.push(`${name(e)} overlaps ${name(other)}`);
+        const o = shown(other);
+        if (mine.left < o.right - 1 && o.left < mine.right - 1 && r.top < o.bottom - 1 && o.top < r.bottom - 1) found.push(`${name(e)} overlaps ${name(other)}`);
       }
     }
     return { count: seen.length, found };
   }, FINGER_PX);
+
+async function checkReach(page, label) {
+  const bad = await whatIsInTheWay(page);
   note(`${label}: every control can be hit with a thumb`, bad.count > 0 && bad.found.length === 0, bad.found.join('; ') || `${bad.count} of them`);
 }
 
@@ -124,7 +137,7 @@ async function checkPlay(browser, size, tag) {
   const { page, issues } = await open(phone);
   const shot = (name) => page.screenshot({ path: `${shots}/${tag}-${name}.png` });
   await page.locator('.lobby .choice').first().waitFor();
-  note('the first screen says where the other machines are', /other 17 machines wait in the Yard/.test(await page.locator('.lobby').innerText()));
+  note('the first screen says where the other machines are', (await page.locator('.lobby').innerText()).includes(`other ${LINEUP.length - 3} machines wait in the Yard`));
   await page.locator('.lobby .loud').waitFor({ timeout: 60_000 });
   await checkReach(page, 'first screen');
   await page.getByRole('radio', { name: 'Breadbox' }).tap();
@@ -175,9 +188,14 @@ async function checkPlay(browser, size, tag) {
   await page.evaluate(() => {
     const g = window.__game;
     window.__turned = 0;
+    let before = g.physics.vehicle.airTimeSeconds;
     const watch = () => {
-      if (g.stageRun.judge.phase !== 'flight' || !g.physics.vehicle.isAirborne) return;
-      window.__turned = g.stunts.pitch / (Math.PI * 2);
+      const { rotation: q, angularVelocity: w, airTimeSeconds, isAirborne } = g.physics.vehicle;
+      if (g.stageRun.judge.phase !== 'flight' || !isAirborne) return;
+      // How fast it goes round the line from one door to the other.
+      const rate = w.x * (1 - 2 * (q.y * q.y + q.z * q.z)) + w.y * 2 * (q.x * q.y + q.w * q.z) + w.z * 2 * (q.x * q.z - q.w * q.y);
+      window.__turned += (Math.abs(rate) * Math.max(0, airTimeSeconds - before)) / (Math.PI * 2);
+      before = airTimeSeconds;
       requestAnimationFrame(watch);
     };
     watch();
@@ -190,15 +208,16 @@ async function checkPlay(browser, size, tag) {
   await shot('flick');
   await phase(page, 'summary');
   const run = await page.evaluate(() => {
-    const { stunts, stage } = window.__game.summary;
-    return { stunts: stunts.map((s) => s.label), cleared: stage.report.cleared, turned: window.__turned };
+    const { stunts, stage, score } = window.__game.summary;
+    return { points: score.points, stunts: stunts.map((s) => s.label), cleared: stage.report.cleared, turned: window.__turned };
   });
   note('one short flick down turns the car over backwards', run.turned > 0.75, `${run.turned.toFixed(2)} turns before it touched anything, ${run.stunts.join(', ')}`);
   note('nothing is shouted over the claim', await page.locator('.shout').innerText() === '');
   await page.waitForTimeout(900);
   await shot('claim');
   await checkReach(page, 'claim');
-  note('the claim says what was cleared', (await page.locator('.verdict').innerText()).includes(`${run.cleared} of 40`));
+  const said = await page.locator('.verdict').innerText();
+  note('the claim says how many points, and what was cleared', said.replace(/\D/g, '').startsWith(String(run.points)) && said.includes(`${run.cleared} of 40`), `${run.points} points`);
 
   await button(page, 'Watch it').tap();
   await phase(page, 'replay');
@@ -266,6 +285,181 @@ async function checkPlay(browser, size, tag) {
   const shared = await pc.page.evaluate(() => ({ cleared: window.__game.save.stageRecords.forty_cars?.cleared, model: window.__game.config.modelId }));
   note('the version for a computer knows the record and the machine', shared.cleared >= run.cleared && shared.model === 'muscle_gt', JSON.stringify(shared));
   note('no console errors on the way round', issues.length + pc.issues.length === 0, [...issues, ...pc.issues].join(' | '));
+  await phone.close();
+}
+
+const BOARD_KEY = 'write-off-ridge:leaderboard:v1';
+/** Nine names at the first jump, too good for most. */
+const NAMES = ['Mia', 'Leo', 'Dad', 'Nana', 'Captain Dent'];
+const seedBoard = (points) => ({
+  names: NAMES,
+  boards: { forty_cars: points.map((n, i) => ({ name: NAMES[i % NAMES.length], modelId: LINEUP[(i * 3) % LINEUP.length], points: n, remembered: 'Room for one more', totaledPercent: 50, at: Date.UTC(2026, 11, 1) + i })) },
+});
+
+/** Points, a name for them, and who else has been there. For somebody in a hurry, too. */
+async function checkBoard(browser, size, tag) {
+  const phone = await newPhone(browser, size);
+  await phone.addInitScript(([key, board]) => { if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(board)); }, [BOARD_KEY, seedBoard([90_000, 80_000, 70_000, 60_000, 50_000, 40_000, 30_000, 20_000, 10])]);
+  const { page, issues } = await open(phone);
+  const shot = (name) => page.screenshot({ path: `${shots}/${tag}-${name}.png` });
+  const board = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)).boards.forty_cars, BOARD_KEY);
+  const mine = () => page.locator('.verdict .is-mine span').textContent();
+  const toClaim = async () => {
+    await fastForward(page, 60);
+    await page.locator('.claim').waitFor();
+    await page.waitForTimeout(700);
+  };
+  const names = page.getByRole('group', { name: 'Who was driving?' });
+  await setOff(page);
+  await toClaim();
+  note(`${tag}: a run that is good enough is asked for a name`, await names.isVisible() && /No\. 9 at Forty Cars/.test(await page.locator('.verdict').innerText()));
+  await checkReach(page, `${tag}: names`);
+  const place = await loud(page).boundingBox();
+  const asked = Date.now();
+  await loud(page).tap();
+  await phase(page, 'racing');
+  const waited = Date.now() - asked;
+  note(`${tag}: Again doesn't wait for a name`, waited < 600 && (await board()).length === 9, `${waited} ms`);
+  await page.waitForTimeout(500);
+  note(`${tag}: the second run comes with a hint as well`, await page.locator('.hint').isVisible());
+
+  await toClaim();
+  await button(page, 'Somebody else').tap();
+  const input = page.getByRole('textbox');
+  note(`${tag}: only asking for the keyboard brings it up`, await input.evaluate((e) => e === document.activeElement));
+  await page.setViewportSize({ width: size.width, height: Math.round(size.height * 0.42) });
+  await page.waitForTimeout(400);
+  await shot('typing');
+  // R, P, M, C and V are keys of the game on a computer.
+  await page.keyboard.type('<b>RPmcv</b>xyz');
+  const box = await input.boundingBox();
+  note(`${tag}: with a keyboard in the way the name stays in view and nothing else happens`,
+    box.y >= 0 && box.y + box.height < size.height * 0.42 && await page.evaluate(() => window.__game.phase) === 'summary' && await page.locator('.turn-me').isHidden() && await pauseCard(page).count() === 0);
+  await page.keyboard.press('Enter');
+  await page.setViewportSize(size);
+  await page.waitForTimeout(400);
+  note(`${tag}: what was typed is on the board, and is only text`, await mine() === '<b>RPmcv</b>' && (await board())[8].name === '<b>RPmcv</b>' && await page.locator('.verdict .is-mine span *').count() === 0, await mine());
+  await shot('signed');
+  await checkReach(page, `${tag}: signed`);
+  const after = await loud(page).boundingBox();
+  note(`${tag}: Again stays where it is`, Math.hypot(after.x - place.x, after.y - place.y) < 1);
+
+  await button(page, 'Wrong name?').tap();
+  await page.waitForTimeout(600);
+  await button(page, 'Nana').tap();
+  const now = await board();
+  note(`${tag}: a wrong name is put right with one tap`, await mine() === 'Nana' && now.length === 10 && now[8].name === 'Nana' && !now.some(({ name }) => name.includes('RP')));
+
+  await button(page, 'The bill ›').tap();
+  await page.waitForTimeout(200);
+  await shot('bill');
+  await checkReach(page, `${tag}: the bill`);
+  const bill = await page.evaluate(() => {
+    const figure = (e) => Number(e.textContent.replace(/\D/g, ''));
+    return { lines: [...document.querySelectorAll('.bill li b')].map(figure), sum: figure(document.querySelector('.sum b')), points: window.__game.summary.score.points, ten: document.querySelectorAll('.sheet .ten li').length };
+  });
+  note(`${tag}: the bill adds up, next to the ten best`, bill.lines.reduce((a, b) => a + b, 0) === bill.points && bill.sum === bill.points && bill.ten === 10, `${bill.lines.join(' + ')} = ${bill.sum}`);
+  await button(page, 'Watch it').tap();
+  await phase(page, 'replay');
+  await page.waitForTimeout(500);
+  await button(page, 'Skip').tap();
+  await phase(page, 'summary');
+  note(`${tag}: nobody is asked twice after a replay`, await mine() === 'Nana' && await names.count() === 0);
+
+  await loud(page).tap();
+  await phase(page, 'racing');
+  await button(page, 'Pause').tap();
+  await button(page, 'Give up').tap();
+  await phase(page, 'summary');
+  note(`${tag}: nobody is asked for a name to nothing`, await names.count() === 0 && await page.locator('.verdict strong').innerText().then((t) => /^0\s*points/.test(t)));
+  await backToYard(page);
+  note(`${tag}: the yard says who has to be beaten`, /Mia leads, 90,000/.test(await page.getByRole('button', { name: /^Where to/ }).innerText()));
+  await page.getByRole('button', { name: /^Where to/ }).tap();
+  await page.locator('.poster', { hasText: 'Forty Cars' }).getByRole('button', { name: /leads/ }).tap();
+  await page.waitForTimeout(300);
+  await shot('ten-best');
+  await checkReach(page, `${tag}: ten best`);
+  const all = await page.evaluate(() => [...document.querySelectorAll('.ten li')].map((e) => e.getBoundingClientRect()).every((r) => r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth && r.height > 20));
+  note(`${tag}: all ten fit on one screen`, all && await page.locator('.ten li').count() === 10);
+  await button(page, 'Go there').tap();
+  await loud(page).tap();
+  await phase(page, 'racing');
+  note(`${tag}: and go there goes there`, await page.evaluate(() => window.__game.stageRun?.layout.stage.id === 'forty_cars'));
+  note(`${tag}: no console errors around the board`, issues.length === 0, issues.join(' | '));
+  await phone.close();
+}
+
+/** The three that are nothing but a wheel: what there is to set, and what the thumbs do. */
+async function checkRollers(browser) {
+  const { phone, page, issues } = await openYard(browser);
+  const fingers = await fingersOn(page);
+  const { width, height } = FOLDED;
+  for (const [i, id] of Object.keys(ROLLER_CATALOG).entries()) {
+    const { name } = specOf(id);
+    await button(page, 'Change something').tap();
+    await page.locator('.drawer .choice').nth(LINEUP.indexOf(id)).tap();
+    note(`${name}: has a picture`, await page.locator('.drawer .choice[aria-checked="true"] img').evaluate(async (e) => { await e.decode().catch(() => {}); return e.src.includes('/vehicles/') && e.naturalWidth >= 100; }));
+    await button(page, 'Parts').tap();
+    note(`${name}: nothing to fit, and it says why`, await page.locator('.drawer .contents dd').count() === 6 && await page.getByRole('radio').count() === 0);
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${shots}/roller-${i}-parts.png` });
+    await button(page, 'Setup').tap();
+    await checkReach(page, `${name}: setup`);
+    await page.getByRole('radio', { name: /^By hand/ }).tap();
+    const seen = [];
+    for (let n = 0; n <= ROLLER_SLIDERS.length; n++) {
+      seen.push(await page.getByRole('slider').getAttribute('aria-label'));
+      await page.locator('.by-hand button').tap();
+    }
+    note(`${name}: only what does something can be set`, new Set(seen).size === ROLLER_SLIDERS.length && seen[0] === seen.at(-1), seen.slice(1).join(', '));
+    await button(page, 'Done').tap();
+    await loud(page).tap();
+    await phase(page, 'racing');
+    await uncovered(page);
+    const car = () => page.evaluate(() => {
+      const { physics: { vehicle }, track, judge } = window.__game;
+      return { speed: vehicle.speedKmh, steer: vehicle.steer, lateral: track.locate(vehicle.position, judge.cursor).lateral, windups: vehicle.roller.counts?.windups ?? 0 };
+    });
+    await page.waitForFunction(() => window.__game.physics.vehicle.speedKmh > 25, null, { timeout: 15_000 });
+    const before = await car();
+    await fingers.press(1, 200, height - 110);
+    await fingers.drag(1, 250, height - 110);
+    await page.waitForTimeout(500);
+    const right = await car();
+    await fingers.drag(1, 150, height - 110);
+    await page.waitForTimeout(700);
+    const left = await car();
+    await fingers.lift(1);
+    note(`${name}: rolls off by itself and steers both ways`, right.steer > 0.1 && right.lateral > before.lateral && left.steer < -0.1, `${before.speed.toFixed(0)} km/h, ${right.steer.toFixed(2)} and ${left.steer.toFixed(2)}`);
+    await page.waitForTimeout(600);
+    await button(page, 'Pause').tap();
+    await button(page, 'Start over').tap();
+    await phase(page, 'racing');
+    await page.waitForFunction(() => window.__game.stageRun.judge.phase === 'flight' && window.__game.physics.vehicle.airTimeSeconds > 0.4, null, { timeout: 40_000 });
+    const low = await car();
+    await fingers.press(2, width - 120, height - 130);
+    for (const up of [30, 60, 80]) await fingers.drag(2, width - 120, height - 130 - up);
+    await page.waitForTimeout(900);
+    const high = await car();
+    await page.screenshot({ path: `${shots}/roller-${i}-flight.png` });
+    if (i === 0) note('the hint says what a wheel does in the air', /push up to bounce further/.test(await page.locator('.hint').innerText()));
+    await fingers.lift(2);
+    note(`${name}: pushing up in the air winds it up`, high.windups > low.windups + 0.4, `${(high.windups - low.windups).toFixed(1)} turns more`);
+    await fastForward(page, 60);
+    await page.locator('.claim').waitFor();
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: `${shots}/roller-${i}-claim.png` });
+    await checkReach(page, `${name}: claim`);
+    await backToYard(page);
+  }
+  // Nothing fits on a bike either, and that comes with a letter.
+  await button(page, 'Change something').tap();
+  await page.getByRole('radio', { name: 'Trundle' }).tap();
+  await button(page, 'Parts').tap();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${shots}/tricycle-parts.png` });
+  note('asking for parts for a tricycle gets a letter', await page.locator('.drawer .refusal').isVisible() && await page.getByRole('radio').count() === 0);
+  note('no console errors with rollers', issues.length === 0, issues.join(' | '));
   await phone.close();
 }
 
@@ -527,6 +721,7 @@ async function checkPlaces(browser) {
     }, id);
     if (ended !== 'summary' || (id !== null && run.at !== id) || !Number.isFinite(run.kept)) failed.push(`${name}: ${ended}, ${JSON.stringify(run)}`);
     await page.waitForTimeout(250);
+    for (const thing of (await whatIsInTheWay(page)).found) failed.push(`claim at ${name}: ${thing}`);
     await page.screenshot({ path: `${shots}/place-${id ?? 'downhill'}-claim.png` });
     await backToYard(page);
   }
@@ -576,10 +771,15 @@ async function checkLeaks(browser) {
 const PARTS = {
   folded: (browser) => checkPlay(browser, FOLDED, 'folded'),
   opened: (browser) => checkPlay(browser, OPENED, 'opened'),
+  board: async (browser) => {
+    await checkBoard(browser, FOLDED, 'folded');
+    await checkBoard(browser, OPENED, 'opened');
+  },
   start: checkStart,
   changes: checkChanges,
   lost: checkLost,
   machines: checkMachines,
+  rollers: checkRollers,
   places: checkPlaces,
   leaks: checkLeaks,
 };

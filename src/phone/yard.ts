@@ -1,12 +1,15 @@
 import { MOD_SLOTS } from '../shared/contract.ts';
 import type { CarArea, ModLoadout, StageChoice, UiCallbacks, VehicleConfig } from '../shared/contract.ts';
-import { LINEUP, limitsOf, specOf, stockConfig } from '../shared/vehicle-catalog.ts';
+import type { RollerModelId } from '../shared/roller-catalog.ts';
+import { LINEUP, isRide, isRoller, limitsOf, specOf, stockConfig } from '../shared/vehicle-catalog.ts';
+import { leaderText } from '../ui/board-words.ts';
 import { BUILDS, matchBuild } from '../ui/builds.ts';
 import { h } from '../ui/dom.ts';
 import { partPicture, picture, portrait, poster, shortName } from '../ui/pictures.ts';
-import { findPlace } from '../ui/places.ts';
-import { PRESETS, TUNABLES, TUNABLE_KEYS, matchPreset, presetConfig } from '../ui/tuning.ts';
-import type { PresetId } from '../ui/tuning.ts';
+import { boardAt, findPlace } from '../ui/places.ts';
+import { refusalFor } from '../ui/refusals.ts';
+import { NO_PARTS, rollerParts } from '../ui/roller-parts.ts';
+import { TUNABLES, matchPreset, presetConfig, presetsFor, settingName, tunablesFor } from '../ui/tuning.ts';
 import { choice, choices, tap } from './controls.ts';
 import { isBoxy, pageShape } from './shape.ts';
 
@@ -22,12 +25,6 @@ export interface Yard {
 
 type Drawer = 'machine' | 'setup' | 'parts' | 'by-hand';
 
-const PRESET_GIST: Readonly<Record<PresetId, string>> = {
-  stock: 'As it was sold',
-  stiff_track: 'Low, flat, no nonsense',
-  bouncy_baja: 'Soft, tall, forgiving',
-  tumbleweed: 'Trips over its own shadow',
-};
 const NAME_COLOR = '#fffaf0';
 const NAME_AREA = { left: 0.3, right: 0.7, top: 0.1, bottom: 0.32 } as const;
 
@@ -60,7 +57,7 @@ export function createYard(callbacks: UiCallbacks, onPlaces: () => void): Yard {
     const current = matchPreset(config);
     return choices(
       'Setup',
-      ...PRESETS.map(({ id, label }) => choice(id === current, () => change({ ...presetConfig(id, config.modelId), mods: config.mods ?? {} }), label, h('small', {}, PRESET_GIST[id]))),
+      ...presetsFor(config.modelId).map(({ id, label, gist }) => choice(id === current, () => change({ ...presetConfig(id, config.modelId), mods: config.mods ?? {} }), label, h('small', {}, gist))),
       choice(current === null, () => open('by-hand'), 'By hand', h('small', {}, current ? 'One thing at a time' : 'Yours, as it stands')),
     );
   };
@@ -73,10 +70,27 @@ export function createYard(callbacks: UiCallbacks, onPlaces: () => void): Yard {
     );
   };
 
+  /** Not things to pick: nothing fits on a wheel. */
+  const contents = (modelId: RollerModelId): HTMLElement =>
+    h('div', { class: 'contents' }, h('p', {}, NO_PARTS), h('dl', { class: 'row' }, ...rollerParts(modelId).map(({ place, part }) => h('div', {}, h('dt', {}, place), h('dd', {}, part)))));
+
+  /** Nor on anything with a saddle, and there is a letter about it. */
+  const refusal = (): HTMLElement => {
+    const { stamp, reason } = refusalFor(config.modelId);
+    return h('div', { class: 'refusal' }, h('strong', {}, stamp), h('p', {}, reason));
+  };
+
+  const parts = (): HTMLElement => {
+    const { modelId } = config;
+    return isRoller(modelId) ? contents(modelId) : isRide(modelId) ? refusal() : kits();
+  };
+
   /** One slider, as wide as the screen, and a button to the next. */
   const byHand = (): HTMLElement => {
-    const key = TUNABLE_KEYS[sliderAt]!;
-    const { label, unit, format } = TUNABLES[key];
+    const keys = tunablesFor(config.modelId);
+    const key = keys[sliderAt % keys.length]!;
+    const { unit, format } = TUNABLES[key];
+    const label = settingName(key, config.modelId);
     const { min, max, step: size } = limitsOf(config.modelId)[key];
     const reading = (): string => `${format(config[key])} ${unit}`;
     const value = h('output', {}, reading());
@@ -87,13 +101,13 @@ export function createYard(callbacks: UiCallbacks, onPlaces: () => void): Yard {
       callbacks.onConfigChange(config);
     });
     const next = tap('quiet', () => {
-      sliderAt = (sliderAt + 1) % TUNABLE_KEYS.length;
+      sliderAt = (sliderAt + 1) % keys.length;
       draw();
     }, `${label} ›`);
     return h('div', { class: 'by-hand' }, next, input, value);
   };
 
-  const DRAWERS: Readonly<Record<Drawer, () => HTMLElement>> = { machine: machines, setup: setups, parts: kits, 'by-hand': byHand };
+  const DRAWERS: Readonly<Record<Drawer, () => HTMLElement>> = { machine: machines, setup: setups, parts, 'by-hand': byHand };
 
   function drawDrawer(shown: Drawer): HTMLElement {
     const tab = (id: Drawer, label: string): HTMLButtonElement => {
@@ -113,7 +127,7 @@ export function createYard(callbacks: UiCallbacks, onPlaces: () => void): Yard {
     const place = findPlace(placeId);
     const { name, style } = specOf(config.modelId);
     const best = stages && place.best(stages);
-    const where = tap('where card', onPlaces, picture(poster(placeId)), h('span', {}, place.name, h('small', {}, best?.text ?? place.facts)));
+    const where = tap('where card', onPlaces, picture(poster(placeId)), h('span', {}, place.name, h('small', {}, (stages && leaderText(boardAt(stages, placeId))) ?? best?.text ?? place.facts)));
     where.setAttribute('aria-label', `Where to? ${place.name}`);
     const tag = h('div', { class: 'tag card' }, ...(drawer ? [name] : []), h('small', {}, style));
 
@@ -155,7 +169,8 @@ export function createYard(callbacks: UiCallbacks, onPlaces: () => void): Yard {
     carArea() {
       const isBox = isBoxy(pageShape());
       if (drawer) return { left: 0.1, top: 0.02, right: 0.9, bottom: 0.6, distance: isBox ? 12 : 10.4, height: 1.5 };
-      return { left: 0.1, top: 0.1, right: 0.9, bottom: 0.98, distance: isBox ? 9 : 6.6, height: 1.4 };
+      // A wheel is taller than anything else that small, and its name stands behind it.
+      return { left: 0.1, top: isRoller(config.modelId) ? 0.2 : 0.1, right: 0.9, bottom: 0.98, distance: isBox ? 9 : isRoller(config.modelId) ? 7.6 : 6.6, height: 1.4 };
     },
   };
 }

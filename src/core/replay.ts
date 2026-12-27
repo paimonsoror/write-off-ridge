@@ -12,6 +12,7 @@ import type {
   VehicleState,
   WheelState,
 } from '../shared/contract.ts';
+import type { RollerMotion } from '../shared/roller-catalog.ts';
 import { DAMAGE_ZONES, RIDER_PARTS } from '../shared/contract.ts';
 
 const SURFACES: readonly SurfaceKind[] = ['asphalt', 'ramp', 'bump', 'grass', 'rock', 'concrete', 'metal', 'prop'];
@@ -21,6 +22,8 @@ const DAMAGE_FLOATS = 4 + DAMAGE_ZONES.length;
 const FRAME_FLOATS = 1 + BODY_FLOATS + 4 * WHEEL_FLOATS + DAMAGE_FLOATS;
 const RIDER_FLOATS = 7 * RIDER_PARTS.length;
 const TRAILER_FLOATS = 14 + 2 * WHEEL_FLOATS;
+const ROLLER_FLOATS = 9;
+const PASSENGERS: readonly RollerMotion['passenger'][] = ['running', 'tumbling', 'wedged', 'out'];
 const SLOW_MOTION = 0.38;
 /** Impacts at least this severe get slow motion around them. */
 const HIGHLIGHT_SEVERITY = 0.45;
@@ -58,6 +61,9 @@ export class ReplayRecorder {
   /** One block a frame, for vehicles that tow something. */
   private towed = new Float32Array(0);
   private hasTrailer = false;
+  /** Likewise, for machines that are nothing but a wheel. */
+  private rolled = new Float32Array(0);
+  private hasRoller = false;
   readonly impacts: TimedImpact[] = [];
   readonly props: TimedProp[] = [];
   readonly lostParts: TimedPart[] = [];
@@ -66,6 +72,7 @@ export class ReplayRecorder {
     this.count = 0;
     this.hasRider = false;
     this.hasTrailer = false;
+    this.hasRoller = false;
     this.thrownFrom = Infinity;
     this.impacts.length = 0;
     this.props.length = 0;
@@ -79,6 +86,7 @@ export class ReplayRecorder {
   record(time: number, v: VehicleState, damage: DamageState, movedProps: readonly PropState[]): void {
     if (v.rider) this.recordRider(v.rider);
     if (v.trailer) this.recordTrailer(v.trailer);
+    if (v.roller) this.recordRoller(v.roller);
     this.frames = withRoom(this.frames, (this.count + 1) * FRAME_FLOATS);
     const f = this.frames;
     let i = this.count++ * FRAME_FLOATS;
@@ -114,6 +122,31 @@ export class ReplayRecorder {
     i = put3(f, put3(f, i, trailer.linearVelocity), trailer.angularVelocity);
     f[i++] = +trailer.isHitched;
     for (const w of trailer.wheels) i = putWheel(f, i, w);
+  }
+
+  /** Its place and its carriage are the vehicle's own pose, and whoever is outside is the thrown rider. */
+  private recordRoller(roller: RollerMotion): void {
+    this.hasRoller = true;
+    let i = this.count * ROLLER_FLOATS;
+    this.rolled = withRoom(this.rolled, i + ROLLER_FLOATS);
+    const f = this.rolled;
+    i = put4(f, i, roller.shell.rotation);
+    for (const n of [roller.roll, roller.spin, roller.passengerAngle, PASSENGERS.indexOf(roller.passenger), roller.toppled01]) f[i++] = n;
+  }
+
+  private sampleRoller(lo: number, hi: number, t: number, { vehicle: v, roller, rider }: ReplayState): void {
+    const { mix, step, mix4 } = between(this.rolled, lo * ROLLER_FLOATS, hi * ROLLER_FLOATS, t);
+    mix4(roller.shell.rotation);
+    roller.roll = mix();
+    roller.spin = mix();
+    // The short way round: it goes from half a turn ahead to half a turn behind.
+    const from = this.rolled[lo * ROLLER_FLOATS + 6]!, by = mix() - from;
+    roller.passengerAngle = from + (Math.abs(by) > Math.PI * t ? by - Math.sign(by) * Math.PI * 2 * t : by);
+    roller.passenger = PASSENGERS[step()] ?? 'running';
+    roller.toppled01 = mix();
+    for (const pose of [roller.shell, roller.carriage]) Object.assign(pose.position, v.position);
+    Object.assign(roller.carriage.rotation, v.rotation);
+    roller.outside = v.rider?.isThrown ? rider.parts[0] : undefined;
   }
 
   private recordRider(rider: RiderState): void {
@@ -184,6 +217,8 @@ export class ReplayRecorder {
     mix4(v.rotation);
     mix3(v.linearVelocity);
     mix3(v.angularVelocity);
+    v.roller = this.hasRoller ? out.roller : undefined;
+    if (v.roller) this.sampleRoller(lo, hi, t, out);
     v.forwardSpeed = mix();
     v.speedKmh = mix();
     v.gear = step();
@@ -216,6 +251,8 @@ export interface ReplayState {
   rider: RiderState;
   /** Likewise, for a recording of something that tows. */
   trailer: TrailerState;
+  /** Likewise, for a recording of something that is nothing but a wheel. */
+  roller: RollerMotion;
   damage: Mutable<DamageState> & { zones: Record<(typeof DAMAGE_ZONES)[number], number> };
 }
 
@@ -227,6 +264,10 @@ export function createReplayState(): ReplayState {
   });
   return {
     rider: { isThrown: false, isSettled: false, parts: RIDER_PARTS.map((): Pose => ({ position: zero(), rotation: { x: 0, y: 0, z: 0, w: 1 } })) },
+    roller: {
+      shell: { position: zero(), rotation: { x: 0, y: 0, z: 0, w: 1 } }, carriage: { position: zero(), rotation: { x: 0, y: 0, z: 0, w: 1 } },
+      roll: 0, spin: 0, passengerAngle: 0, passenger: 'running', toppled01: 0,
+    },
     trailer: {
       position: zero(), rotation: { x: 0, y: 0, z: 0, w: 1 }, linearVelocity: zero(), angularVelocity: zero(),
       isHitched: true, wheels: [wheel(), wheel()],

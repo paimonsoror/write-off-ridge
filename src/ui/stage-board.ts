@@ -1,11 +1,13 @@
 import type { StageChoice } from '../shared/contract.ts';
+import { leaderText } from './board-words.ts';
 import { button, choices, words } from './buttons.ts';
 import { h, LiveText } from './dom.ts';
 import { skySign } from './emblems.ts';
 import { picture, poster } from './pictures.ts';
-import { JUMPS, PLACES, RUNS } from './places.ts';
+import { boardAt, JUMPS, PLACES, RUNS } from './places.ts';
 import type { Place } from './places.ts';
 import { targetStrip } from './stage-art.ts';
+import { standings } from './ten-best.ts';
 
 export interface StageBoard {
   readonly root: HTMLElement;
@@ -24,6 +26,8 @@ type Page = 'runs' | 'jumps';
 function createPoster(place: Place, onPick: () => void): Poster {
   const { id, name, facts, brief, sky, jump } = place;
   const best = h('em', { hidden: true });
+  const leader = h('em', { class: 'poster-leader', hidden: true });
+  const ten = h('span', { class: 'poster-ten' });
   const strip = jump && targetStrip(id!, jump.count);
   const root = button(
     'poster',
@@ -36,6 +40,7 @@ function createPoster(place: Place, onPick: () => void): Poster {
       picture(poster(id)),
       ...(sky ? [h('span', { class: 'poster-sky' }, skySign(sky.sign))] : []),
       best,
+      leader,
     ),
     h(
       'span',
@@ -45,15 +50,23 @@ function createPoster(place: Place, onPick: () => void): Poster {
       h('span', {}, brief),
       ...(jump ? [h('span', { class: 'poster-speed' }, 'Minimum ', h('b', {}, String(jump.minimumKmh)), '\u00a0km/h'), strip!.root] : []),
     ),
+    ten,
   );
   return {
     root,
     update(choice) {
       const record = place.best(choice);
+      const entries = boardAt(choice, id);
+      const leading = leaderText(entries);
       strip?.tick(record?.cleared ?? 0);
-      best.hidden = record === null;
+      leader.hidden = leading === null;
+      // Upright pictures are too narrow for a long name and its points in one line.
+      leader.replaceChildren(...(leading === null ? [] : [h('span', {}, entries[0]!.name), leading.slice(entries[0]!.name.length)]));
+      // Whoever leads is the one to beat. Until somebody does, it is one's own best.
+      best.hidden = record === null || (leading !== null && !record.isSwept);
       best.textContent = record?.text ?? '';
       best.className = record?.isSwept ? 'poster-stamp' : 'poster-best';
+      ten.replaceChildren(...(entries.length > 0 ? standings(entries) : [h('span', { class: 'nobody' }, 'No names yet. It could be anybody\u2019s.')]));
       root.setAttribute('aria-pressed', String(id === choice.selected));
     },
   };
@@ -111,10 +124,18 @@ export function createStageBoard(onPick: (id: string | null) => void, onClose: (
     walls.jumps.hidden = page !== 'jumps';
   };
   const pages = choices(h('div', { class: 'tabs' }, ...tabs.map(({ el }) => el)), 'Kind of place', tabs, turnTo);
+  const names = button('board-names', () => showNames(!isNaming), 'The ten best');
+  let isNaming = false;
+  /** Turns every poster round: on the back is who did best there. */
+  const showNames = (isOn: boolean): void => {
+    isNaming = isOn;
+    names.setAttribute('aria-pressed', String(isOn));
+    root.classList.toggle('is-naming', isOn);
+  };
   const root = h(
     'section',
     { class: 'board', 'aria-label': 'Where to', hidden: true },
-    h('header', {}, h('h2', {}, 'Where should we look for you?'), pages.root, button('board-back', onClose, 'Back to the car', h('kbd', {}, 'Esc'))),
+    h('header', {}, h('h2', {}, 'Where should we look for you?'), pages.root, names, button('board-back', onClose, 'Back to the car', h('kbd', {}, 'Esc'))),
     walls.runs,
     walls.jumps,
   );
@@ -132,6 +153,7 @@ export function createStageBoard(onPick: (id: string | null) => void, onClose: (
     root,
     open(choice) {
       for (const card of posters.values()) card.update(choice);
+      showNames(false);
       swept.set(`${JUMPS.filter((jump) => jump.best(choice)?.isSwept).length} of ${JUMPS.length} cleared`);
       turnTo(JUMPS.some(({ id }) => id === choice.selected) ? 'jumps' : 'runs');
       root.hidden = false;

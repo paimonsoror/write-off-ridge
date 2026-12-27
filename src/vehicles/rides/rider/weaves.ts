@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { lattice } from '../../noise.ts';
 
 /** What clothes, shoes and faces are made of. */
-export const WEAVE = { none: 0, rib: 1, knit: 2, twill: 3, leather: 4, cord: 5, terry: 6, skin: 7, linen: 8, felt: 9, rubber: 10 } as const;
+export const WEAVE = { none: 0, rib: 1, knit: 2, twill: 3, leather: 4, cord: 5, terry: 6, skin: 7, linen: 8, felt: 9, rubber: 10, fur: 11 } as const;
 export type Weave = (typeof WEAVE)[keyof typeof WEAVE];
 
 /** A finish says what it is made of in its light channel, above every lamp there is. */
@@ -75,6 +75,17 @@ const cells = (n: number, seed: number, isGap: boolean): Field => {
 };
 const [weft, creases, pores, down, loops, wax, dust, nap, grit] = [grain(16, 2, 3), grain(4, 2, 31), cells(11, 21, true), grain(32, 1, 7), cells(11, 51, false), grain(5, 2, 61), grain(48, 1, 71), grain(12, 3, 81), grain(24, 2, 91)];
 
+/** Tufts in `n` rows, each lying over the root of the next. */
+const tufts = (n: number, seed: number): Field => {
+  const start = Float32Array.from({ length: n }, (_, i) => lattice(i, 0, n, seed));
+  return (u, v) => {
+    const x = u * n + 0.7 * Math.sin(2 * PI * v);
+    const t = v * 3 + start[((floor(x) % n) + n) % n]!;
+    return dome(x - floor(x) - 0.5) * (1 - 0.75 * (t - floor(t)));
+  };
+};
+const [under, over] = [tufts(11, 101), tufts(17, 103)];
+
 const FABRICS: Record<Weave, Fabric> = {
   [WEAVE.none]: { tile: 1, height: () => 1, bump: 0, hollow: 0, fuzz: 0 },
   // Somebody's aunt made this: fat ribs, each a plait of slanting stitches.
@@ -89,6 +100,7 @@ const FABRICS: Record<Weave, Fabric> = {
   [WEAVE.linen]: { tile: 0.034, height: (u, v) => { const p = dome(across(u, 12)); const q = dome(across(v, 12)); return (floor(u * 12) + floor(v * 12)) % 2 ? p * (0.6 + 0.4 * q) : q * (0.6 + 0.4 * p); }, bump: 1.5, hollow: 0.14, fuzz: 0.12 },
   [WEAVE.felt]: { tile: 0.08, height: (u, v) => nap(u, v) * 1.1, bump: 2, hollow: 0.22, fuzz: 0.55 },
   [WEAVE.rubber]: { tile: 0.06, height: grit, bump: 0.7, hollow: 0.1, fuzz: 0.05 },
+  [WEAVE.fur]: { tile: 0.13, height: (u, v) => max(under(u, v), 0.9 * over(u, v)), bump: 2.6, hollow: 0.3, fuzz: 1 },
 };
 const LAYERS = Object.values(FABRICS);
 export const tileOf = (w: Weave): number => FABRICS[w].tile;

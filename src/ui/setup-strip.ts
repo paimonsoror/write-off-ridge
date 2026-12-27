@@ -1,8 +1,8 @@
 import type { TunableKey, VehicleConfig } from '../shared/contract.ts';
-import { limitsOf, specOf } from '../shared/vehicle-catalog.ts';
+import { isRoller, limitsOf, specOf } from '../shared/vehicle-catalog.ts';
 import { button } from './buttons.ts';
 import { h, LiveText, svg } from './dom.ts';
-import { direction, TUNABLE_KEYS, TUNABLES } from './tuning.ts';
+import { direction, settingName, TUNABLE_KEYS, TUNABLES, tunablesFor } from './tuning.ts';
 
 export interface SetupStrip {
   readonly root: HTMLElement;
@@ -34,7 +34,8 @@ interface Setting {
 
 /** A name, a value and a slider. */
 function createSetting(key: TunableKey, { onInput, onPoint }: Actions): Setting {
-  const { label, unit, format } = TUNABLES[key];
+  const { unit, format } = TUNABLES[key];
+  const title = new LiveText();
   const value = new LiveText();
   const input = h('input', { type: 'range', id: `tune-${key}` });
   const stockMark = h('i', {});
@@ -50,7 +51,7 @@ function createSetting(key: TunableKey, { onInput, onPoint }: Actions): Setting 
   const root = h(
     'div',
     { class: 'setting' },
-    h('label', { for: input.id }, TITLES[key]),
+    h('label', { for: input.id }, title.node),
     h('span', { class: 'setting-value' }, h('b', {}, value.node), h('small', {}, unit)),
     h('span', { class: 'rail' }, stockMark),
     input,
@@ -79,6 +80,8 @@ function createSetting(key: TunableKey, { onInput, onPoint }: Actions): Setting 
       Object.assign(input, { min: String(min), max: String(max), step: String(step) });
       if (input.valueAsNumber !== next[key]) input.value = String(next[key]);
       const text = format(next[key]);
+      const label = settingName(key, next.modelId);
+      title.set(isRoller(next.modelId) ? label : TITLES[key]);
       input.setAttribute('aria-valuetext', `${text} ${unit}, stock ${format(stock)}`);
       input.setAttribute('aria-label', label);
       value.set(text);
@@ -92,13 +95,17 @@ function createSetting(key: TunableKey, { onInput, onPoint }: Actions): Setting 
   };
 }
 
-/** All eight settings in one row. */
+/** All the settings that do anything for this vehicle, in one row. */
 export function createSetupStrip(actions: Actions): SetupStrip {
-  const settings = TUNABLE_KEYS.map((key) => createSetting(key, actions));
+  const settings = TUNABLE_KEYS.map((key) => ({ key, ...createSetting(key, actions) }));
   return {
     root: h('div', { class: 'settings', role: 'group', 'aria-label': 'Setup' }, ...settings.map(({ root }) => root)),
     update(config) {
-      for (const setting of settings) setting.update(config);
+      const useful = tunablesFor(config.modelId);
+      for (const { key, root, update } of settings) {
+        root.hidden = !useful.includes(key);
+        if (!root.hidden) update(config);
+      }
     },
   };
 }

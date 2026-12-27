@@ -17,20 +17,20 @@ import { WEAVE } from './weaves.ts';
 /** Six people who should have taken the bus, and whose faces will not tell you so. */
 
 const hex = (c: number): string => `#${c.toString(16).padStart(6, '0')}`;
-const DARK = surf(0x15161a, 0.12, 0.1, 0.9);
-const SHOW = { art: true };
+export const DARK = surf(0x15161a, 0.12, 0.1, 0.9);
+export const SHOW = { art: true };
 /** Wax, more or less. */
-const skin = (color: number, art = false): Surf => made(WEAVE.skin, color, 0.46, { art });
-const leather = (color: number, coat = 0.35): Surf => made(WEAVE.leather, color, 0.45, { coat });
-const rubber = (color: number, coat = 0): Surf => made(WEAVE.rubber, color, coat ? 0.4 : 0.85, { coat });
-const denim = (color: number): Surf => made(WEAVE.twill, color, 0.9);
-const linen = (color: number): Surf => made(WEAVE.linen, color, 0.9);
-const felt = (color: number, art = false): Surf => made(WEAVE.felt, color, 0.94, { art });
+export const skin = (color: number, art = false): Surf => made(WEAVE.skin, color, 0.46, { art });
+export const leather = (color: number, coat = 0.35): Surf => made(WEAVE.leather, color, 0.45, { coat });
+export const rubber = (color: number, coat = 0): Surf => made(WEAVE.rubber, color, coat ? 0.4 : 0.85, { coat });
+export const denim = (color: number): Surf => made(WEAVE.twill, color, 0.9);
+export const linen = (color: number): Surf => made(WEAVE.linen, color, 0.9);
+export const felt = (color: number, art = false): Surf => made(WEAVE.felt, color, 0.94, { art });
 
-const both = (k: RiderKit, head: HeadShape, look: EyeLook, right: Partial<EyeLook> = {}): RiderModel['eyes'] => [eye(k, 0, head, look), eye(k, 1, head, { ...look, ...right })];
+export const both = (k: RiderKit, head: HeadShape, look: EyeLook, right: Partial<EyeLook> = {}): RiderModel['eyes'] => [eye(k, 0, head, look), eye(k, 1, head, { ...look, ...right })];
 
 /** Chin strap over the surface of the head, from `top` down each side at the bearings given. */
-function strap(b: Tailor, head: HeadShape, points: readonly (readonly [bearing: number, y: number])[], s: Surf): void {
+export function strap(b: Tailor, head: HeadShape, points: readonly (readonly [bearing: number, y: number])[], s: Surf): void {
   // Short steps, or it cuts through the curve of a cheek.
   const fine = points.flatMap(([a, y], i) => {
     const [c, z] = points[i + 1] ?? [a, y];

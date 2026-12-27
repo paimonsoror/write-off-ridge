@@ -31,6 +31,9 @@ const LIP_MARGIN_M = 1;
 const BOUNCE_M = 3;
 /** Longest the wreckage is followed after touching down. */
 const AFTERMATH_S = 10;
+/** This far below the ground it is on the way to the sea, and gets this much longer to arrive. */
+const FALLING_M = 2;
+const FALLING_S = 4;
 const REST_KMH = 4;
 const REST_SPIN = 0.4;
 /** At rest this long is over: the right way up, and otherwise (time enough to rock it back over). */
@@ -204,15 +207,16 @@ export class StageJudge {
   /** On its wheels means most of the first moments after touching down are spent standing on them. */
   private checkLanding(dt: number, v: VehicleState): void {
     if (this.sinceTouch > LANDING_CHECK_S + dt) return;
-    if (upY(v) > 0.7 && v.wheels.filter((w) => w.isGrounded).length >= 2) this.wheelTime += dt;
-    if (this.sinceTouch >= LANDING_CHECK_S) this.hasLandedOnWheels = this.wheelTime > LANDING_CHECK_S * 0.4 && upY(v) > 0.7;
+    if (standing(v) > 0.7 && v.wheels.filter((w) => w.isGrounded).length >= 2) this.wheelTime += dt;
+    if (this.sinceTouch >= LANDING_CHECK_S) this.hasLandedOnWheels = this.wheelTime > LANDING_CHECK_S * 0.4 && standing(v) > 0.7;
   }
 
   private isOver(dt: number, v: VehicleState, damage: DamageState): boolean {
     const { layout } = this;
     const isUpright = upY(v) > UPRIGHT;
     const { rider } = v;
-    const isSound = isUpright && !damage.isWrecked && !rider?.isThrown;
+    // A tire that lies down at the end has only stopped.
+    const isSound = (isUpright || v.roller !== undefined) && !damage.isWrecked && !rider?.isThrown;
     this.lostFor = this.lostFor > 0 || layout.isOutOfBounds(v.position, this.cursor) ? this.lostFor + dt : 0;
     if (this.lostFor > 0) {
       // Went in without touching anything first.
@@ -226,10 +230,15 @@ export class StageJudge {
     this.restFor = v.speedKmh < REST_KMH && spin < REST_SPIN ? this.restFor + dt : 0;
     if (this.touchM === null) return this.restFor > STALL_S;
 
-    const isRolledOut = this.cursor >= layout.lengthMeters && isSound && v.wheels.filter((w) => w.isGrounded).length >= 2;
+    // A roller hardly ever stops bouncing: past the end it is home, on the ground or not.
+    const isRolling = v.roller !== undefined || v.wheels.filter((w) => w.isGrounded).length >= 2;
+    const isRolledOut = this.cursor >= layout.lengthMeters && isSound && isRolling;
     const isAtRest = this.restFor > (isUpright || damage.isWrecked ? REST_UPRIGHT_S : REST_FLIPPED_S);
+    // Over the side, with nothing under it any more: that isn't home, however long it has been going.
+    const isFalling = !isAtRest && layout.groundHeight(v.position, this.cursor) - v.position.y > FALLING_M;
+    if (isFalling && this.sinceTouch < AFTERMATH_S + FALLING_S) return false;
     if (!isRolledOut && !isAtRest && this.sinceTouch < AFTERMATH_S) return false;
-    this.hasSurvived = isSound;
+    this.hasSurvived = isSound && !isFalling;
     return true;
   }
 }
@@ -237,6 +246,9 @@ export class StageJudge {
 function countTurns(angle: number): number {
   return Math.floor((Math.abs(angle) + FORGIVE) / TURN);
 }
+
+/** A roller has no roof: it stands until it has fallen flat. */
+const standing = (v: VehicleState): number => (v.roller ? 1 - v.roller.toppled01 : upY(v));
 
 /** How far up the car's roof points, -1..1. */
 function upY(v: VehicleState): number {

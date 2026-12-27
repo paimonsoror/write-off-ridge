@@ -14,10 +14,10 @@ import { launchBrowser } from './browser.mjs';
 const base = process.argv[2] ?? 'http://localhost:4173';
 const part = process.argv[3] ?? 'all';
 const look = process.argv[4];
-if (!['all', 'play', 'start', 'jumps', 'leaks', 'fps', 'courses'].includes(part)) throw new Error(`Unknown part: ${part}`);
+if (!['all', 'play', 'start', 'jumps', 'board', 'leaks', 'fps', 'courses'].includes(part)) throw new Error(`Unknown part: ${part}`);
 const shots = '.shots/verify';
 /** With less memory free than this, checks run one after another. A game with its browser takes about one gigabyte. */
-const SPARE_BYTES = 4 * 2 ** 30;
+const SPARE_BYTES = 5.5 * 2 ** 30;
 mkdirSync(shots, { recursive: true });
 const problems = [];
 const note = (label, ok, detail = '') => {
@@ -168,6 +168,49 @@ async function checkCamerasAndReplay({ page, issues }) {
 }
 
 /** Picks a place on the wall by clicking. `kind` is the page it hangs on. */
+/** Three goes by hand: signed with a click, signed by typing, not signed. The board has to survive a reload. */
+async function checkBoard({ page, issues }) {
+  await page.evaluate(() => { window.__autopilot = window.__game.driver; window.__game.driver = null; });
+  const crash = async () => {
+    await phase(page, 'racing');
+    await page.keyboard.down('KeyW');
+    await fastForward(page, 60 * 150);
+    await page.keyboard.up('KeyW');
+    await phase(page, 'summary');
+    return page.evaluate(() => { const { score, board } = window.__game.summary; return { points: score.points, sum: score.lines.reduce((n, l) => n + l.points, 0), rank: board.rank, bill: document.querySelector('.sign-in')?.textContent ?? '' }; });
+  };
+  const board = page.getByRole('region', { name: 'The ten best' });
+  await page.getByRole('button', { name: /^launch/i }).first().click();
+  const first = await crash();
+  note('a run by hand gets points, and the bill adds up', first.points > 0 && first.sum === first.points && first.rank === 1, `${first.points} points, lines come to ${first.sum}, No. ${first.rank}`);
+  const silly = board.getByRole('group').getByRole('button').first();
+  const name = await silly.textContent();
+  await silly.click();
+  note('one click on a name signs the board', (await board.textContent()).includes(name) && (await board.getByRole('textbox').count()) === 0, name);
+  await page.keyboard.press('Enter');
+  const second = await crash();
+  const typed = '<b>Rrr</b>';
+  await board.getByRole('textbox').click();
+  await page.keyboard.type(typed);
+  const isWaiting = (await page.evaluate(() => window.__game.phase)) === 'summary';
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(200);
+  const isPlain = (await board.textContent()).includes(typed) && (await board.locator('b', { hasText: /^Rrr$/ }).count()) === 0;
+  note('a typed name stays plain text, and typing an R is no restart', isWaiting && isPlain && (await page.evaluate(() => window.__game.phase)) === 'summary', `No. ${second.rank}`);
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${shots}/board.png` });
+  await page.keyboard.press('Enter');
+  await phase(page, 'racing');
+  note('Enter is for another go, signed or not', true);
+  // Anything still loading would count as a failed request.
+  await page.waitForLoadState('networkidle');
+  await page.reload();
+  await page.getByRole('button', { name: /^launch/i }).first().waitFor({ timeout: 40000 });
+  const leader = await page.getByText(/ leads, [\d,]+$/).first().textContent({ timeout: 5000 }).catch(() => 'nobody leads');
+  note('the board is still there after a reload', leader.includes(Math.max(first.points, second.points).toLocaleString('en-US')), leader);
+  note('no console errors around the board', issues.length === 0, issues.join(' | '));
+}
+
 async function goTo(page, name, kind = 'Downhill') {
   await page.getByRole('button', { name: /^where to/i }).click();
   await page.getByRole('radio', { name: new RegExp(`^${kind}`) }).click();
@@ -218,7 +261,7 @@ async function checkRides({ page, issues }) {
     return summary && { ride: summary.config.modelId, outcome: summary.outcome, stunts: summary.stunts.map((s) => s.label) };
   });
   note('a rider comes off and gets a claim of their own',
-    claim?.ride === 'tricycle' && ['thrown', 'wrecked', 'overboard'].includes(claim.outcome) && claim.stunts.some((s) => /^Thrown \d+ m$/.test(s)), JSON.stringify(claim));
+    claim?.ride === 'tricycle' && ['thrown', 'wrecked', 'overboard'].includes(claim.outcome) && claim.stunts.includes('Human cannonball'), JSON.stringify(claim));
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${shots}/ride-claim.png` });
   await page.keyboard.press('KeyV');
@@ -491,12 +534,17 @@ try {
       () => onOnePage({ survival: checkSurvival, rides: checkRides, trailer: checkTrailer, travelling: checkCourseLeaks }),
       () => onOnePage({ 'player input': checkPlayerInput, 'cameras and replay': checkCamerasAndReplay, 'lost picture': checkLostPicture }),
       () => onOnePage({ courses: checkCourses }),
+      () => onOnePage({ board: checkBoard }),
       () => guard('leak check', checkLeaks(browser)),
       () => guard('plain load', checkPlainLoad(browser)),
       () => guard('other browsers', checkOtherBrowsers(browser)),
     ]);
   }
-  if (part === 'start') await guard('other browsers', checkOtherBrowsers(browser));
+  if (part === 'start') {
+    await guard('plain load', checkPlainLoad(browser));
+    await guard('other browsers', checkOtherBrowsers(browser));
+  }
+  if (part === 'board') await onOnePage({ board: checkBoard });
   if (part === 'jumps') await onOnePage({ survival: checkSurvival, rides: checkRides });
   if (part === 'leaks') await guard('leak check', checkLeaks(browser));
   // Alone on the GPU, otherwise the numbers mean nothing.
@@ -507,6 +555,7 @@ try {
     await guard('frame rate 720p', checkFrameRate(browser, { width: 1280, height: 720 }, 14, 'cockpit'));
     await guard('frame rate 1080p', checkFrameRate(browser, { width: 1920, height: 1080 }, 18));
     await guard('frame rate on a ride', checkFrameRate(browser, { width: 1920, height: 1080 }, 12, 'chase', 'tricycle'));
+    await guard('frame rate in the ball', checkFrameRate(browser, { width: 1920, height: 1080 }, 12, 'chase', 'hamster_ball'));
   }
 } finally {
   await browser.close();

@@ -16,7 +16,7 @@ import type {
   VehicleState,
   WheelState,
 } from '../shared/contract.ts';
-import { clampConfig, isRide, stockConfig } from '../shared/vehicle-catalog.ts';
+import { clampConfig, isRide, isRoller, stockConfig } from '../shared/vehicle-catalog.ts';
 import { BoltOns } from './bolt-ons.ts';
 import { DamageModel } from './damage.ts';
 import { clamp, lerp } from './math.ts';
@@ -26,6 +26,8 @@ import { Trailer } from './towing/trailer.ts';
 import { Tumble } from './tumble.ts';
 import { createRideBody, deriveRideParams } from './rides/machine.ts';
 import { Ride } from './rides/ride.ts';
+import { RollerSim } from './rollers/index.ts';
+import type { RollerConfig } from './rollers/index.ts';
 import * as T from './tuning.ts';
 import { deriveParams, Vehicle } from './vehicle.ts';
 import { buildCourse, createCarBody, isNearObstacle, mix, mixRotation } from './world.ts';
@@ -73,6 +75,10 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
   readonly movedProps: PropState[] = [];
 
   private readonly track: TrackLayout;
+  private readonly course: Course;
+  /** Drives instead of all this while the machine is nothing but a wheel. Made when first needed. */
+  private roller: RollerSim | null = null;
+  private isRolling = false;
   private readonly snapshot: Uint8Array;
   private readonly surfaces: Course['surfaces'];
   private readonly props: Prop[];
@@ -107,7 +113,8 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
 
   constructor(track: TrackLayout) {
     this.track = track;
-    const { snapshot, surfaces, props, propByCollider } = buildCourse(track);
+    this.course = buildCourse(track);
+    const { snapshot, surfaces, props, propByCollider } = this.course;
     this.snapshot = snapshot;
     this.surfaces = surfaces;
     this.props = props;
@@ -152,6 +159,18 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
 
   reset(config: VehicleConfig, start?: RollingStart): void {
     if (this.isDisposed) return;
+    this.isRolling = isRoller(config.modelId);
+    if (this.isRolling) {
+      this.world?.free();
+      this.world = this.car = null;
+      this.ride.detach();
+      this.vehicle.trailer = undefined;
+      this.roller ??= new RollerSim(this.track, this.course, { vehicle: this.vehicle, damage: this.damageModel.state, movedProps: this.movedProps });
+      this.roller.reset(config as RollerConfig, start);
+      return;
+    }
+    this.roller?.rest();
+    this.vehicle.roller = undefined;
     const hasRider = isRide(config.modelId);
     const params = (hasRider ? deriveRideParams : deriveParams)(clampConfig(config));
     this.world?.free();
@@ -197,6 +216,7 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
 
   step(dtSeconds: number, input: DriverInput): void {
     if (this.isDisposed) return;
+    if (this.isRolling) return this.roller!.step(dtSeconds, input);
     this.movedProps.length = 0;
     this.accumulator += clamp(Number.isFinite(dtSeconds) ? dtSeconds : 0, 0, T.MAX_FRAME_DT);
     // The epsilon keeps 1/60 s frames at exactly two steps despite rounding.
@@ -211,20 +231,26 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
   }
 
   drainImpacts(): ImpactEvent[] {
-    return this.damageModel.drain();
+    return this.isRolling ? this.roller!.drainImpacts() : this.damageModel.drain();
   }
 
   drainLostParts(): LostPartEvent[] {
-    return this.boltOns.drain();
+    return this.isRolling ? this.roller!.drainLostParts() : this.boltOns.drain();
   }
 
   dispose(): void {
     if (this.isDisposed) return;
     this.isDisposed = true;
+    this.roller?.dispose();
     this.car = null;
     this.movedProps.length = 0;
     this.world?.free();
     this.world = null;
+  }
+
+  halt(): void {
+    if (this.isRolling) this.roller!.halt();
+    else if (this.car) this.launch({});
   }
 
   counts(): { bodies: number; colliders: number } {

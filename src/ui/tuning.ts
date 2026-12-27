@@ -2,17 +2,35 @@ import { CONFIG_LIMITS } from '../shared/contract.ts';
 import type { AirControl, RideModelId, TunableKey, VehicleConfig, VehicleModelId } from '../shared/contract.ts';
 import { resolveVehicle, runningLoads } from '../mods/index.ts';
 import { RIDE_CATALOG } from '../shared/ride-catalog.ts';
-import { isRide, limitsOf, stockConfig } from '../shared/vehicle-catalog.ts';
+import { ROLLER_CATALOG, ROLLER_SLIDERS } from '../shared/roller-catalog.ts';
+import type { RollerModelId } from '../shared/roller-catalog.ts';
+import { isRide, isRoller, limitsOf, stockConfig } from '../shared/vehicle-catalog.ts';
 import { group } from './format.ts';
 
 export type PresetId = 'stock' | 'stiff_track' | 'bouncy_baja' | 'tumbleweed';
 
-export const PRESETS: readonly { id: PresetId; label: string }[] = [
-  { id: 'stock', label: 'Stock' },
-  { id: 'stiff_track', label: 'Stiff Track' },
-  { id: 'bouncy_baja', label: 'Bouncy Baja' },
-  { id: 'tumbleweed', label: 'Tumbleweed' },
+export interface Preset {
+  id: PresetId;
+  label: string;
+  gist: string;
+}
+
+export const PRESETS: readonly Preset[] = [
+  { id: 'stock', label: 'Stock', gist: 'As it was sold' },
+  { id: 'stiff_track', label: 'Stiff Track', gist: 'Low, flat, no nonsense' },
+  { id: 'bouncy_baja', label: 'Bouncy Baja', gist: 'Soft, tall, forgiving' },
+  { id: 'tumbleweed', label: 'Tumbleweed', gist: 'Trips over its own shadow' },
 ];
+
+/** Without springs, ride height or wings those would all be the same, so rollers have their own under the same ids. */
+const ROLLER_PRESETS: readonly Preset[] = [
+  { id: 'stock', label: 'Stock', gist: 'As it was found' },
+  { id: 'stiff_track', label: 'Wrecking Ball', gist: 'Heavy. Things move out of its way' },
+  { id: 'bouncy_baja', label: 'Chewing Gum', gist: 'Sticks to every bend' },
+  { id: 'tumbleweed', label: 'Rubber Ball', gist: 'Light, and it never stays down' },
+];
+
+export const presetsFor = (modelId: VehicleModelId): readonly Preset[] => (isRoller(modelId) ? ROLLER_PRESETS : PRESETS);
 
 type PresetKey = Exclude<TunableKey, 'massKg'>;
 type PresetTune = Record<PresetKey, number>;
@@ -55,6 +73,13 @@ const RIDE_TUNES: Readonly<Record<keyof typeof TUNES, Readonly<PresetTune>>> = {
   tumbleweed: { suspensionStiffness: 0.1, suspensionDamping: 0.05, rideHeight: 0.9, tireGrip: 0.85, downforce: 0, chassisDurability: 0.7, crashBounce: 1 },
 };
 
+/** How far along each of a roller's four sliders to go. */
+const ROLLER_TUNES: Readonly<Record<keyof typeof TUNES, Readonly<Record<(typeof ROLLER_SLIDERS)[number], number>>>> = {
+  stiff_track: { massKg: 0.9, crashBounce: 0.1, tireGrip: 0.45, chassisDurability: 0.85 },
+  bouncy_baja: { massKg: 0.4, crashBounce: 0.25, tireGrip: 1, chassisDurability: 0.4 },
+  tumbleweed: { massKg: 0.05, crashBounce: 1, tireGrip: 0.35, chassisDurability: 0.55 },
+};
+
 /** One tune fits all cars, except where a slider stops short of it: a semi doesn't go down to 0.14 m. */
 function carTune(id: keyof typeof TUNES, modelId: VehicleModelId): PresetTune {
   const limits = limitsOf(modelId);
@@ -62,28 +87,32 @@ function carTune(id: keyof typeof TUNES, modelId: VehicleModelId): PresetTune {
   return Object.fromEntries(values.map(([key, value]) => [key, Math.min(limits[key].max, Math.max(limits[key].min, value))])) as PresetTune;
 }
 
-function rideTune(id: keyof typeof TUNES, modelId: RideModelId): PresetTune {
+/** Settings from how far along its slider each of them is. */
+function along<Key extends TunableKey>(shares: Readonly<Record<Key, number>>, modelId: RideModelId | RollerModelId): Record<Key, number> {
   const limits = limitsOf(modelId);
-  const along = Object.entries(RIDE_TUNES[id]) as [PresetKey, number][];
   return Object.fromEntries(
-    along.map(([key, share]) => {
+    (Object.entries(shares) as [Key, number][]).map(([key, share]) => {
       const { min, max, step } = limits[key];
       return [key, Number((min + Math.round(((max - min) * share) / step) * step).toFixed(3))];
     }),
-  ) as PresetTune;
+  ) as Record<Key, number>;
 }
 
 /**
- * Every preset uses the car's own factory weight, so editing any slider at all makes it custom.
+ * A preset uses the vehicle's own factory weight, except for rollers, so editing any slider at all makes it custom.
  * `airControl` comes back as the factory choice; callers keep the player's own.
  */
 export function presetConfig(id: PresetId, modelId: VehicleModelId): VehicleConfig {
   const stock = stockConfig(modelId);
   if (id === 'stock') return stock;
-  return { ...stock, ...(isRide(modelId) ? rideTune(id, modelId) : carTune(id, modelId)) };
+  if (isRoller(modelId)) return { ...stock, ...along(ROLLER_TUNES[id], modelId) };
+  return { ...stock, ...(isRide(modelId) ? along(RIDE_TUNES[id], modelId) : carTune(id, modelId)) };
 }
 
 export const TUNABLE_KEYS = Object.keys(CONFIG_LIMITS) as TunableKey[];
+
+/** The settings that do anything for this vehicle, in the order of their sliders. */
+export const tunablesFor = (modelId: VehicleModelId): readonly TunableKey[] => (isRoller(modelId) ? ROLLER_SLIDERS : TUNABLE_KEYS);
 
 /** Smallest change any vehicle's slider can make, with a margin for float noise. */
 const NUDGE: Readonly<Record<TunableKey, number>> = {
@@ -113,7 +142,7 @@ export function sliderShare(config: VehicleConfig, key: TunableKey): number {
 export function matchPreset(config: VehicleConfig): PresetId | null {
   for (const { id } of PRESETS) {
     const target = presetConfig(id, config.modelId);
-    if (TUNABLE_KEYS.every((key) => direction(key, config[key], target[key]) === 0)) return id;
+    if (tunablesFor(config.modelId).every((key) => direction(key, config[key], target[key]) === 0)) return id;
   }
   return null;
 }
@@ -216,11 +245,41 @@ export const TUNABLES: Readonly<Record<TunableKey, Tunable>> = {
   },
 };
 
-export function effectNote(key: TunableKey, value: number, stock: number): string {
-  const { notes } = TUNABLES[key];
+/** What a setting does to something that is all wheel. */
+const ROLLER_NOTES: Readonly<Partial<Record<TunableKey, Tunable['notes']>>> = {
+  massKg: {
+    higher: 'Rolls right through things, but slow to get going and to stop.',
+    stock: 'Weighed with whoever is inside. More rolls through things.',
+    lower: 'Off like a shot and stops sooner, but gets knocked about.',
+  },
+  tireGrip: {
+    higher: 'Takes tighter bends, but trips when it lands sideways.',
+    stock: 'As much as it came with. More corners tighter, less slides.',
+    lower: 'Lands sideways without tripping, but bends take all the road.',
+  },
+  chassisDurability: {
+    higher: 'Hits cost less. The passenger has not been reinforced.',
+    stock: 'As strong as it looks. More makes every hit cost less.',
+    lower: 'Every hit costs more. Mind the curb.',
+  },
+  crashBounce: {
+    higher: 'Comes down, goes up again. Each hit costs less, too.',
+    stock: 'Bounces a bit. More goes on for longer, less stays put.',
+    lower: 'Stays where it lands, but every hit hurts more.',
+  },
+};
+
+export function effectNote(key: TunableKey, value: number, stock: number, modelId?: VehicleModelId): string {
+  const notes = (modelId && isRoller(modelId) && ROLLER_NOTES[key]) || TUNABLES[key].notes;
   const moved = direction(key, value, stock);
   return moved === 0 ? notes.stock : moved > 0 ? notes.higher : notes.lower;
 }
+
+/** A ball has no tires and no chassis. */
+const ROLLER_NAMES: Readonly<Partial<Record<TunableKey, string>>> = { tireGrip: 'Grip', chassisDurability: 'Strength' };
+
+/** What a setting is called on this vehicle. */
+export const settingName = (key: TunableKey, modelId: VehicleModelId): string => (isRoller(modelId) && ROLLER_NAMES[key]) || TUNABLES[key].label;
 
 /** How the car behaves off the ground. A driving preference, so presets and car changes leave it alone. */
 export const AIR_MODES: Readonly<Record<AirControl, { label: string; note: string }>> = {
@@ -250,11 +309,38 @@ const SLOWEST_W_PER_KG = 20;
 const unit = (value: number) => Math.min(1, Math.max(0, value));
 const between = (value: number, low: number, high: number) => unit((value - low) / (high - low));
 
+/** How each of them keeps its balance, holds the road and takes a knock before anybody has touched a setting. */
+const ROLLER_NATURE: Readonly<Record<RollerModelId, Readonly<Pick<Record<HandlingId, number>, 'grip' | 'stability' | 'toughness'>>>> = {
+  hamster_wheel: { grip: 0.62, stability: 0.42, toughness: 0.36 },
+  // It can't fall over: there is no side for it to lie on.
+  hamster_ball: { grip: 0.32, stability: 0.8, toughness: 0.44 },
+  giant_tire: { grip: 0.42, stability: 0.3, toughness: 0.66 },
+};
+
+/** The same for a wheel with somebody inside: all of it is about how it rolls and what a knock does. */
+function estimateRolling(config: VehicleConfig, modelId: RollerModelId): Record<HandlingId, number> {
+  const stock = stockConfig(modelId);
+  const nature = ROLLER_NATURE[modelId];
+  const more = (key: TunableKey): number => config[key] - stock[key];
+  const heavier = Math.log2(config.massKg / stock.massKg);
+  const pace = unit(between(ROLLER_CATALOG[modelId].topSpeedKmh, 60, 260) - 0.16 * heavier - 0.03 * more('chassisDurability'));
+  const stability = unit(nature.stability + 0.1 * heavier - 0.08 * more('tireGrip') - 0.25 * more('crashBounce'));
+  return {
+    grip: unit(nature.grip + 0.17 * more('tireGrip')),
+    pace,
+    stability,
+    jump: unit(0.2 + 0.55 * pace + 0.25 * config.crashBounce),
+    toughness: unit(nature.toughness + 0.24 * more('chassisDurability') + 0.18 * more('crashBounce') - 0.05 * heavier),
+    carnage: unit(RIDER_CARNAGE + 0.2 + 0.56 * config.crashBounce + 0.2 * (1 - stability) - 0.05 * heavier),
+  };
+}
+
 /**
  * Rough 0..1 estimates for comparing setups before a run. They follow the same trade-offs as the
  * physics (weight, roll-over geometry, aero) but are not measured from it.
  */
 export function estimateHandling(config: VehicleConfig): Record<HandlingId, number> {
+  if (isRoller(config.modelId)) return estimateRolling(config, config.modelId);
   const vehicle = resolveVehicle(config);
   const { spec, config: car, nitrous } = vehicle;
   const { drag, armor } = runningLoads(vehicle, 0);

@@ -6,7 +6,7 @@ import { isMainThread, parentPort, Worker } from 'node:worker_threads';
 import { createPhysics } from '../src/physics/index.ts';
 import { type DriverInput, type VehicleConfig, type VehicleModelId } from '../src/shared/contract.ts';
 import { FLEET_CATALOG } from '../src/shared/fleet-catalog.ts';
-import { clampConfig, isRide, LINEUP, stockConfig, VEHICLE_ORDER } from '../src/shared/vehicle-catalog.ts';
+import { clampConfig, isRide, isRoller, LINEUP, stockConfig, VEHICLE_ORDER } from '../src/shared/vehicle-catalog.ts';
 import { flatOut } from '../src/stages/flat-out.ts';
 import { createStageLayout, type StageCourse } from '../src/stages/layout.ts';
 import { STAGES } from '../src/stages/plans.ts';
@@ -128,7 +128,7 @@ if (!isMainThread) {
   };
   const stages = opt('stages')?.split(',') ?? STAGES.map((s) => s.id);
   const wanted = opt('cars');
-  const groups: Record<string, readonly string[]> = { rides: LINEUP.filter(isRide), fleet: Object.keys(FLEET_CATALOG) };
+  const groups: Record<string, readonly string[]> = { rides: LINEUP.filter(isRide), rollers: LINEUP.filter(isRoller), fleet: Object.keys(FLEET_CATALOG) };
   const cars = (groups[wanted ?? ''] ?? wanted?.split(',') ?? VEHICLE_ORDER) as VehicleModelId[];
   const tunes = opt('tunes')?.split(',') ?? Object.keys(TUNES);
   const overrides = Object.fromEntries(

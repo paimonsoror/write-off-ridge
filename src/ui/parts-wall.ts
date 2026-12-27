@@ -1,10 +1,12 @@
 import { modsFor, SLOT_LABELS } from '../mods/index.ts';
 import { MOD_SLOTS } from '../shared/contract.ts';
-import type { ModSlot, VehicleConfig, VehicleModelId } from '../shared/contract.ts';
-import { isRide } from '../shared/vehicle-catalog.ts';
+import type { ModSlot, VehicleConfig } from '../shared/contract.ts';
+import { isRide, isRoller } from '../shared/vehicle-catalog.ts';
 import { choices } from './buttons.ts';
 import { h, LiveText } from './dom.ts';
 import { partPicture, picture } from './pictures.ts';
+import { refusalFor } from './refusals.ts';
+import { NO_PARTS, rollerParts } from './roller-parts.ts';
 
 export interface PartsWall {
   readonly root: HTMLElement;
@@ -23,18 +25,7 @@ interface Actions {
   onPoint(slot: ModSlot | null, part?: Part): void;
 }
 
-/** Nobody fits parts to these, and the adjuster has views about anybody who asks. */
-const REFUSALS: Partial<Record<VehicleModelId, readonly [stamp: string, reason: string]>> = {
-  sport_bike: ['Declined', 'You asked for a picnic table. On a motorcycle. We framed the letter.'],
-  dirt_bike: ['Declined', 'It already leaves the ground without help. That is the whole complaint.'],
-  quad: ['Declined', 'There is a hay bale on the back. We consider it modified.'],
-  moped: ['Declined', 'Nitrous, for a scooter. The waiter still had soup on the tray.'],
-  kick_scooter: ['Not yours', 'It is rented. Please stop unscrewing it.'],
-  tricycle: ['Absolutely not', 'That is my tricycle.'],
-};
-const REFUSAL = ['Declined', 'We looked at the photographs for some time. No.'] as const;
-
-/** Six places to fit something, and the parts for the one that is open. Rides get a letter instead. */
+/** Six places to fit something, and the parts for the one that is open. Rides get a letter instead, and rollers a list of who is what. */
 export function createPartsWall({ onFit, onPoint }: Actions): PartsWall {
   let open: ModSlot = MOD_SLOTS[0]!;
   let fitted: VehicleConfig['mods'] = {};
@@ -71,15 +62,24 @@ export function createPartsWall({ onFit, onPoint }: Actions): PartsWall {
   const stamp = new LiveText();
   const reason = new LiveText();
   const refusal = h('div', { class: 'refusal' }, h('strong', {}, stamp.node), h('p', {}, reason.node));
+  const complete = h('div', { class: 'complete' });
   return {
-    root: h('div', { class: 'mods' }, wall, refusal),
+    root: h('div', { class: 'mods' }, wall, refusal, complete),
     update({ modelId, mods }) {
-      wall.hidden = isRide(modelId);
       refusal.hidden = !isRide(modelId);
+      complete.hidden = !isRoller(modelId);
+      wall.hidden = isRide(modelId) || isRoller(modelId);
+      if (isRoller(modelId)) {
+        complete.replaceChildren(
+          h('dl', { class: 'slots' }, ...rollerParts(modelId).map(({ place, part }) => h('div', { class: 'slot' }, h('dt', {}, place), h('dd', {}, part)))),
+          h('p', {}, NO_PARTS),
+        );
+        return;
+      }
       if (isRide(modelId)) {
-        const [word, why] = REFUSALS[modelId] ?? REFUSAL;
-        stamp.set(word);
-        reason.set(why);
+        const letter = refusalFor(modelId);
+        stamp.set(letter.stamp);
+        reason.set(letter.reason);
         return;
       }
       fitted = mods;

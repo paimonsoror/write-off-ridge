@@ -1,4 +1,5 @@
-import type { DamageState } from '../shared/contract.ts';
+import type { DamageState, VehicleModelId } from '../shared/contract.ts';
+import { isRide, isRoller } from '../shared/vehicle-catalog.ts';
 
 export type SectionId = 'front' | 'rear' | 'roof' | 'sides' | 'wheels';
 
@@ -27,6 +28,13 @@ const LABELS: Readonly<Record<SectionId, string>> = {
 };
 
 const RIDE_LABELS: Readonly<Record<SectionId, string>> = { ...LABELS, roof: 'Bars, seat' };
+/** All of it is wheel, so its underside is whatever it came down on. */
+const ROLLER_LABELS: Readonly<Record<SectionId, string>> = { ...LABELS, rear: 'Back', roof: 'Top', wheels: 'Landings' };
+
+function labelsFor(modelId: VehicleModelId | undefined): Readonly<Record<SectionId, string>> {
+  if (modelId && isRoller(modelId)) return ROLLER_LABELS;
+  return modelId && isRide(modelId) ? RIDE_LABELS : LABELS;
+}
 
 /** Totaled % in tenths. A car that is still running never shows 100.0. */
 export function shownTenths(totaledPercent: number, isWrecked: boolean): number {
@@ -34,9 +42,9 @@ export function shownTenths(totaledPercent: number, isWrecked: boolean): number 
   return isWrecked ? tenths : Math.min(999, tenths);
 }
 
-/** Largest-remainder rounding, so the sections add up to the total exactly as displayed. */
-export function splitBreakdown(damage: DamageFigures, hasRoof = true): Breakdown {
-  const labels = hasRoof ? LABELS : RIDE_LABELS;
+/** Largest-remainder rounding, so the sections add up to the total exactly as displayed. Without a vehicle it is a car. */
+export function splitBreakdown(damage: DamageFigures, modelId?: VehicleModelId): Breakdown {
+  const labels = labelsFor(modelId);
   const { zones } = damage;
   const raw: Record<SectionId, number> = {
     front: zones.front,

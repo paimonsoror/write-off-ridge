@@ -1,7 +1,8 @@
 import { resolveVehicle } from '../mods/index.ts';
 import { AIR_CONTROLS } from '../shared/contract.ts';
 import type { AirControl, CarArea, ModSlot, StageChoice, TunableKey, UiCallbacks, VehicleConfig, VehicleModelId } from '../shared/contract.ts';
-import { isRide, LINEUP, reachOf, specOf, stockConfig } from '../shared/vehicle-catalog.ts';
+import { isRide, isRoller, LINEUP, reachOf, specOf, stockConfig } from '../shared/vehicle-catalog.ts';
+import { ROLLER_CATALOG } from '../shared/roller-catalog.ts';
 import type { VehicleSpec } from '../shared/vehicle-catalog.ts';
 import { createAdjusterCard } from './adjuster-card.ts';
 import { BUILDS, matchBuild, withPart } from './builds.ts';
@@ -17,7 +18,7 @@ import { partPicture } from './pictures.ts';
 import { createRoster } from './roster.ts';
 import { createSetupStrip } from './setup-strip.ts';
 import { createStageBoard } from './stage-board.ts';
-import { AIR_MODES, effectNote, matchPreset, presetConfig, PRESETS, TUNABLES } from './tuning.ts';
+import { AIR_MODES, effectNote, matchPreset, presetConfig, PRESETS, presetsFor, settingName } from './tuning.ts';
 import type { PresetId } from './tuning.ts';
 
 export interface Garage {
@@ -40,6 +41,9 @@ const NAME_TALL = 0.115;
 const LENS = 1.18;
 /** From the middle of a machine's body to the top of its rider's head, less the body. */
 const RIDER_M = 0.95;
+/** The game stands closer to small machines by these much, and further from anything longer than this. */
+const CLOSER = { ride: 0.62, roller: 0.72 };
+const LONGEST_M = 5.4;
 /** Card and paper, and no colour of its own: the car is the bright thing. */
 const NAME_COLOR = '#fffaf0';
 
@@ -69,6 +73,10 @@ function driveLayout({ frontDriveShare }: VehicleSpec): string {
 
 function papers(modelId: VehicleModelId): string {
   const spec = specOf(modelId);
+  if (isRoller(modelId)) {
+    const { riderName, passenger, topSpeedKmh } = ROLLER_CATALOG[modelId];
+    return `${passenger === 'runs' ? 'Run by' : 'Occupied by'} ${riderName}. ${topSpeedKmh}\u00a0km/h`;
+  }
   const figures = `${spec.enginePowerKw}\u00a0kW, ${spec.topSpeedKmh}\u00a0km/h`;
   return isRide(modelId) ? `Ridden by ${partyOf(modelId).rider}. ${figures}` : `${figures}, ${driveLayout(spec)}`;
 }
@@ -193,13 +201,13 @@ export function createGarage(callbacks: UiCallbacks): Garage {
     render();
     announce();
   });
-  const row = <Id>(label: string, items: readonly { id: Id; label: string }[], onPick: (id: Id) => void, lead?: string) => {
+  const picksOf = <Id>(label: string, items: readonly { id: Id; label: string }[], onPick: (id: Id) => void, lead?: string) => {
     const picks = words('pick', items);
-    return choices(h('div', { class: 'picks' }, ...(lead ? [h('span', {}, lead)] : []), ...picks.map(({ el }) => el)), label, picks, onPick);
+    return { picks, ...choices(h('div', { class: 'picks' }, ...(lead ? [h('span', {}, lead)] : []), ...picks.map(({ el }) => el)), label, picks, onPick) };
   };
-  const presets = row<PresetId>('Setup presets', PRESETS, (id) => change({ ...presetConfig(id, config.modelId), airControl: config.airControl, mods: config.mods }));
-  const builds = row<Build>('Complete builds', BUILDS.map((build) => ({ id: build, label: build.label })), ({ mods }) => change({ ...config, mods }));
-  const air = row<AirControl>('In the air', AIR_CONTROLS.map((id) => ({ id, label: AIR_MODES[id].label })), (airControl) => {
+  const presets = picksOf<PresetId>('Setup presets', PRESETS, (id) => change({ ...presetConfig(id, config.modelId), airControl: config.airControl, mods: config.mods }));
+  const builds = picksOf<Build>('Complete builds', BUILDS.map((build) => ({ id: build, label: build.label })), ({ mods }) => change({ ...config, mods }));
+  const air = picksOf<AirControl>('In the air', AIR_CONTROLS.map((id) => ({ id, label: AIR_MODES[id].label })), (airControl) => {
     isAboutAir = true;
     change({ ...config, airControl });
   }, 'In the air');
@@ -225,7 +233,7 @@ export function createGarage(callbacks: UiCallbacks): Garage {
     } else if (pointed) {
       const { at } = pointed;
       card.drawSetting(at, config);
-      card.say(TUNABLES[at].label, effectNote(at, config[at], specOf(modelId).stock[at]));
+      card.say(settingName(at, modelId), effectNote(at, config[at], specOf(modelId).stock[at], modelId));
     } else {
       card.clearPicture();
       if (isAboutAir && page === 'setup') card.say('In the air', AIR_MODES[airControl].note);
@@ -242,7 +250,12 @@ export function createGarage(callbacks: UiCallbacks): Garage {
 
     setup.root.hidden = presets.root.hidden = air.root.hidden = isMods;
     parts.root.hidden = !isMods;
-    builds.root.hidden = !isMods || isRide(modelId);
+    builds.root.hidden = !isMods || isRide(modelId) || isRoller(modelId);
+    for (const [i, { label, gist }] of presetsFor(modelId).entries()) {
+      const { el } = presets.picks[i]!;
+      el.textContent = label;
+      el.title = gist;
+    }
     pages.mark(page);
     presets.mark(matchPreset(config));
     builds.mark(matchBuild(mods));
@@ -257,7 +270,7 @@ export function createGarage(callbacks: UiCallbacks): Garage {
   /** Where the page leaves the car alone, as fractions of the screen. Only measured when the layout has changed. */
   let measured = { key: '', top: 0, bottom: 1 };
   function span(): typeof measured {
-    const key = `${innerWidth} ${innerHeight} ${page} ${isRide(config.modelId)}`;
+    const key = `${innerWidth} ${innerHeight} ${page} ${specOf(config.modelId).group}`;
     if (key !== measured.key && root.isConnected) measured = { key, top: splash.offsetTop / root.offsetHeight, bottom: deck.offsetTop / root.offsetHeight };
     return measured;
   }
@@ -302,11 +315,9 @@ export function createGarage(callbacks: UiCallbacks): Garage {
       const { modelId, rideHeight, mods = {} } = config;
       const spec = specOf(modelId);
       const aspect = innerWidth / innerHeight;
-      // The game itself stands closer to rides and further from anything over 5.4 m.
-      const isRidden = isRide(modelId);
       const { length } = reachOf(spec);
-      const scale = isRidden ? 0.62 : Math.max(1, length / 5.4);
-      const lift = rideHeight + (mods.suspension === 'stilts' ? 0.5 : 0) + (mods.tires === 'balloons' ? 0.35 : 0);
+      const scale = isRoller(modelId) ? CLOSER.roller : isRide(modelId) ? CLOSER.ride : Math.max(1, length / LONGEST_M);
+      const lift = isRoller(modelId) ? 0 : rideHeight + (mods.suspension === 'stilts' ? 0.5 : 0) + (mods.tires === 'balloons' ? 0.35 : 0);
       const above = carTop;
       const tall = above + spec.halfExtents.y + lift;
       const metresAway = LENS * Math.max(length / (0.47 * aspect), tall / (room * 0.54));

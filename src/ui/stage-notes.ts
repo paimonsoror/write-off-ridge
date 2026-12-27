@@ -1,7 +1,7 @@
-import type { RunSummary, StageReport, VehicleConfig } from '../shared/contract.ts';
-import { isRide } from '../shared/vehicle-catalog.ts';
+import type { RunSummary, StageReport, TunableKey, VehicleConfig } from '../shared/contract.ts';
+import { isRide, isRoller } from '../shared/vehicle-catalog.ts';
 import { stageGap } from './stage-sketch.ts';
-import { sliderShare } from './tuning.ts';
+import { sliderShare, tunablesFor } from './tuning.ts';
 
 /** How an attempt went, as far as the adjuster is concerned. */
 export type JumpEnding =
@@ -97,6 +97,8 @@ const NOTES: Readonly<Record<string, Readonly<Record<Exclude<JumpEnding, 'never'
 };
 
 interface Lever {
+  /** The setting it is about. Not every vehicle has it. */
+  key?: TunableKey;
   applies(config: VehicleConfig): boolean;
   advice: string;
 }
@@ -105,27 +107,33 @@ interface Lever {
  * Checked with scripts/stage-playtest.ts: a bottle adds around 60 m, dropping downforce or weight around
  * 10 m each, and chassis strength about halves the damage of a landing. Damping makes no clear difference.
  */
-const BOTTLE: Lever = { applies: (c) => !isRide(c.modelId) && c.mods?.nitrous === undefined, advice: 'Fit a bottle and light it before the lip.' };
-const LESS_WING: Lever = { applies: (c) => sliderShare(c, 'downforce') > 0.06, advice: 'Less downforce flies further.' };
-const LESS_WEIGHT: Lever = { applies: (c) => sliderShare(c, 'massKg') > 0.09, advice: 'Less weight leaves the ramp faster.' };
-const FLAT_OUT: Lever = { applies: () => true, advice: 'Stay on the throttle all the way to the lip.' };
+const BOTTLE: Lever = { applies: (c) => !isRide(c.modelId) && !isRoller(c.modelId) && c.mods?.nitrous === undefined, advice: 'Fit a bottle and light it before the lip.' };
+const LESS_WING: Lever = { key: 'downforce', applies: (c) => sliderShare(c, 'downforce') > 0.06, advice: 'Less downforce flies further.' };
+const LESS_WEIGHT: Lever = { key: 'massKg', applies: (c) => sliderShare(c, 'massKg') > 0.09, advice: 'Less weight leaves the ramp faster.' };
+const FLAT_OUT: Lever = { applies: () => true, advice: 'Keep it flat out all the way to the lip.' };
+/** The flight is the same either way. Wound up, a wheel bounces on up to 46 m further; with backspin it stops up to 95 m sooner. */
+const WIND_UP: Lever = { applies: (c) => isRoller(c.modelId), advice: 'Wind it up in the air. It bounces on further.' };
+const BACKSPIN: Lever = { applies: (c) => isRoller(c.modelId), advice: 'Backspin in the air. It stops where it lands, more or less.' };
 /** In order of preference: the first one that still has room to move is the advice. */
-const MUCH_FURTHER = [BOTTLE, LESS_WING, LESS_WEIGHT, FLAT_OUT];
-const BIT_FURTHER = [LESS_WING, LESS_WEIGHT, BOTTLE, FLAT_OUT];
+const MUCH_FURTHER = [BOTTLE, WIND_UP, LESS_WING, LESS_WEIGHT, FLAT_OUT];
+const BIT_FURTHER = [WIND_UP, LESS_WING, LESS_WEIGHT, BOTTLE, FLAT_OUT];
 const SHORTER: readonly Lever[] = [
-  { applies: (c) => sliderShare(c, 'downforce') < 0.6, advice: 'More downforce brings it down sooner.' },
+  BACKSPIN,
+  { key: 'downforce', applies: (c) => sliderShare(c, 'downforce') < 0.6, advice: 'More downforce brings it down sooner.' },
   { applies: () => true, advice: 'Lift off before the lip.' },
 ];
 const SOFTER: readonly Lever[] = [
-  { applies: (c) => c.chassisDurability < 1.6, advice: 'A stronger chassis survives the landing.' },
-  { applies: (c) => sliderShare(c, 'rideHeight') < 0.55, advice: 'More ride height takes the edge off the landing.' },
-  { applies: () => true, advice: 'Come down level, wheels first.' },
+  { key: 'chassisDurability', applies: (c) => c.chassisDurability < 1.6, advice: 'A stronger chassis survives the landing.' },
+  { key: 'rideHeight', applies: (c) => sliderShare(c, 'rideHeight') < 0.55, advice: 'More ride height takes the edge off the landing.' },
+  { applies: (c) => !isRoller(c.modelId), advice: 'Come down level, wheels first.' },
+  { applies: () => true, advice: 'It is wheel all round, and still it found the wrong side.' },
 ];
 
 /** Jumps this many times longer than needed have missed the landing by flying over it. */
 const TOO_FAR = 1.5;
 
-const adviceFrom = (levers: readonly Lever[], config: VehicleConfig) => levers.find((lever) => lever.applies(config))!.advice;
+const adviceFrom = (levers: readonly Lever[], config: VehicleConfig) =>
+  levers.find((lever) => (!lever.key || tunablesFor(config.modelId).includes(lever.key)) && lever.applies(config))!.advice;
 
 /** The adjuster on this particular jump, with one thing to try next. */
 export function jumpNote(report: StageReport, ending: JumpEnding, config: VehicleConfig): string {

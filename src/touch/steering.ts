@@ -38,6 +38,8 @@ export interface TouchScheme {
   paceKmh: number;
   /** Whether there is nitrous to set off. */
   hasBoost: boolean;
+  /** Whether the machine is nothing but a wheel: one of those is wound up in the air, not thrown about. */
+  isRoller: boolean;
   readonly pads: readonly Pad[];
   /** Where the steering thumb is and what it is measured from, for drawing. Null with nothing to slide. */
   readonly stick: { readonly x: number; readonly y: number; readonly homeX: number; readonly isDown: boolean } | null;
@@ -82,6 +84,7 @@ abstract class Scheme implements TouchScheme {
   abstract readonly pads: readonly Pad[];
   paceKmh = Infinity;
   hasBoost = false;
+  isRoller = false;
   readonly stick: TouchScheme['stick'] = null;
   protected glass: Glass;
   protected readonly fingers = new Map<number, { x: number; y: number }>();
@@ -238,6 +241,13 @@ class Slide extends Scheme {
       thrown.x = lean(gx);
       thrown.y = lean(gy);
     } else if (this.throwLeft <= 0) return input;
+    if (this.isRoller && Math.abs(thrown.y) >= Math.abs(thrown.x)) {
+      // Away from you is the way it rolls: that winds it up. Towards you is backspin.
+      input.steer = 0;
+      input.throttle = Math.max(0, -thrown.y);
+      input.brake = Math.max(0, thrown.y);
+      return input;
+    }
     input.handbrake = true;
     input.steer = thrown.x;
     // Pushing the thumb away throws the nose down, pulling it back brings the nose up.

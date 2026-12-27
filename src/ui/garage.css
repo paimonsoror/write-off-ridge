@@ -35,24 +35,25 @@
   .roster {
     display: flex;
     flex: 1;
-    gap: 1em;
     min-width: 0;
   }
+  /* All seats share the row, whatever group they are in: a small group must not be the one to give way. */
   .seats {
-    display: flex;
-    align-items: stretch;
-    min-width: 0;
-  }
-  .seats + .seats {
-    padding-left: 1em;
-    border-left: var(--rule);
+    display: contents;
   }
   .seats > b {
-    align-self: center;
-    margin-right: 0.5em;
+    display: flex;
+    flex: none;
+    align-items: center;
+    padding-right: 0.5em;
     font-size: max(12px, 0.86em);
     font-weight: 600;
     color: var(--quiet);
+  }
+  .seats + .seats > b {
+    margin-left: 1em;
+    padding-left: 1em;
+    border-left: var(--rule);
   }
   .seat {
     display: flex;
@@ -531,6 +532,24 @@
     z-index: 1;
   }
 
+  /* Looks like the row of parts, but nothing in it can be picked. */
+  .complete .slot dt {
+    font-size: max(12px, 0.86em);
+    color: var(--quiet);
+  }
+  .complete .slot dd {
+    font-weight: 700;
+  }
+  .complete .slot:hover {
+    background: none;
+  }
+  .complete p {
+    height: 2.2em;
+    margin-top: 0.25em;
+    font: 400 1.6em / 1.4 var(--font-pen);
+    color: var(--pen);
+  }
+
   .refusal {
     display: flex;
     align-items: center;
@@ -550,9 +569,17 @@
     font: 400 1.6em / 1.05 var(--font-pen);
     color: var(--pen);
   }
+  /* No room for words: the lines between the groups stay. */
   @media (max-width: 1140px) {
-    .seats > b {
+    .seats:first-child > b {
       display: none;
+    }
+    .seats + .seats > b {
+      width: 0;
+      margin-left: 0.5em;
+      padding: 0 0.5em 0 0;
+      overflow: hidden;
+      color: transparent;
     }
   }
 }

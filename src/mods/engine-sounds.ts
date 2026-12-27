@@ -1,4 +1,5 @@
 import type { EngineSound, ExhaustVoice, RideModelId, CarModelId } from '../shared/contract.ts';
+import type { RollerModelId } from '../shared/roller-catalog.ts';
 import { TRUCK_SOUNDS } from './truck-sounds.ts';
 import type { ExhaustEffect } from './types.ts';
 
@@ -74,6 +75,17 @@ export const RIDE_SOUNDS: Readonly<Record<RideModelId, EngineSound>> = {
     firing: [1], rough: 1, idleRpm: 1100, redlineRpm: 4200, flywheel: 0.18, loudness: 1.05, rasp: 0.7, burble: 0.6, crackle: 0.2, whine: 0,
     voice: { openHz: 2600, tones: [{ hz: 240, q: 1.3, db: 8 }, { hz: 720, q: 2, db: 9 }, { hz: 1900, q: 1.4, db: 6 }], grit: 0.5, breath: 0.6, breathHz: 1100, sub: 0, lope: 0.2, pan: 0, overrun: 'bangs' },
   },
+};
+
+/** Nothing burns in any of these. What they sound like is in `src/core/rolling-voice.ts`. */
+const rolling = (rolls: RollerModelId): EngineSound => ({
+  rolls, firing: [1], rough: 0, idleRpm: 0, redlineRpm: 1000, flywheel: 0.1, loudness: 0, rasp: 0, burble: 0, crackle: 0, whine: 0,
+  voice: { openHz: 1000, tones: [], grit: 0, breath: 0, breathHz: 1000, sub: 0, lope: 0, pan: 0, overrun: 'none' },
+});
+export const ROLLER_SOUNDS: Readonly<Record<RollerModelId, EngineSound>> = {
+  hamster_wheel: rolling('hamster_wheel'),
+  hamster_ball: rolling('hamster_ball'),
+  giant_tire: rolling('giant_tire'),
 };
 
 export const MAX_LOUDNESS = 3;

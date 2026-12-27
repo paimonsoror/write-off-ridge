@@ -99,9 +99,11 @@ export class Marquee {
     const ctx = canvas.getContext('2d')!;
     const pad = 34;
     const room = WIDTH - pad * 2 - height * 0.12;
-    // Cap height of Overpass is 0.7 of its size.
-    let size = (height - pad * 2) / 0.76;
     const font = (px: number): string => `900 ${px}px ${FONT}`;
+    // Cap height of Overpass is 0.7 of its size. A comma hangs below the line.
+    ctx.font = font(100);
+    const below = Math.max(0, ctx.measureText(text).actualBoundingBoxDescent / 100 - 0.02);
+    let size = (height - pad * 2) / (0.76 + below);
     ctx.font = font(size);
     // Letters give a little before the whole line shrinks.
     const natural = ctx.measureText(text).width;
@@ -110,7 +112,7 @@ export class Marquee {
     ctx.font = font(size);
     const w = ctx.measureText(text).width * squeeze;
     const x = (WIDTH - w) / 2;
-    const base = (height + size * 0.7) / 2;
+    const base = (height + size * (0.7 - below)) / 2;
     ctx.translate(x, base);
     ctx.transform(squeeze, 0, -0.14 * squeeze, 1, 0, 0);
     ctx.lineJoin = 'round';

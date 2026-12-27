@@ -2,6 +2,8 @@ import { AIR_CONTROLS, CONFIG_LIMITS } from './contract.ts';
 import type { CarModelId, RideModelId, TunableKey, TunableLimit, VehicleConfig, VehicleModelId, Vec3 } from './contract.ts';
 import { FLEET_CATALOG } from './fleet-catalog.ts';
 import { RIDE_CATALOG, RIDE_ORDER } from './ride-catalog.ts';
+import { ROLLER_CATALOG, ROLLER_LIMITS, ROLLER_STOCK } from './roller-catalog.ts';
+import type { RollerModelId } from './roller-catalog.ts';
 
 /**
  * Per-model facts shared by physics (collision box, wheel placement, drivetrain), the car
@@ -63,7 +65,7 @@ export interface TrailerSpec {
   tractorKg: number;
 }
 
-export type VehicleGroupId = 'cars' | 'heavies' | 'rides';
+export type VehicleGroupId = 'cars' | 'heavies' | 'rides' | 'rollers';
 
 export const VEHICLE_CATALOG: Readonly<Record<CarModelId, VehicleSpec>> = {
   '86_coupe': {
@@ -280,14 +282,28 @@ export const VEHICLE_ORDER: readonly CarModelId[] = [
 ];
 
 /** Everything in the garage, in the order it is shown. */
-export const LINEUP: readonly VehicleModelId[] = [...VEHICLE_ORDER, ...RIDE_ORDER];
+export const LINEUP: readonly VehicleModelId[] = [...VEHICLE_ORDER, ...RIDE_ORDER, 'hamster_wheel', 'hamster_ball', 'giant_tire'];
+
+export const isRoller = (modelId: string): modelId is RollerModelId => Object.hasOwn(ROLLER_CATALOG, modelId);
+
+/** What legs, or gravity's little helper, come to in kW. */
+const ROLLER_KW: Readonly<Record<RollerModelId, number>> = { hamster_wheel: 10, hamster_ball: 8, giant_tire: 21 };
+const ROLLER_PAINT: Readonly<Record<RollerModelId, number>> = { hamster_wheel: 0xf2b632, hamster_ball: 0xe0337f, giant_tire: 0x2b2b2e };
+
+/** A roller as everything else sees a vehicle: a box, with wheels as big as it is. */
+const ROLLER_SPECS = Object.fromEntries(Object.values(ROLLER_CATALOG).map(({ modelId, name, noun, style, blurb, radius, width, topSpeedKmh }): [string, VehicleSpec] => [modelId, {
+  modelId, group: 'rollers', name, noun, style, blurb, topSpeedKmh,
+  halfExtents: { x: width / 2, y: radius, z: radius }, beltline: 1, wheelRadius: radius, wheelWidth: width, wheelbase: 0, trackWidth: 0,
+  centerOfMass: { x: 0, y: 0, z: 0 }, enginePowerKw: ROLLER_KW[modelId], gearCount: 1, frontDriveShare: 0.5, paint: ROLLER_PAINT[modelId],
+  limits: ROLLER_LIMITS[modelId], stock: ROLLER_STOCK[modelId],
+}]));
 
 export const isRide = (modelId: string): modelId is RideModelId => Object.hasOwn(RIDE_CATALOG, modelId);
 
 /** For ids that come from storage or an address bar. */
 export const isVehicle = (id: unknown): id is VehicleModelId => (LINEUP as readonly unknown[]).includes(id);
 
-const ALL = { ...VEHICLE_CATALOG, ...FLEET_CATALOG, ...RIDE_CATALOG } as unknown as Readonly<Record<string, VehicleSpec>>;
+const ALL = { ...VEHICLE_CATALOG, ...FLEET_CATALOG, ...RIDE_CATALOG, ...ROLLER_SPECS } as unknown as Readonly<Record<string, VehicleSpec>>;
 
 export const specOf = (modelId: VehicleModelId): VehicleSpec => ALL[modelId]!;
 
@@ -305,7 +321,7 @@ const HEAVY_MASS = { from: 5000, step: 50 };
 
 function stepFor(modelId: string, key: TunableKey, max: number): number {
   const { step } = CONFIG_LIMITS[key];
-  if (isRide(modelId)) return RIDE_STEPS[key] ?? step;
+  if (isRide(modelId) || isRoller(modelId)) return RIDE_STEPS[key] ?? step;
   return key === 'massKg' && max > HEAVY_MASS.from ? HEAVY_MASS.step : step;
 }
 

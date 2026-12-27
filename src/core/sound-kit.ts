@@ -37,10 +37,13 @@ export class SoundKit {
     return this.begin(src);
   }
 
-  /** Stop one endless source early. */
-  end(source: AudioScheduledSourceNode): void {
-    source.stop();
-    source.disconnect();
+  /** Stop one endless source early: at once, or in so many seconds when it has to fade first. */
+  end(source: AudioScheduledSourceNode, delay = 0): void {
+    if (delay > 0) source.stop(this.now + delay);
+    else {
+      source.stop();
+      source.disconnect();
+    }
     this.sources.splice(this.sources.indexOf(source), 1);
   }
 

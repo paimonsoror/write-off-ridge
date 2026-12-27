@@ -6,7 +6,7 @@ import { createCameraControl, keyButton } from './controls.ts';
 import { animate, h, LiveText, svg } from './dom.ts';
 import { group, metres } from './format.ts';
 import { createStageSign } from './stage-sign.ts';
-import { RESULT_WORDS, StuntFeed, stuntResult } from './stunts.ts';
+import { StuntFeed, stuntResult } from './stunts.ts';
 import type { StuntView } from './stunts.ts';
 
 export interface Hud {
@@ -148,18 +148,13 @@ export function createHud(callbacks: UiCallbacks): Hud {
 
   // ---- stunts
   const stuntTotalText = new LiveText();
-  const stuntTotal = h('div', { class: 'sign scenic stunt-total' }, 'Stunt points ', h('b', {}, stuntTotalText.node));
+  const stuntTotal = h('div', { class: 'sign scenic stunt-total' }, 'Points ', h('b', {}, stuntTotalText.node));
+  const timesText = new LiveText();
+  const disaster = h('div', { class: 'sign warn disaster' }, 'Disaster ', h('b', {}, timesText.node));
   const stuntLabel = new LiveText();
-  const stuntWord = new LiveText();
   const stuntPoints = new LiveText();
-  const stuntCall = h(
-    'div',
-    { class: 'sign stunt-call' },
-    h('b', { class: 'stunt-label' }, stuntLabel.node),
-    h('span', {}, stuntWord.node),
-    h('b', { class: 'stunt-score' }, stuntPoints.node),
-  );
-  const stunts = h('div', { class: 'stunts' }, stuntTotal, stuntCall);
+  const stuntCall = h('div', { class: 'sign stunt-call' }, h('b', {}, stuntLabel.node), h('b', { class: 'stunt-score' }, stuntPoints.node));
+  const stunts = h('div', { class: 'stunts' }, h('div', {}, disaster, stuntTotal), stuntCall);
   const feed = new StuntFeed();
 
   // ---- zone
@@ -176,6 +171,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
   // ---- dial
   const speed = new LiveText();
   const gear = new LiveText();
+  const gearBox = h('div', { class: 'gear' }, h('b', {}, gear.node), h('span', {}, 'gear'));
   const rpm = svg('path', { d: arc(0, 1, 101), pathLength: 1, class: 'rpm-now' });
   const needle = h('div', { class: 'needle' });
   const dial = h(
@@ -185,7 +181,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
     svg('svg', { viewBox: '0 0 240 240', class: 'dial-rpm' }, rpm),
     needle,
     h('div', { class: 'dial-speed' }, h('b', {}, speed.node), h('span', {}, 'km/h')),
-    h('div', { class: 'gear' }, h('b', {}, gear.node), h('span', {}, 'gear')),
+    gearBox,
   );
   const brakeText = new LiveText();
   const brakeFill = h('i', {});
@@ -220,7 +216,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
   let shownNext = -1;
   let shownSpeed = -1;
   let shownNeedle = NaN;
-  let shownGear = NaN;
+  let shownGear: number | null = NaN;
   let shownRpm = -1;
   let shownHeat = -1;
   let shownGas = -2;
@@ -234,6 +230,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
   let isHitShown = false;
   let shownStunt: StuntView | null = null;
   let shownStuntTotal = -1;
+  let shownTimes = 1;
 
   function reset(): void {
     shownDistance = shownProgress = shownSecond = shownTotal = shownNext = shownSpeed = shownRpm = shownHeat = -1;
@@ -253,6 +250,8 @@ export function createHud(callbacks: UiCallbacks): Hud {
     feed.reset();
     shownStunt = null;
     shownStuntTotal = -1;
+    shownTimes = 1;
+    disaster.classList.remove('is-on');
   }
 
   function updateTotaled(frame: HudFrame, now: number): void {
@@ -313,7 +312,17 @@ export function createHud(callbacks: UiCallbacks): Hud {
       if (isGain) animate(stuntTotal, [{ transform: 'scale(1.18)' }, { transform: 'scale(1)' }], { duration: 260, easing: 'ease-out' });
     }
 
-    const view = feed.update(frame.liveStunt, frame.lastStunt, now);
+    const times = frame.disasterTimes ?? 1;
+    if (times !== shownTimes) {
+      disaster.classList.toggle('is-on', times > 1);
+      // The last figure stays on it while it fades.
+      if (times > 1) timesText.set(`\u00d7${times}`);
+      if (times > shownTimes) animate(disaster, [{ transform: 'scale(1.3) rotate(-3deg)' }, { transform: 'none' }], { duration: 260, easing: 'ease-out' });
+      shownTimes = times;
+    }
+
+    // A disaster has a sign of its own, so there is room here for what happens in it.
+    const view = feed.update(times > 1 ? null : frame.liveStunt, frame.lastStunt, now);
     if (view === shownStunt) return;
     const was = shownStunt?.mode;
     shownStunt = view;
@@ -325,7 +334,6 @@ export function createHud(callbacks: UiCallbacks): Hud {
     if (view.mode === 'live') {
       stuntCall.dataset.state = 'live';
       stuntLabel.set(view.label);
-      stuntWord.set('Still going');
       stuntPoints.set('');
       if (was !== 'live') animate(stuntCall, [{ transform: 'translateY(-30%)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 160, easing: 'ease-out' });
       return;
@@ -334,7 +342,6 @@ export function createHud(callbacks: UiCallbacks): Hud {
     const result = stuntResult(stunt);
     stuntCall.dataset.state = result;
     stuntLabel.set(stunt.label);
-    stuntWord.set(RESULT_WORDS[result]);
     stuntPoints.set(`+${group(Math.round(stunt.points))}`);
     // A landing settles with one bounce; a crash lands crooked and rattles.
     animate(
@@ -466,10 +473,11 @@ export function createHud(callbacks: UiCallbacks): Hud {
       needle.style.transform = `rotate(${deg}deg)`;
     }
     // Held on the brakes at the start line it is ready to reverse, but it isn't going anywhere yet.
-    const inGear = frame.gear < 0 && Math.abs(frame.speedKmh) < 1 ? 0 : frame.gear;
+    const inGear = frame.gear !== null && frame.gear < 0 && Math.abs(frame.speedKmh) < 1 ? 0 : frame.gear;
     if (inGear !== shownGear) {
       shownGear = inGear;
-      gear.set(inGear < 0 ? 'R' : inGear === 0 ? 'N' : String(inGear));
+      gearBox.hidden = inGear === null;
+      if (inGear !== null) gear.set(inGear < 0 ? 'R' : inGear === 0 ? 'N' : String(inGear));
     }
     const revs = Math.round(Math.min(1, Math.max(0, frame.rpm01)) * 120);
     if (revs !== shownRpm) {

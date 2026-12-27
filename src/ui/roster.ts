@@ -10,7 +10,7 @@ export interface Roster {
   set(id: VehicleModelId): void;
 }
 
-const GROUPS: Readonly<Record<VehicleGroupId, string>> = { cars: 'Cars', heavies: 'Heavies', rides: 'Rides' };
+const GROUPS: Readonly<Record<VehicleGroupId, string>> = { cars: 'Cars', heavies: 'Heavies', rides: 'Rides', rollers: 'Rollers' };
 
 /** The whole fleet in one line, in groups. Only the one that is picked says its name. */
 export function createRoster(onPick: (id: VehicleModelId) => void): Roster {

@@ -15,6 +15,7 @@ const layout = {
   lengthMeters: 300,
   locate: (p: { x: number; y: number; z: number }) => ({ distance: -p.z, lateral: p.x, height: p.y }),
   isOutOfBounds: (p: { y: number }) => p.y < -5,
+  groundHeight: () => 0,
 } as unknown as StageLayout;
 
 const damage = (totaledPercent = 0): DamageState => ({ totaledPercent, isWrecked: totaledPercent >= 100 }) as unknown as DamageState;
@@ -69,6 +70,21 @@ describe('StageJudge', () => {
     assert.ok(Math.abs(r.jumpMeters - 55.3) < 0.01, `${r.jumpMeters}`);
     assert.equal(r.hasSurvived, true);
     assert.equal(r.isCleanSweep, false);
+  });
+
+  it('lets a roller bounce over the end, but not a car', () => {
+    const across = (roller?: object): boolean => {
+      const judge = new StageJudge(layout);
+      flyTo(judge, 250);
+      judge.update(DT, car({ s: 250, grounded: true }), damage());
+      for (let s = 251; s < 320; s += 1) {
+        const isOver = judge.update(DT, { ...car({ s, y: 6, kmh: 230 }), ...(roller && { roller }) } as VehicleState, damage(20));
+        if (isOver) return judge.result().hasSurvived && s === 300;
+      }
+      return false;
+    };
+    assert.equal(across({ toppled01: 0 }), true, 'home on the metre, in the middle of a bounce');
+    assert.equal(across(), false, 'a car that flies on has yet to land');
   });
 
   it('clipping something in flight ends the count, even with no wheel down', () => {
@@ -141,6 +157,17 @@ describe('StageJudge', () => {
     let t = 0;
     while (!judge.update(DT, car({ s: 151, y: 1, kmh: 40, pitchRate: 5 }), damage(60))) t += DT;
     assert.ok(t > 9.8 && t < 10.2, `${t}`);
+  });
+
+  it('is not home when it has gone over the side and is still falling as time runs out', () => {
+    const judge = new StageJudge(layout);
+    flyTo(judge, 150);
+    judge.onImpact(hit(150));
+    for (let t = 0; t < 9.8; t += DT) assert.equal(judge.update(DT, car({ s: 151, kmh: 40, pitchRate: 5 }), damage(10)), false);
+    let t = 0;
+    while (!judge.update(DT, car({ s: 151, y: -3 - t * 12, kmh: 120, pitchRate: 5 }), damage(10))) t += DT;
+    assert.ok(t < 3, `${t}`);
+    assert.equal(judge.result().hasSurvived, false);
   });
 
   it('a car left parked on top of a target is at rest, though no wheel is on the ground', () => {

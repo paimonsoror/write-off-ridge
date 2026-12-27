@@ -1,6 +1,6 @@
-import type { DamageState, ImpactEvent, Quat, StuntEvent, TrailerState, Vec3, VehicleState } from '../shared/contract.ts';
+import type { DamageState, ImpactEvent, StuntEvent, TrailerState, Vec3, VehicleState } from '../shared/contract.ts';
+import { headingDot, SpinMeter, TURN, upY } from './score-spin.ts';
 
-const TURN = Math.PI * 2;
 /** Landing this much short of a full turn still counts. */
 const FORGIVE = Math.PI / 3;
 const BIG_AIR_S = 1.8;
@@ -13,7 +13,7 @@ const HEAVY_HIT_POINTS = 14;
 export const PLUNGE_M = 20;
 
 /** Cosine of the angle between truck and trailer beyond which it has folded up for good. */
-const JACKKNIFE = Math.cos((70 * Math.PI) / 180);
+export const JACKKNIFE = Math.cos((70 * Math.PI) / 180);
 const JACKKNIFE_S = 0.3;
 const TRAILER_REST_S = 0.8;
 /** Any less and it only fell off. */
@@ -21,24 +21,36 @@ const TRAILER_ALONE_M = 15;
 
 const COUNT_WORDS = ['', '', 'Double ', 'Triple ', 'Quadruple '];
 
+/** Something done on purpose, and landed. */
+export interface Trick {
+  /** "Double backflip", or "Big air" when that was all. */
+  name: string;
+  /** Full turns, with flat spins counting for less. 0 for big air. */
+  turns: number;
+  airSeconds: number;
+  startS: number;
+  endS: number;
+  distanceMeters: number;
+}
+
 /**
  * Watches the car's rotation and turns it into named stunts: tricks when it lands on its wheels,
  * tumbles when bodywork touches down first, and single heavy hits. Pure logic, no rendering.
  */
 export class StuntTracker {
   readonly stunts: StuntEvent[] = [];
+  /** The tricks among them, by what they were rather than what they were worth. */
+  readonly tricks: Trick[] = [];
   /** Name of what is happening right now, or null. */
   live: string | null = null;
   points = 0;
   /** A drop this deep is a fall off the mountain rather than a jump. */
   plungeMeters = PLUNGE_M;
+  /** False for machines that are nothing but a wheel: going round is how they get along, so only their flights count. */
+  hasRightWayUp = true;
 
   private phase: 'driving' | 'air' | 'tumble' = 'driving';
-  private pitch = 0;
-  private roll = 0;
-  private yaw = 0;
-  /** Total rotation regardless of axis, for tumbles that change direction. */
-  private turned = 0;
+  private readonly spin = new SpinMeter();
   private startS = 0;
   private startM = 0;
   private startY = 0;
@@ -69,7 +81,7 @@ export class StuntTracker {
   }
 
   reset(): void {
-    this.stunts.length = 0;
+    this.stunts.length = this.tricks.length = 0;
     this.points = 0;
     this.recentKmh = 0;
     this.foldedFor = 0;
@@ -88,7 +100,7 @@ export class StuntTracker {
       }
       if (heavy.points > (this.heavyHit?.points ?? 0)) this.heavyHit = heavy;
     }
-    if (this.phase === 'air' && isBodywork && hit.severity > 0.08) {
+    if (this.phase === 'air' && this.hasRightWayUp && isBodywork && hit.severity > 0.08) {
       this.phase = 'tumble';
       this.wheelsFor = 0;
       this.restFor = 0;
@@ -110,26 +122,27 @@ export class StuntTracker {
     if (v.trailer) this.watchTrailer(dt, v, v.trailer, nowS, distanceM);
     if (this.phase === 'driving') {
       const isRolling = grounded <= 1 && Math.hypot(v.angularVelocity.x, v.angularVelocity.y, v.angularVelocity.z) > 0.6;
-      if (!v.isAirborne && !isRolling && !v.isUpsideDown) return;
-      this.phase = v.isUpsideDown ? 'tumble' : 'air';
+      const isOver = this.hasRightWayUp && v.isUpsideDown;
+      if (!v.isAirborne && !(isRolling && this.hasRightWayUp) && !isOver) return;
+      this.phase = isOver ? 'tumble' : 'air';
       this.startS = nowS;
       this.startM = distanceM;
       this.startY = v.position.y;
       this.entryKmh = v.speedKmh;
     }
 
-    this.rotate(dt, v);
+    if (this.hasRightWayUp) this.spin.add(dt, v);
     // Parked on top of something is not flying, though no wheel is on the ground.
     this.hop = v.isAirborne && Math.abs(v.speedKmh) > 8 ? this.hop + dt : 0;
     this.airTime = Math.max(this.airTime, this.hop);
-    const isUpright = upY(v) > 0.55;
-    this.wheelsFor = grounded >= 2 && isUpright ? this.wheelsFor + dt : 0;
+    const isDown = this.hasRightWayUp ? grounded >= 2 && upY(v) > 0.55 : !v.isAirborne;
+    this.wheelsFor = isDown ? this.wheelsFor + dt : 0;
     const spin = Math.hypot(v.angularVelocity.x, v.angularVelocity.y, v.angularVelocity.z);
     this.restFor = Math.abs(v.speedKmh) < 4 && spin < 0.35 && !v.isAirborne ? this.restFor + dt : 0;
 
     if (this.phase === 'air') this.live = this.trickName(false);
     else {
-      const turns = Math.floor(this.turned / TURN);
+      const turns = Math.floor(this.spin.turned / TURN);
       this.live = turns >= 1 ? `Tumbling \u00d7${turns}` : null;
       // Bodywork can also touch down without any wheel clearing the ground for long.
       if (v.isUpsideDown) this.wheelsFor = 0;
@@ -191,15 +204,17 @@ export class StuntTracker {
     if (this.phase === 'air' && isOnWheels && !plunge) {
       const name = this.trickName(true);
       if (name) {
-        const turns = countTurns(this.roll) + countTurns(this.pitch) + countTurns(this.yaw) * 0.6;
+        const turns = countTurns(this.spin.roll) + countTurns(this.spin.pitch) + countTurns(this.spin.yaw) * 0.6;
         // Each extra rotation is worth more than the last.
         const base = 500 * turns * (1 + 0.5 * Math.max(0, turns - 1));
         this.add('trick', name, base + Math.max(0, this.airTime - 1) * 150, true, this.startS, nowS, this.startM);
+        this.tricks.push({ name, turns, airSeconds: this.airTime, startS: this.startS, endS: nowS, distanceMeters: this.startM });
       } else if (this.airTime >= BIG_AIR_S) {
         this.add('trick', `Big air, ${this.airTime.toFixed(1)} s`, this.airTime * 90, true, this.startS, nowS, this.startM);
+        this.tricks.push({ name: 'Big air', turns: 0, airSeconds: this.airTime, startS: this.startS, endS: nowS, distanceMeters: this.startM });
       }
-    } else if (this.turned / TURN >= MIN_TUMBLE_TURNS) {
-      const turns = Math.max(1, Math.round(this.turned / TURN));
+    } else if (this.spin.turned / TURN >= MIN_TUMBLE_TURNS) {
+      const turns = Math.max(1, Math.round(this.spin.turned / TURN));
       const survived = isOnWheels && !damage.isWrecked;
       const times = turns === 1 ? 'once' : turns === 2 ? 'twice' : `${turns} times`;
       const label = `Tumbled ${times}${plunge ? `, ${plunge} m down` : survived ? ', drove away' : ''}`;
@@ -215,29 +230,16 @@ export class StuntTracker {
 
   private trickName(isFinal: boolean): string | null {
     const forgive = isFinal ? FORGIVE : 0;
-    const rolls = Math.floor((Math.abs(this.roll) + forgive) / TURN);
-    const flips = Math.floor((Math.abs(this.pitch) + forgive) / TURN);
-    const spins = Math.floor((Math.abs(this.yaw) + forgive) / TURN);
+    const rolls = Math.floor((Math.abs(this.spin.roll) + forgive) / TURN);
+    const flips = Math.floor((Math.abs(this.spin.pitch) + forgive) / TURN);
+    const spins = Math.floor((Math.abs(this.spin.yaw) + forgive) / TURN);
     const parts: string[] = [];
-    if (flips) parts.push(countWord(flips, this.pitch > 0 ? 'backflip' : 'front flip'));
+    if (flips) parts.push(countWord(flips, this.spin.pitch > 0 ? 'backflip' : 'front flip'));
     if (rolls) parts.push(countWord(rolls, 'barrel roll'));
     if (spins && !flips && !rolls) parts.push(`${spins * 360} spin`);
     if (parts.length === 0) return null;
     const name = parts.join(' + ');
     return name[0]!.toUpperCase() + name.slice(1);
-  }
-
-  private rotate(dt: number, v: VehicleState): void {
-    const { x, y, z } = v.angularVelocity;
-    const q = v.rotation;
-    // World angular velocity projected on the car's right (+X), up (+Y) and back (+Z) axes.
-    const rx = 1 - 2 * (q.y * q.y + q.z * q.z), ry = 2 * (q.x * q.y + q.w * q.z), rz = 2 * (q.x * q.z - q.w * q.y);
-    const ux = 2 * (q.x * q.y - q.w * q.z), uy = 1 - 2 * (q.x * q.x + q.z * q.z), uz = 2 * (q.y * q.z + q.w * q.x);
-    const bx = 2 * (q.x * q.z + q.w * q.y), by = 2 * (q.y * q.z - q.w * q.x), bz = 1 - 2 * (q.x * q.x + q.y * q.y);
-    this.pitch += (x * rx + y * ry + z * rz) * dt;
-    this.yaw += (x * ux + y * uy + z * uz) * dt;
-    this.roll += (x * bx + y * by + z * bz) * dt;
-    this.turned += Math.hypot(x, y, z) * dt;
   }
 
   private add(kind: StuntEvent['kind'], label: string, points: number, isLanded: boolean, startS: number, endS: number, distanceMeters: number): void {
@@ -248,7 +250,7 @@ export class StuntTracker {
 
   private toDriving(): void {
     this.phase = 'driving';
-    this.pitch = this.roll = this.yaw = this.turned = 0;
+    this.spin.reset();
     this.wheelsFor = this.restFor = this.airTime = this.hop = 0;
     this.live = null;
     this.heavyHit = null;
@@ -261,15 +263,4 @@ function countTurns(angle: number): number {
 
 function countWord(n: number, noun: string): string {
   return n < COUNT_WORDS.length ? `${COUNT_WORDS[n]}${noun}` : `${n}\u00d7 ${noun}`;
-}
-
-/** 1 when both point the same way along the ground, 0 at a right angle. */
-function headingDot(a: Quat, b: Quat): number {
-  const ax = 2 * (a.x * a.z + a.w * a.y), az = 1 - 2 * (a.x * a.x + a.y * a.y);
-  const bx = 2 * (b.x * b.z + b.w * b.y), bz = 1 - 2 * (b.x * b.x + b.y * b.y);
-  return (ax * bx + az * bz) / Math.max(1e-6, Math.hypot(ax, az) * Math.hypot(bx, bz));
-}
-
-function upY(v: VehicleState): number {
-  return 1 - 2 * (v.rotation.x ** 2 + v.rotation.z ** 2);
 }

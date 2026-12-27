@@ -22,12 +22,14 @@ it('stops by itself after a landing, but does not back up', () => {
   assert.equal(standing.brake, 0);
 });
 
-it('knows about the bottle before the run starts, and keeps it when the steering changes', () => {
+it('knows about the bottle and the kind of machine before the run starts, and keeps both when the steering changes', () => {
   const thumbs = new Thumbs('slide', GLASS);
-  thumbs.begin(car({ nitrous01: 1 }));
+  thumbs.begin(car({ nitrous01: 1, roller: {} as VehicleState['roller'] }));
   thumbs.use('sides');
   assert.equal(thumbs.scheme.id, 'sides');
   assert.equal(thumbs.scheme.hasBoost, true);
+  assert.equal(thumbs.scheme.isRoller, true);
   thumbs.begin(car({}));
   assert.equal(thumbs.scheme.hasBoost, false);
+  assert.equal(thumbs.scheme.isRoller, false);
 });

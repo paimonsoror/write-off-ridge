@@ -26,7 +26,7 @@ Pick a vehicle, change its setup, choose one of seven downhill courses or eight 
 
 On your roof? Hold left or right to roll back over.
 
-On a phone, hold it sideways. The gas works itself: the left thumb slides to steer, the right thumb brakes on the road and flicks the car over in the air. The pause menu has a second way of steering.
+On a phone, hold it sideways. The gas works itself: the left thumb slides to steer, the right thumb brakes on the road and flicks the car over in the air. In the ball, the wheel and the tire, pushing the right thumb up in the air winds them up, so they bounce on further, and pulling it down stops them sooner. The pause menu has a second way of steering.
 
 - **Seven ways down**, six of them with weather that gets involved:
   - **Write-Off Ridge**: sun, sea and a road nobody maintained

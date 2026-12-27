@@ -1,6 +1,6 @@
 /*
- * The damage claim. The wreck, the photographs and the pink note are the show; the rest is paper and print,
- * laid out like the garage: a card on the left, one way on at the right, and a quiet row underneath.
+ * The damage claim. What the run was worth stands over the wreck in giant letters, and nothing else is loud.
+ * On the left the ten best, on the right the bill, always pink. Underneath are the photographs and the way on.
  */
 .wo-ui .claim {
   --rule: 1px solid rgb(5 26 22 / 0.22);
@@ -19,42 +19,120 @@
     position: relative;
   }
 
-  /* ---------------------------------------------------------------- how bad it is */
+  /* ---------------------------------------------------------------- the ten best, with a line to sign */
 
-  .toll {
+  .sign-in {
     position: absolute;
     left: 0.9em;
     bottom: 0.9em;
-    min-width: 11em;
-    padding: 0.7em 1em 0.5em;
+    width: 19em;
+    padding: 0.8em 0.9em 0.6em;
     background: var(--paper);
     box-shadow: var(--lift);
   }
-  .toll strong {
-    display: block;
-    font-size: 3em;
-    font-weight: 900;
-    line-height: 1;
-    letter-spacing: -0.02em;
+  .sign-in h2 {
+    font-size: 1.15em;
+    font-weight: 800;
+    line-height: 1.15;
+    text-wrap: balance;
   }
-  .toll p {
+  .sign-in > p,
+  .names p {
     color: var(--quiet);
   }
-  .toll b {
-    font-weight: 700;
-    color: var(--ink);
+  .names {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4em;
+    margin: 0.15em 0 0.5em;
   }
+  .names p {
+    width: 100%;
+  }
+  .name {
+    padding: 0.42em 0.7em 0.28em;
+    font-weight: 700;
+    line-height: 1.15;
+    border: 1px solid rgb(5 26 22 / 0.45);
+    border-radius: 0.25em;
+    white-space: nowrap;
+  }
+  .name.is-silly {
+    border-style: dashed;
+  }
+  .name:hover {
+    background: var(--picked);
+  }
+
+  .ten {
+    margin: 0.4em -0.9em 0;
+  }
+  .standing {
+    padding: 0 0.9em;
+    box-shadow: inset 0 -1px 0 rgb(5 26 22 / 0.14);
+  }
+  .standing small {
+    display: none;
+  }
+  .standing.is-mine {
+    background: var(--picked);
+    box-shadow: inset 0 -0.14em 0 var(--ink);
+  }
+  .sign-in input {
+    flex: 1;
+    min-width: 0;
+    height: 1.2em;
+    /* Room for the tails of letters, without moving the line. */
+    margin-block: -0.1em;
+    padding: 0;
+    font: inherit;
+    line-height: 1;
+    color: var(--pen);
+    background: none;
+    border: 0;
+    outline: 0;
+    box-shadow: none;
+    user-select: text;
+  }
+  .sign-in input::placeholder {
+    color: #4a5b8f;
+    opacity: 1;
+  }
+  .standing:has(input:focus) {
+    outline: 0.16em solid var(--pen);
+    outline-offset: -0.16em;
+  }
+  .sign-in [type='submit'] {
+    padding: 0 0.6em;
+    font: 800 0.72em / 1 var(--font-sign);
+    color: #fff;
+    background: var(--pen);
+    border-radius: 0.25em;
+  }
+  .wrong-name {
+    font-size: max(12px, 0.86em);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+    white-space: nowrap;
+  }
+  .sign-in > small {
+    display: block;
+    margin-top: 0.5em;
+    color: var(--quiet);
+  }
+
+  /* ---------------------------------------------------------------- the bill */
 
   /* The adjuster's copy: always pink. */
   .slip {
+    --quiet: #5b4148;
     position: absolute;
     right: 1.2em;
-    top: 1.2em;
-    width: 19em;
-    padding: 0.9em 1.1em 1em;
+    top: 1em;
+    width: 24em;
+    padding: 0.8em 1.1em 0.8em;
     background: linear-gradient(160deg, #fbdde2, #f8d3d9 45%, #f1c6ce);
     box-shadow: var(--lift);
-    transform: rotate(1.2deg);
   }
   .slip header {
     display: flex;
@@ -74,21 +152,73 @@
     text-align: right;
   }
   .verdict {
-    margin-top: 0.6em;
+    margin: 0.4em 0 0.5em;
+  }
+  .verdict b {
+    font-weight: 800;
+  }
+  .bill li {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0 1em;
+    padding: 0.26em 0 0.08em;
+    line-height: 1.2;
+    border-top: var(--rule);
+    animation: print 160ms calc(200ms + var(--order) * 70ms) ease-out backwards;
+  }
+  .bill b {
     font-weight: 600;
   }
-  .adjuster {
-    display: block;
+  .bill span {
+    font-weight: 700;
+    text-align: right;
+  }
+  .bill small {
+    grid-column: 1 / -1;
+    padding-right: 2.5em;
+    color: var(--quiet);
+  }
+  .bill .is-accident b,
+  .bill .is-chain :is(b, span) {
+    font-weight: 800;
+  }
+  .bill .is-chain :is(b, span) {
+    color: var(--red);
+  }
+  .total {
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-end;
+    gap: 0.5em;
+    margin-top: 0.1em;
+    padding-top: 0.35em;
+    border-top: 3px double var(--ink);
+  }
+  .total strong {
+    position: relative;
+    font-size: 1.4em;
+    font-weight: 900;
+    line-height: 1;
+  }
+  .total:has(.pen-ring) {
+    gap: 0.9em;
+  }
+  .remarks {
+    display: flex;
+    align-items: center;
+    gap: 0.8em;
     margin-top: 0.4em;
-    font: 400 1.6em / 1.05 var(--font-pen);
+  }
+  .adjuster {
+    flex: 1;
+    font: 400 1.45em / 1.02 var(--font-pen);
     color: var(--pen);
     quotes: none;
   }
 
   .stamp {
     width: fit-content;
-    max-width: 9em;
-    margin: 0.5em 0 -0.2em auto;
+    max-width: 7em;
     padding: 0.32em 0.55em 0.12em;
     font-size: 1.35em;
     font-weight: 900;
@@ -100,7 +230,7 @@
     border: 2px solid;
     border-radius: 0.2em;
     transform: rotate(-5deg);
-    animation: slam 200ms 850ms cubic-bezier(0.5, 0, 0.9, 0.6) backwards;
+    animation: slam 200ms calc(500ms + var(--rows) * 70ms) cubic-bezier(0.5, 0, 0.9, 0.6) backwards;
   }
   .stamp-good {
     color: var(--green);
@@ -112,11 +242,12 @@
     position: relative;
     display: grid;
     place-items: center;
-    width: 9em;
-    height: 9em;
-    margin: -0.4em -0.6em -3.6em auto;
+    flex: none;
+    width: 8em;
+    height: 8em;
+    margin: -1.4em -0.6em -1.8em -0.4em;
     transform: rotate(-9deg);
-    animation: slam 220ms 850ms cubic-bezier(0.5, 0, 0.9, 0.6) backwards;
+    animation: slam 220ms calc(500ms + var(--rows) * 70ms) cubic-bezier(0.5, 0, 0.9, 0.6) backwards;
   }
   .seal svg {
     position: absolute;
@@ -138,33 +269,34 @@
 
   /* ---------------------------------------------------------------- what now */
 
-  .tweak {
-    position: absolute;
-    right: 0.9em;
-    bottom: 0.9em;
-    width: 13em;
-    height: 3.7em;
-  }
-  .tweak strong {
-    padding-top: 0.1em;
-    font-size: 1.4em;
-  }
-
   .deck {
-    padding: 0.35em 0.9em 0.8em;
+    display: flex;
+    gap: 1.4em;
+    padding: 0.8em 0.9em 0.8em;
     background: var(--paper);
     box-shadow: 0 -0.2em 1em rgb(8 18 36 / 0.2);
     pointer-events: auto;
   }
   .claim-acts {
     display: flex;
-    align-items: baseline;
-    gap: 0.3em;
-    height: 2.1em;
-    margin: 0 -0.7em 0.45em;
+    flex: none;
+    flex-direction: column;
+    justify-content: flex-end;
+    width: 13em;
+  }
+  .tweak {
+    height: 3.7em;
+    margin-bottom: 0.5em;
+  }
+  .tweak strong {
+    padding-top: 0.1em;
+    font-size: 1.4em;
   }
   .claim-act {
-    padding: 0.32em 0.7em 0.16em;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.36em 0.6em 0.2em 0.8em;
     font-weight: 600;
     white-space: nowrap;
   }
@@ -172,7 +304,6 @@
     background: var(--pointed);
   }
   .claim-act kbd {
-    margin-left: 0.5em;
     font-size: max(12px, 0.86em);
     font-weight: 700;
     color: var(--ink);
@@ -184,6 +315,8 @@
   .claim-strip {
     --tall: min(11.5em, 20vh);
     display: flex;
+    flex: 1;
+    min-width: 0;
     gap: 1.2em;
   }
   .claim-strip > * {
@@ -248,6 +381,11 @@
     flex-direction: column;
     justify-content: space-between;
   }
+  .damage-panel strong {
+    font-size: 1.4em;
+    font-weight: 900;
+    line-height: 1;
+  }
   .plan {
     display: block;
     width: 100%;
@@ -280,9 +418,6 @@
     flex-direction: column;
     justify-content: flex-end;
   }
-  .claim-strip > .facts:has(.is-total) {
-    flex-grow: 1.2;
-  }
   .facts > div {
     display: grid;
     grid-template-columns: 1fr auto;
@@ -309,15 +444,6 @@
     font: 400 1.3em / 0.8 var(--font-pen);
     color: var(--pen);
   }
-  .facts .is-total b {
-    font-size: 1.4em;
-    font-weight: 900;
-    line-height: 1;
-  }
-  .points-total {
-    position: relative;
-    display: inline-block;
-  }
   .pen-ring {
     position: absolute;
     inset: -0.25em -0.4em -0.1em;
@@ -326,13 +452,20 @@
     overflow: visible;
   }
 
+  /* Two pictures say as much as three. */
+  @media (max-width: 1140px) {
+    .claim-strip > figure:nth-of-type(3) {
+      display: none;
+    }
+  }
+
   /* Shown again after a replay: no second drawing-in or stamping. */
-  &.is-settled :is(.pen, .stamp, .seal) {
+  &.is-settled :is(.pen, .stamp, .seal, .bill li) {
     animation: none;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    :is(.pen, .stamp, .seal) {
+    :is(.pen, .stamp, .seal, .bill li) {
       animation: none;
     }
   }
@@ -341,6 +474,12 @@
 @keyframes draw {
   from {
     stroke-dashoffset: 1;
+  }
+}
+@keyframes print {
+  from {
+    opacity: 0;
+    transform: translateY(-0.4em);
   }
 }
 @keyframes slam {

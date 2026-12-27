@@ -16,7 +16,7 @@ export const partPicture = (slot: ModSlot, id: string | null): string => `${FOLD
 export const poster = (placeId: string | null): string => `${FOLDER}/stages/${placeId ?? 'downhill'}.webp`;
 
 /** Without any picture at all, browsers draw a broken one. */
-const NOTHING = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>';
+const NOTHING = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>';
 
 /** Not fetched until it is on a page somebody looks at. One that is missing leaves whatever is behind it in view. */
 export function picture(src: string): HTMLImageElement {

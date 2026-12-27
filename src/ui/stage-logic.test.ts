@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { RunOutcome, StageProgress, StageRecord, StageReport, StageSpec, VehicleConfig } from '../shared/contract.ts';
+import type { RunOutcome, StageProgress, StageReport, StageSpec, VehicleConfig } from '../shared/contract.ts';
 import { stockConfig } from '../shared/vehicle-catalog.ts';
 import { createStageLayout } from '../stages/index.ts';
 import { STAGES } from '../stages/plans.ts';
 import { jumpLength } from './format.ts';
 import { partyOf } from './grade.ts';
-import { comparePoints, gradeJump, jumpHeadline } from './stage-grade.ts';
+import { gradeJump } from './stage-grade.ts';
 import { jumpEnding, jumpNote } from './stage-notes.ts';
 import type { JumpEnding } from './stage-notes.ts';
 import { describeProgress } from './stage-progress.ts';
@@ -36,7 +36,6 @@ function report(over: Partial<StageReport> = {}): StageReport {
 }
 
 const progress = (over: Partial<StageProgress>): StageProgress => ({ phase: 'in_run', toLipMeters: 80, cleared: 0, jumpMeters: 0, ...over });
-const record = (points: number): StageRecord => ({ points, cleared: 12, jumpMeters: 70, modelId: '86_coupe' });
 
 test('the sign shows speed on the ramp, then the count', () => {
   const ramp = describeProgress(progress({}), FORTY, 118, 118);
@@ -83,9 +82,7 @@ test('only a survived sweep earns the seal', () => {
   assert.notEqual(toneOf({ cleared: 39 }, 'finished'), 'honour');
 });
 
-test('headlines and verdicts count in the right number', () => {
-  assert.equal(jumpHeadline(report(), 'swept'), 'All 40 cars cleared');
-  assert.equal(jumpHeadline(report({ cleared: 0 }), 'none'), 'None of 40 cars cleared');
+test('verdicts count in the right number', () => {
   assert.match(gradeJump(report({ cleared: 39 }), 'close', 10, false).verdict, /^One car short/);
   assert.match(gradeJump(report({ cleared: 38 }), 'close', 10, false).verdict, /^2 cars short/);
 });
@@ -98,12 +95,6 @@ test('a jump that lost its rider says so', () => {
   assert.equal(gradeJump(short, jumpEnding(short, 'thrown'), 20, false, quad).stamp, 'Personal injury');
   assert.equal(gradeJump(short, jumpEnding(short, 'wrecked'), 100, true, quad).stamp, 'Write-off');
   for (const ending of ['short', 'close', 'lost'] as const) assert.doesNotMatch(jumpNote(endedAs(FORTY, ending), ending, stockConfig('quad')), /bottle/);
-});
-
-test('a record has to beat the old one, and a first attempt has nothing to beat', () => {
-  assert.equal(comparePoints(3000, null), null);
-  assert.equal(comparePoints(3000, record(3000))!.isRecord, false);
-  assert.deepEqual(comparePoints(3005, record(3000)), { text: 'was 3,000', isRecord: true });
 });
 
 const ENDINGS: readonly JumpEnding[] = ['never', 'none', 'short', 'close', 'lost', 'swept', 'gone'];

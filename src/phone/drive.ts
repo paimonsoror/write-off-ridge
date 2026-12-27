@@ -1,6 +1,7 @@
 import type { HudFrame, StageLayout } from '../shared/contract.ts';
 import { LiveText, h } from '../ui/dom.ts';
-import { metres } from '../ui/format.ts';
+import { group, metres } from '../ui/format.ts';
+import { StuntFeed } from '../ui/stunts.ts';
 import { createGlass } from '../touch/glass.ts';
 import type { TouchGlass } from '../touch/glass.ts';
 import { schemeInfo } from '../touch/steering.ts';
@@ -19,23 +20,32 @@ const BAD_PERCENT = 60;
 /** By then everybody has found out what the thumbs do. */
 const HINT_UNTIL_M = 260;
 
+const inTheAir = (isRoller: boolean): string => (isRoller ? 'Right thumb: push up to bounce further, down to stop sooner' : 'Right thumb: flick any way to flip');
+
 /** Driving: only what changes what the thumbs do. */
 export function createDrive(thumbs: Thumbs, onPause: () => void): Drive {
   const glass = createGlass(thumbs);
   const far = h('i', {});
   const [number, label, line, trick] = [new LiveText(), new LiveText(), new LiveText(), new LiveText()];
   const toll = h('div', { class: 'toll' }, number.node, h('small', {}, label.node));
-  const stunt = h('div', { class: 'stunt', hidden: true }, trick.node);
+  const times = new LiveText();
+  const badge = h('b', { hidden: true }, times.node);
+  const stunt = h('div', { class: 'stunt', hidden: true }, h('span', {}, trick.node), badge);
   const hint = h('div', { class: 'hint card', hidden: true });
   const stop = tap('round stop', onPause, '❚❚');
   stop.setAttribute('aria-label', 'Pause');
   const root = h('section', { class: 'drive' }, glass.root, h('div', { class: 'far' }, far), toll, h('div', { class: 'meters' }, line.node), stunt, hint, stop);
+  const feed = new StuntFeed();
   let stage: StageLayout | null = null;
   let trackLength = 1;
+  let hasFlown = false;
 
   function updateHint({ stage: jump, distanceMeters }: HudFrame): void {
-    if (jump?.phase === 'flight') hint.textContent = thumbs.scheme.id === 'slide' ? 'Right thumb: flick any way to flip' : 'Hang on';
-    else if (jump ? jump.phase !== 'in_run' : distanceMeters > HINT_UNTIL_M) hint.hidden = true;
+    if (jump?.phase === 'flight') {
+      hasFlown = true;
+      hint.textContent = thumbs.scheme.id === 'slide' ? inTheAir(thumbs.scheme.isRoller) : 'Hang on';
+      // The first frame of a run can still be about the one before.
+    } else if (jump ? hasFlown && jump.phase !== 'in_run' : distanceMeters > HINT_UNTIL_M) hint.hidden = true;
   }
 
   return {
@@ -49,9 +59,11 @@ export function createDrive(thumbs: Thumbs, onPause: () => void): Drive {
       label.set('totaled');
       line.set('');
       trick.set('');
+      feed.reset();
       stunt.hidden = true;
       far.style.transform = 'scaleX(0)';
       hint.hidden = !hasHint;
+      hasFlown = false;
       hint.textContent = schemeInfo(thumbs.scheme.id).hint;
       glass.fit();
     },
@@ -67,9 +79,16 @@ export function createDrive(thumbs: Thumbs, onPause: () => void): Drive {
       if (!jump) line.set(metres(distanceMeters));
       else if (jump.phase === 'in_run') line.set(`${Math.round(frame.speedKmh)} km/h, ramp in ${Math.max(0, Math.round(jump.toLipMeters))} m`);
       else line.set(jump.phase === 'flight' ? `${frame.airTimeSeconds.toFixed(1)} s` : '');
-      const live = frame.liveStunt ?? '';
-      trick.set(live);
-      stunt.hidden = live === '';
+      const view = feed.update(frame.liveStunt, frame.lastStunt, performance.now());
+      const { disasterTimes = 1 } = frame;
+      const isDisaster = disasterTimes > 1;
+      // The badge already says how big a disaster it is.
+      const live = view.mode !== 'live' ? '' : isDisaster ? 'Disaster' : view.label;
+      const news = view.mode === 'result' ? `${view.stunt.label} +${group(view.stunt.points)}` : live;
+      trick.set(news);
+      times.set(`×${disasterTimes}`);
+      badge.hidden = !isDisaster;
+      stunt.hidden = news === '';
       if (!hint.hidden) updateHint(frame);
       glass.draw();
     },

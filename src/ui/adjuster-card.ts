@@ -1,5 +1,5 @@
 import type { TunableKey, VehicleConfig } from '../shared/contract.ts';
-import { isRide, specOf } from '../shared/vehicle-catalog.ts';
+import { specOf } from '../shared/vehicle-catalog.ts';
 import { h, LiveText, svg } from './dom.ts';
 import { picture, portrait } from './pictures.ts';
 import { drawSetting } from './setting-art.ts';
@@ -64,7 +64,7 @@ export function createAdjusterCard(): AdjusterCard {
       const look = `${key} ${modelId} ${share}`;
       if (look === drawn) return;
       drawn = look;
-      drawing.innerHTML = drawSetting(key, share, `#${specOf(modelId).paint.toString(16).padStart(6, '0')}`, portrait(modelId), isRide(modelId));
+      drawing.innerHTML = drawSetting(key, share, `#${specOf(modelId).paint.toString(16).padStart(6, '0')}`, portrait(modelId), specOf(modelId).group);
     },
     showPart(src) {
       show('photo');

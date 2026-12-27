@@ -11,6 +11,8 @@
  * This file must stay free of runtime imports from three, Rapier or the DOM.
  */
 
+import type { RollerModelId, RollerMotion } from './roller-catalog.ts';
+
 export interface Vec3 {
   x: number;
   y: number;
@@ -50,7 +52,7 @@ export type CarModelId =
 /** Machines with somebody on top. */
 export type RideModelId = 'sport_bike' | 'dirt_bike' | 'quad' | 'moped' | 'kick_scooter' | 'tricycle';
 
-export type VehicleModelId = CarModelId | RideModelId;
+export type VehicleModelId = CarModelId | RideModelId | RollerModelId;
 
 /**
  * How the car behaves off the ground.
@@ -120,6 +122,8 @@ export interface EngineSound {
   rattle?: { amount: number; hz: number };
   /** Plays a tune from the roof, which goes sour as the vehicle falls apart. */
   hasChime?: boolean;
+  /** Has no engine: all there is to hear is this, rolling. Nothing else in here matters then. */
+  rolls?: RollerModelId;
   voice: ExhaustVoice;
 }
 
@@ -190,8 +194,8 @@ export interface VehicleConfig {
 
 export interface RunTelemetry {
   speedKmh: number;
-  /** 1..n forward, 0 neutral, -1 reverse */
-  gear: number;
+  /** 1..n forward, 0 neutral, -1 reverse. Null for whatever has no gears. */
+  gear: number | null;
   distanceMeters: number;
   trackLengthMeters: number;
   currentZone: string;
@@ -358,15 +362,17 @@ export interface VehicleState {
   /** Gas left, 0..1. Absent when no nitrous is fitted. */
   nitrous01?: number;
   isBoosting?: boolean;
-  /** True when the roof points more down than up. */
+  /** True when the roof points more down than up; for a roller, when it has fallen flat and needs help. */
   isUpsideDown: boolean;
   /**
    * Always four. A bike's left and right wheel sit almost together and are drawn as one; so is a
    * tricycle's front pair.
    */
   wheels: readonly [WheelState, WheelState, WheelState, WheelState];
-  /** Absent in cars. */
+  /** Absent in cars. A roller's is there from the start, and thrown once whoever was inside is out. */
   rider?: RiderState;
+  /** Only for machines that are nothing but a wheel. Their pose is the carriage's: no spin in it. */
+  roller?: RollerMotion;
   /** Only for vehicles that tow one. */
   trailer?: TrailerState;
 }
@@ -398,6 +404,8 @@ export interface PhysicsEngine {
   drainImpacts(): ImpactEvent[];
   /** Bolt-on parts torn off since the last call. */
   drainLostParts(): LostPartEvent[];
+  /** Takes all the speed out of the vehicle, right where it is. */
+  halt(): void;
   dispose(): void;
 }
 
@@ -616,6 +624,8 @@ export interface StageChoice {
   downhill: DownhillBest;
   /** The other downhill courses, by id. */
   courses?: Readonly<Partial<Record<string, DownhillBest>>>;
+  /** The ten best at a course or stage, best first. The first course goes by its own id, "coast". */
+  board?(placeId: string): readonly import('../core/leaderboard.ts').BoardEntry[];
 }
 
 export interface DownhillBest {
@@ -670,7 +680,10 @@ export interface HudFrame extends RunTelemetry {
   liveStunt: string | null;
   /** The most recent scored stunt. A new object identity means a new stunt. */
   lastStunt: StuntEvent | null;
+  /** Points for tricks and accidents so far. */
   stuntPoints: number;
+  /** What the disaster going on right now is multiplied by; 1 when there is none. */
+  disasterTimes?: number;
   /** Only in survival mode. */
   stage?: StageProgress;
 }
@@ -699,6 +712,10 @@ export interface RunSummary {
   previousBestStuntPoints: number | null;
   /** True when there is a stunt or crash to watch again. */
   canReplay: boolean;
+  /** The one number for the run, and every line it is the sum of. */
+  score?: import('../core/score.ts').ScoreReport;
+  /** The ten best here, and this run's way in. */
+  board?: import('../core/leaderboard.ts').BoardOffer;
   /** Photographs of the best moments, in the order they happened. */
   evidence?: readonly import('../look/evidence.ts').Evidence[];
   /** Only in survival mode, where these are the results that count. */

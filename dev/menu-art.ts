@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import type { Mood } from '../src/look/film/moods.ts';
 import { MODS, resolveVehicle } from '../src/mods/index.ts';
 import type { ModLoadout, ModSlot, VehicleModelId } from '../src/shared/contract.ts';
-import { isRide, LINEUP, stockConfig } from '../src/shared/vehicle-catalog.ts';
+import { isRide, isRoller, LINEUP, stockConfig } from '../src/shared/vehicle-catalog.ts';
 import { COURSES } from '../src/track/index.ts';
 import { Studio } from './key-art-stage.ts';
 import type { CameraPlan, CarPlan, Fit, ShotPlan, Triple } from './key-art-stage.ts';
@@ -28,11 +28,14 @@ interface Portrait {
 }
 
 const FRONT_LEFT: Triple = [-0.62, 0.24, 0.78];
+/** Further round to the side: whoever is in a wheel sits behind its rim. */
+const INTO_WHEEL: Triple = [0.8, 0.2, 0.56];
 
-function vehicle(model: VehicleModelId, mods?: ModLoadout, from: Triple = FRONT_LEFT, only?: readonly string[], more: Fit = {}): ShotPlan {
+function vehicle(model: VehicleModelId, mods?: ModLoadout, from: Triple = isRoller(model) ? INTO_WHEEL : FRONT_LEFT, only?: readonly string[], more: Fit = {}): ShotPlan {
+  const isStraight = only || more.close || isRide(model) || isRoller(model);
   return {
     anchor: ANCHOR,
-    cars: [{ model, mods, at: [0, 0, 0], turn: [0, 0, 0], steer: only || more.close || isRide(model) ? 0 : 14, grounded: true, lead: 0.1 }],
+    cars: [{ model, mods, at: [0, 0, 0], turn: [0, 0, 0], steer: isStraight ? 0 : 14, grounded: true, lead: 0.1, ride: isRoller(model) ? 0 : undefined }],
     camera: { from, to: [0, 0, 0], fov: 24 },
     sun: [-0.35, 0.8, 0.5],
     fit: { only, ...more },
@@ -226,9 +229,10 @@ function poster(id: string, scale: number): HTMLCanvasElement {
 }
 
 const SETS: Record<string, () => Record<string, Portrait>> = {
-  vehicles: () => Object.fromEntries(LINEUP.map((id) => [id, { plan: vehicle(id), width: 420, height: 260 }])),
+  // Something round fills its picture from top to bottom, and all those bars and see-through sides weigh a lot.
+  vehicles: () => Object.fromEntries(LINEUP.map((id) => [id, { plan: vehicle(id), width: isRoller(id) ? 320 : 420, height: isRoller(id) ? 200 : 260 }])),
   // Side on, nose to the right, with nothing around it: the damage claim measures from the edges.
-  plans: () => Object.fromEntries(LINEUP.map((id) => [id, { plan: { ...vehicle(id, undefined, [1, 0.02, 0], undefined, { stress: [] }), camera: { from: [1, 0.02, 0], to: [0, 0, 0], fov: 6, roll: ROAD_SLOPE }, sun: [0.5, 0.9, 0.35], mood: COOL }, width: 420, height: 240, isTight: true }])),
+  plans: () => Object.fromEntries(LINEUP.map((id) => [id, { plan: { ...vehicle(id, undefined, [1, 0.02, 0], undefined, { stress: [] }), camera: { from: [1, 0.02, 0], to: [0, 0, 0], fov: 6, roll: ROAD_SLOPE }, sun: [0.5, 0.9, 0.35], mood: COOL }, width: 420, height: isRoller(id) ? 200 : 240, isTight: true }])),
   parts: () =>
     Object.fromEntries(
       (['tires', 'suspension', 'aero', 'body', 'exhaust', 'nitrous'] as const).flatMap((slot) =>

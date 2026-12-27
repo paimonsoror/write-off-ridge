@@ -144,6 +144,7 @@
 .choice img {
   display: block;
   height: 44px;
+  max-width: 110px;
   margin: 0 auto 2px;
   pointer-events: none;
 }
@@ -263,6 +264,53 @@
   white-space: nowrap;
 }
 
+.refusal {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  min-height: 74px;
+}
+.refusal strong {
+  flex: none;
+  padding: 4px 14px;
+  border: 3px solid #b3122a;
+  border-radius: 6px;
+  color: #b3122a;
+  font-size: 1.4em;
+  font-weight: 900;
+  transform: rotate(-4deg);
+}
+.refusal p {
+  margin: 0;
+  color: var(--pen);
+  font: 400 1.5em / 1.05 'Adjuster Pen', cursive;
+}
+
+/* What a wheel is made of. Not for touching. */
+.contents p {
+  margin: 8px 0 0;
+  color: var(--pen);
+  font: 400 1.4em / 1 'Adjuster Pen', cursive;
+}
+.contents dl {
+  margin: 0;
+}
+.contents div {
+  flex: 0 0 auto;
+  padding: 6px 14px 8px;
+  border-radius: 6px;
+  background: #f1efe4;
+}
+.contents dt {
+  font-size: 0.82em;
+  font-weight: 500;
+  opacity: 0.75;
+}
+.contents dd {
+  margin: 0;
+  font-weight: 800;
+}
+
 /* ---------------------------------------------------------------- where to: big posters, one swipe */
 
 .places {
@@ -310,10 +358,37 @@
   scroll-snap-align: start;
   touch-action: pan-x;
 }
-.phone .poster[aria-current] {
+.phone .poster:has([aria-current]) {
   background: var(--chosen);
 }
-.poster img {
+.phone .pick {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  text-align: left;
+  touch-action: pan-x;
+}
+.poster .leader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 46px;
+  margin: 0;
+  padding: 0 12px;
+  border-top: 1px solid #051a1622;
+  font-weight: 800;
+  touch-action: pan-x;
+}
+.poster p.leader {
+  font-weight: 500;
+  opacity: 0.75;
+}
+.leader i {
+  font-size: 1.5em;
+  font-style: normal;
+}
+.pick img {
   flex: 1;
   width: 100%;
   min-height: 0;
@@ -321,13 +396,54 @@
   object-position: 50% 30%;
   pointer-events: none;
 }
-.poster span {
-  padding: 8px 12px 10px;
+.pick span {
+  padding: 6px 12px 8px;
 }
-.poster b {
+.pick b {
   display: block;
   font-size: 1.15em;
   font-weight: 900;
+}
+
+.places header .there {
+  background: var(--ink);
+  color: #fff;
+}
+/* Two columns on a long low screen, one on a square one. */
+.ten.is-big {
+  flex: 1;
+  display: grid;
+  grid: repeat(5, minmax(0, 1fr)) / auto-flow minmax(0, 1fr);
+  gap: 6px 28px;
+  max-width: 1000px;
+}
+.ten.is-big li {
+  align-items: center;
+  margin: 0;
+  padding: 0 10px;
+  background: #f1efe4;
+}
+.ten.is-big img {
+  width: 76px;
+  height: 100%;
+  max-height: 44px;
+  object-fit: contain;
+}
+.ten.is-big span {
+  font-size: 1.1em;
+  font-weight: 800;
+  line-height: 1.15;
+}
+.phone .ten.is-big small {
+  display: block;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-aspect-ratio: 5/4) {
+  .ten.is-big {
+    grid-template-rows: repeat(10, minmax(0, 1fr));
+  }
 }
 
 /* ---------------------------------------------------------------- driving: only what changes what the thumbs do */
@@ -441,6 +557,13 @@
   white-space: nowrap;
   pointer-events: none;
 }
+.stunt b {
+  margin-left: 10px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--yellow);
+}
 .hint {
   position: absolute;
   left: 50%;
@@ -477,14 +600,15 @@
   font-size: 34px;
 }
 
-/* ---------------------------------------------------------------- the claim: what it cost, the pictures, and Again */
+/* ---------------------------------------------------------------- the claim: the points, where they stand, and Again */
 
 .verdict {
   position: absolute;
   left: var(--l);
   top: calc(var(--t) + 6px);
-  width: min(42%, 360px);
-  padding: 12px 16px;
+  width: clamp(320px, 42%, 340px);
+  padding: 10px 14px 0;
+  pointer-events: auto;
 }
 .verdict strong {
   display: block;
@@ -493,19 +617,117 @@
   line-height: 1;
   letter-spacing: -0.02em;
 }
-.verdict q {
-  display: block;
-  margin-top: 6px;
+.phone .verdict strong small {
+  display: inline;
+  margin-left: 0.3em;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+.verdict .place {
+  display: table;
+  font-size: 1.1em;
+  font-weight: 800;
+}
+/* Gone over with a marker. */
+.verdict .is-in {
+  padding: 0 6px 0 2px;
+  background: linear-gradient(#0000 52%, #ffdc5c 52% 94%, #0000 94%);
+}
+.claim q {
   quotes: none;
   color: var(--pen);
   font: 400 1.4em / 1.02 'Adjuster Pen', cursive;
 }
-.photos {
+.verdict q {
+  display: block;
+  margin-top: 5px;
+}
+.verdict footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  margin-right: -14px;
+  font-size: 0.86em;
+  line-height: 1.15;
+}
+.phone .more {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 1.16em;
+  font-weight: 800;
+}
+
+/* Something, and how much of it. Bills and boards are both made of these. */
+.claim ol,
+.ten {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.claim li,
+.ten li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 1px 6px;
+  margin: 0 -6px;
+  border-radius: 4px;
+}
+.claim li span,
+.ten li span {
+  flex: 1;
+  min-width: 0;
+}
+.claim li b,
+.ten li b {
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+.ten i {
+  min-width: 1.3em;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  opacity: 0.6;
+}
+.ten span,
+.verdict li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.phone .ten small {
+  display: inline;
+  margin-left: 0.7em;
+}
+.phone .is-free {
+  opacity: 0.55;
+}
+.ten .is-mine {
+  background: var(--chosen);
+  box-shadow: inset 0 -2px var(--ink);
+}
+
+/* Where the thumbs are: first the names, then the pictures. The buttons beside them need the rest. */
+.strip {
   position: absolute;
   left: var(--l);
-  /* The buttons beside them need this much. */
   right: calc(var(--r) + 196px);
   bottom: calc(var(--b) + 4px);
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.strip .wrong {
+  flex: none;
+}
+.photos {
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
   align-items: flex-end;
   gap: 8px;
@@ -521,6 +743,42 @@
   border-radius: 3px;
   box-shadow: 0 2px 10px #0006;
 }
+.names {
+  flex: 1;
+  min-width: 0;
+}
+.names p {
+  margin: 0 0 6px;
+  color: #fff;
+  font-size: 1.2em;
+  font-weight: 900;
+  text-shadow: 0 1px 3px #000c, 0 0 12px #0009;
+}
+.names > div {
+  display: flex;
+  gap: 8px;
+}
+.names .row {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0;
+  border-radius: 8px;
+}
+.phone .names button {
+  flex: none;
+  min-width: 72px;
+  min-height: 58px;
+  font-size: 1.1em;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.names .row button {
+  touch-action: pan-x;
+}
+.phone .names .silly {
+  color: var(--pen);
+  font: 400 1.6em / 1 'Adjuster Pen', cursive;
+}
 .claim .acts {
   position: absolute;
   right: var(--r);
@@ -532,6 +790,144 @@
   display: flex;
   justify-content: flex-end;
   gap: 10px;
+}
+
+/* At the very top, clear of whatever keys come up. */
+.typing {
+  position: absolute;
+  left: var(--l);
+  right: var(--r);
+  top: calc(var(--t) + 6px);
+  display: flex;
+  gap: 8px;
+  max-width: 620px;
+  margin: 0 auto;
+  padding: 8px;
+  pointer-events: auto;
+}
+.typing input {
+  flex: 1;
+  min-width: 0;
+  height: 52px;
+  padding: 0 14px;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  font: 800 22px/1 'Overpass', Arial, sans-serif;
+  -webkit-user-select: text;
+  user-select: text;
+  touch-action: auto;
+}
+.phone .typing button {
+  min-width: 84px;
+  border-radius: 6px;
+  font-weight: 800;
+}
+.phone .typing .done {
+  background: var(--ink);
+  color: #fff;
+}
+.is-typing > :not(.typing, .acts) {
+  visibility: hidden;
+}
+@media (max-height: 260px) {
+  .is-typing > .acts {
+    visibility: hidden;
+  }
+}
+
+/* The whole bill and the ten best. Leaves the buttons where they are. */
+.sheet {
+  position: absolute;
+  z-index: 1;
+  left: var(--l);
+  top: calc(var(--t) + 6px);
+  right: calc(var(--r) + 196px);
+  bottom: calc(var(--b) + 4px);
+  display: grid;
+  grid-template: 100% / 1fr 1fr;
+  gap: 26px;
+  padding: 10px 16px;
+  pointer-events: auto;
+}
+.sheet > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.sheet h2 {
+  margin: 0;
+  font-size: 1.25em;
+  font-weight: 900;
+  line-height: 44px;
+}
+.sheet ol {
+  flex: 1;
+  min-height: 0;
+  margin-top: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+.sheet li {
+  margin: 0;
+}
+.bill li {
+  padding: 4px 0;
+}
+.bill .note {
+  padding-bottom: 8px;
+}
+.sum {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  padding: 5px 0 0;
+  border-top: 2px solid var(--ink);
+  font-weight: 900;
+}
+.phone .sheet .back {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  min-width: 72px;
+  min-height: 44px;
+  border-radius: 6px;
+  background: #eceadf;
+  font-weight: 800;
+}
+.nobody {
+  margin: auto;
+}
+
+@media (max-height: 559px) {
+  .is-asking .photos {
+    display: none;
+  }
+}
+/* Room for both, one above the other. */
+@media (min-height: 560px) {
+  .strip {
+    right: var(--r);
+    flex-direction: column;
+    align-items: stretch;
+    gap: 58px;
+  }
+  .strip .wrong {
+    order: -1;
+    align-self: flex-start;
+    margin-bottom: -46px;
+  }
+  .photos {
+    margin-right: 196px;
+  }
+  .sheet {
+    right: var(--r);
+    bottom: calc(var(--b) + 152px);
+  }
 }
 
 /* ---------------------------------------------------------------- whatever hides the game */
@@ -597,6 +993,11 @@
 }
 .bar i {
   transition: transform 0.4s;
+}
+
+/* Ink doesn't show on the dark. */
+.phone .lobby .choice[aria-checked='true'] {
+  box-shadow: inset 0 0 0 3px var(--yellow);
 }
 
 /* A phone laid open has room for bigger pictures. */

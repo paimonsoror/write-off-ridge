@@ -5,10 +5,11 @@
  *     &stage=<stage id>&best&board
  *   ?screen=hud&total=55&zone=3&speed=180&air=1.4&heat=0.9&gear=3&rpm=0.9&hit=6.2&muted&live
  *     &gas=0.7&boost
- *     &stunt=live|landed|missed|crash&camera=cockpit
+ *     &stunt=live|landed|missed|crash&times=1.8&camera=cockpit
  *     &stage=<stage id>&phase=in_run|flight|aftermath&lip=84&cleared=23&jump=87
  *   ?screen=post&outcome=finished|wrecked|stranded|retired&total=3.4&car=muscle_gt&best&stunts=5&again
  *     &stage=<stage id>&cleared=31&jump=101&lip=128&best=<points>
+ *     &rank=3|0&names
  *   ?screen=replay&camera=trackside
  *   ?screen=hud&flash=3
  */
@@ -73,13 +74,38 @@ const stunt = (kind: StuntEvent['kind'], label: string, points: number, distance
   distanceMeters,
 });
 const STUNTS: StuntEvent[] = [
-  stunt('crash', 'Tumbled 12 times, drove away', 2450, 1984),
+  stunt('crash', 'Human cannonball', 450, 1984),
   stunt('trick', 'Double barrel roll', 1200, 1240, true),
   stunt('trick', 'Double backflip and barrel roll', 350, 1010),
   stunt('trick', 'Barrel roll', 300, 940, true),
-  stunt('crash', 'Rolled once', 120, 610),
+  stunt('crash', 'Roly-poly', 100, 610),
 ];
 const HUD_STUNTS: Record<string, StuntEvent> = { landed: STUNTS[1], missed: STUNTS[2], crash: STUNTS[0] };
+
+/** A board that forgets everything as soon as the page is gone. */
+function mockBoard(rank: number | null): NonNullable<RunSummary['board']> {
+  const entries = ['Mia', 'Dad', 'Captain Dent', 'Leo', 'Nana Nitro', 'Sir Skids', 'Soggy Waffle'].map((name, i) => ({ name, modelId: '86_coupe' as const, points: i < 2 ? 9400 - i * 1100 : 6900 - i * 500, remembered: 'Pinball', totaledPercent: 80, at: 0 }));
+  let mine: (typeof entries)[number] | null = null;
+  return {
+    rank,
+    isKept: !query.has('forgets'),
+    names: query.has('names') ? ['Mia', 'Leo', 'Dad'] : [],
+    get entries() {
+      return mine ? entries.toSpliced(rank! - 1, 0, mine) : entries;
+    },
+    suggest: () => ['Turbo Pickle', 'Crash Potato', 'Baron Bonk', 'Not My Fault'][Math.floor(Math.random() * 4)]!,
+    enter(name) {
+      if (!name.trim()) return null;
+      mine = { ...entries[0]!, name: name.trim(), points: 6330 };
+      return rank;
+    },
+    undo() {
+      const name = mine?.name ?? null;
+      mine = null;
+      return name;
+    },
+  };
+}
 
 const log: unknown[] = [];
 const record = (name: string) => (value?: unknown) => {
@@ -132,7 +158,7 @@ if (screen === 'garage') {
       downhill: { lengthMeters: 3200, bestMeters: query.has('best') ? 2310.6 : null, bestTotaled: null },
     },
   );
-  if (query.has('board')) document.querySelector<HTMLElement>('.browse')!.click();
+  if (query.has('board')) document.querySelector<HTMLElement>('.destination')!.click();
   if (text('page', '') === 'mods') document.querySelector<HTMLElement>('.tab:last-child')!.click();
 }
 
@@ -160,6 +186,7 @@ if (screen === 'hud') {
     liveStunt: query.get('stunt') === 'live' ? 'Double barrel roll' : null,
     lastStunt: HUD_STUNTS[text('stunt', '')] ?? null,
     stuntPoints: query.has('stunt') ? 3420 : 0,
+    disasterTimes: num('times', 1),
   };
   if (query.has('stage')) {
     // ?screen=hud&stage=<id>&phase=in_run|flight|aftermath&lip=84&cleared=23&jump=87
@@ -197,6 +224,7 @@ if (screen === 'hud') {
         liveStunt: t % 5 > 2 ? `Barrel roll ${Math.ceil((t % 5) * 2 - 4)}` : null,
         lastStunt: STUNTS[Math.floor(t / 5) % 3],
         stuntPoints: Math.floor(t / 5) * 850,
+        disasterTimes: 1 + Math.max(0, Math.floor(t % 6) - 2) * 0.2,
         nitrous01: 1 - ((t * 0.2) % 1),
         isBoosting: t % 2 > 1,
       });
@@ -237,6 +265,20 @@ if (screen === 'post') {
     stuntPoints: stunts.reduce((sum, { points }) => sum + points, 0),
     previousBestStuntPoints: query.has('best') ? 2100 : null,
     canReplay: stunts.length > 0,
+    score: {
+      points: 6330,
+      lines: [
+        { kind: 'drive', id: 'distance', what: '1,984 m down the road', points: 1240, why: '' },
+        { kind: 'trick', id: 'Double barrel roll', what: 'Double barrel roll', points: 1100, why: '' },
+        { kind: 'accident', id: 'lawn_dart', what: 'Lawn dart', points: 340, why: 'Nose first from 12 m up. It lives there now.' },
+        { kind: 'accident', id: 'pinball', what: 'Pinball', points: 400, why: 'Hit 6 different things in one go. Extra ball!' },
+        { kind: 'accident', id: 'write_off', what: 'Write-off', points: 200, why: '100% totaled. There is a form for that.' },
+        { kind: 'chain', id: 'chain', what: 'Disaster \u00d72.4', points: 3050, why: '8 different things went wrong in one go.' },
+      ],
+      ways: { drive: 1240, tricks: 1100, disaster: 3990 },
+      remembered: { id: 'pinball', name: 'Pinball' },
+    },
+    board: mockBoard(num('rank', 3) || null),
   };
   const stage = STAGES.find(({ id }) => id === query.get('stage'));
   if (stage) {

@@ -3,6 +3,7 @@
  *   ?measure=<modelId>,...   render every exhaust offline and report how far apart they are
  *   ?rides                   the bikes, quad, scooters and tricycle
  *   ?trucks                  the big ones
+ *   ?rollers                 wheel, ball and tire turned by hand, against the coupe
  *   ?weather                 rain, wind and snow with the engine off, against one car with it on
  *   ?cars=<exhaustId>        the same for all cars on one exhaust; leave it empty for factory
  *
@@ -13,10 +14,13 @@
  */
 import { GameAudio } from '../src/core/audio.ts';
 import { RIDE_SOUNDS, modsFor, resolveVehicle } from '../src/mods/index.ts';
+import { ROLLER_SOUNDS } from '../src/mods/engine-sounds.ts';
 import { TRUCK_SOUNDS } from '../src/mods/truck-sounds.ts';
-import type { EngineSound, ModLoadout, VehicleModelId, VehicleState, WeatherSound } from '../src/shared/contract.ts';
+import type { EngineSound, ImpactEvent, ModLoadout, VehicleModelId, VehicleState, WeatherSound } from '../src/shared/contract.ts';
 import { VEHICLE_CATALOG, VEHICLE_ORDER, specOf, stockConfig } from '../src/shared/vehicle-catalog.ts';
 import { RIDE_CATALOG, RIDE_ORDER } from '../src/shared/ride-catalog.ts';
+import { ROLLER_CATALOG } from '../src/shared/roller-catalog.ts';
+import type { RollerModelId } from '../src/shared/roller-catalog.ts';
 import { createReplayState } from '../src/core/replay.ts';
 
 const RATE = 32000;
@@ -29,6 +33,24 @@ function drive(v: VehicleState, t: number, dt: number): void {
   const isPressed = t < 0.32 || (t > 0.75 && t < 1.25) || (t > 2 && t < 3.4);
   v.throttle = isPressed ? 1 : 0;
   v.rpm01 += ((isPressed ? 0.95 : 0.04) - v.rpm01) * (1 - Math.exp(-(isPressed ? 5.5 : 3.2) * dt));
+}
+
+/** Seconds of the run below. */
+const RUN_S = 11;
+/** A roller gets up to speed, takes a jump and rolls out. Returns how hard it lands, once. */
+function rollAlong(v: VehicleState, t: number, dt: number): number {
+  const m = v.roller!;
+  const wasInAir = v.isAirborne;
+  v.isAirborne = t > 5 && t < 6;
+  if (!v.isAirborne) m.spin = t < 5 ? 24 * (t / 5) ** 1.4 : 24 * Math.max(0, 1 - (t - 6) / 4) ** 1.3;
+  m.roll += m.spin * dt;
+  v.speedKmh = m.spin * 4;
+  return wasInAir && !v.isAirborne ? 0.4 : 0;
+}
+
+function blow(kind: ImpactEvent['kind'], severity: number, damagePoints: number): ImpactEvent {
+  const zero = { x: 0, y: 0, z: 0 };
+  return { kind, severity, damagePoints, zone: 'front', wheelIndex: null, worldPoint: zero, worldNormal: zero, localPoint: zero, surface: 'asphalt' };
 }
 
 const BANDS = Array.from({ length: 24 }, (_, i) => 40 * 2 ** (i / 3)).filter((hz) => hz < 9000);
@@ -186,12 +208,15 @@ const cars = query.get('cars');
 const out = document.querySelector('#out')!;
 const isRides = query.has('rides');
 const isTrucks = query.has('trucks');
+const isRollers = query.has('rollers');
 const isWeather = query.has('weather');
-if (wanted !== null || cars !== null || isRides || isTrucks || isWeather) {
+if (wanted !== null || cars !== null || isRides || isTrucks || isRollers || isWeather) {
   const models = (wanted ? wanted.split(',') : VEHICLE_ORDER) as VehicleModelId[];
   const car = soundOf('86_coupe', undefined);
   const lines = await measure(isWeather
     ? [{ title: 'Weather', sounds: [['coupe', car], ['dry, coasting', car, { rain: 0, wind: 0, hush: 0 }], ...Object.entries(WEATHER).map(([name, weather]): Batch['sounds'][number] => [name, car, weather])] }]
+    : isRollers
+    ? [{ title: 'No engine', sounds: [['coupe', car], ...Object.entries(ROLLER_SOUNDS)] }]
     : isTrucks
     ? [{ title: 'All trucks', sounds: Object.entries(TRUCK_SOUNDS) }]
     : isRides
@@ -203,11 +228,14 @@ if (wanted !== null || cars !== null || isRides || isTrucks || isWeather) {
   Object.assign(window, { __ready: lines });
 } else {
   const audio = new GameAudio(false, soundOf(VEHICLE_ORDER[0]!, undefined));
-  const { vehicle } = createReplayState();
+  const { vehicle, roller } = createReplayState();
   let model: VehicleModelId = VEHICLE_ORDER[0]!;
   let started = -1;
   let last = 0;
   const play = (sound: EngineSound): void => {
+    delete vehicle.roller;
+    vehicle.isAirborne = false;
+    vehicle.speedKmh = 0;
     audio.start();
     audio.setEngine(sound);
     started = performance.now();
@@ -222,15 +250,29 @@ if (wanted !== null || cars !== null || isRides || isTrucks || isWeather) {
   for (const { id, name } of PIPES) button('#pipes', name, () => play(soundOf(model, id)));
   for (const id of RIDE_ORDER) button('#rides', RIDE_CATALOG[id].name, () => play(RIDE_SOUNDS[id]));
   for (const [id, sound] of Object.entries(TRUCK_SOUNDS)) button('#rides', id, () => play(sound));
+  for (const id of Object.keys(ROLLER_SOUNDS) as RollerModelId[]) {
+    const { name } = ROLLER_CATALOG[id];
+    const roll = (): void => {
+      play(ROLLER_SOUNDS[id]);
+      vehicle.roller = Object.assign(roller, { roll: 0, spin: 0, passenger: id === 'giant_tire' ? 'wedged' : 'running' });
+    };
+    button('#rollers', name, roll);
+    button('#rollers', `${name}, garage`, () => play(ROLLER_SOUNDS[id]));
+  }
+  button('#rollers', 'crash', () => audio.impact(blow('crash', 0.7, 8)));
+  button('#rollers', 'burst the ball', () => { roller.passenger = 'out'; });
   let sky: WeatherSound | null = null;
   for (const [name, weather] of Object.entries(WEATHER)) button('#weather', name, () => { sky = sky === weather ? null : weather; audio.start(); audio.setWeather(sky); });
   for (const distance of [80, 500, 1500]) button('#weather', `thunder ${distance} m`, () => { audio.start(); audio.thunder(distance); });
   for (const kind of ['snow', 'water'] as const) button('#weather', kind === 'snow' ? 'avalanche' : 'flash flood', () => { audio.start(); audio.slide(75, kind); });
   for (const who of ['ewe', 'boss', 'winker', 'lamb', 'shorn'] as const) button('#weather', who, () => { audio.start(); audio.baa(who, 8, 0); });
   const tick = (now: number): void => {
-    const t = (now - started) / 1000;
-    if (started >= 0 && t < 5) {
-      drive(vehicle, t, (now - last) / 1000);
+    // A click can come after the time this frame was given.
+    const t = Math.max(0, now - started) / 1000;
+    if (started >= 0 && t < (vehicle.roller ? RUN_S : 5)) {
+      const landing = vehicle.roller ? rollAlong(vehicle, t, (now - last) / 1000) : 0;
+      if (landing) audio.impact(blow('landing', landing, 0));
+      if (!vehicle.roller) drive(vehicle, t, (now - last) / 1000);
       audio.update(vehicle, true);
     } else if (sky) {
       vehicle.speedKmh = 100;

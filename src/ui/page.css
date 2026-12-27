@@ -63,6 +63,42 @@
   small {
     font-size: 0.9em;
   }
+
+  /* One line on a board, signed by hand. */
+  .standing {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5em;
+    height: 1.5em;
+    line-height: 1.6;
+    white-space: nowrap;
+  }
+  .standing i {
+    width: 1.2em;
+    font-style: normal;
+    text-align: right;
+    color: var(--quiet);
+  }
+  .standing b {
+    margin-left: auto;
+    font-weight: 700;
+  }
+  .standing:first-child b {
+    font-weight: 900;
+  }
+  .signature {
+    min-width: 0;
+    overflow-x: clip;
+    text-overflow: ellipsis;
+    font: 400 1.3em / 1 var(--font-pen);
+    color: var(--pen);
+  }
+  form.signature {
+    display: flex;
+    overflow: visible;
+    flex: 1;
+    gap: 0.4em;
+  }
   kbd {
     min-width: 0;
     padding: 0.15em 0.5em 0.05em;

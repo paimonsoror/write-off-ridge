@@ -23,6 +23,8 @@ export interface Sight {
   reading: number;
   /** In the garage, with nothing to do but be looked at. */
   isParked: boolean;
+  /** Radians that pupils go round in, each its own way. For those who have been round too often. */
+  dizzy: number;
 }
 
 type Goal = 'ahead' | 'heading' | 'camera' | 'dizzy';
@@ -84,7 +86,7 @@ class Eye {
 
 /** The mouth has nothing to say. The eyes give everything away. */
 export class Face {
-  readonly sight: Sight = { camera: new THREE.Vector3(), hasCamera: false, heading: new THREE.Vector3(0, 0, -1), speed: 0, falling: 0, airTime: 0, isThrown: false, satFor: -1, panic: 0, reading: 0, isParked: true };
+  readonly sight: Sight = { camera: new THREE.Vector3(), hasCamera: false, heading: new THREE.Vector3(0, 0, -1), speed: 0, falling: 0, airTime: 0, isThrown: false, satFor: -1, panic: 0, reading: 0, isParked: true, dizzy: 0 };
   /** How far the head is turned toward what the eyes are on: right, and up. */
   yaw = 0;
   pitch = 0;
@@ -301,6 +303,11 @@ export class Face {
         y = Math.atan2(v1.y, Math.hypot(v1.x, v1.z));
         x += drift.x + Math.sin(time * 31 + k * 2.2) * s.panic * 0.16;
         y += drift.y + Math.sin(time * 27 + k * 1.3) * s.panic * 0.12;
+      }
+      if (s.dizzy > 0) {
+        const a = time * (k ? 3.1 : -2.6);
+        x += Math.cos(a) * s.dizzy;
+        y += Math.sin(a) * s.dizzy;
       }
       const home = ease(s.satFor < 0 && !s.isThrown ? 0.3 : 0, dt);
       e.toX -= e.toX * home;

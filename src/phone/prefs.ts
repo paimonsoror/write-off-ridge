@@ -9,18 +9,19 @@ interface Saved {
   quality: number;
   /** Runs started since the way of steering was last chosen. The first few come with a hint. */
   runs: number;
+  /** The same for machines that are nothing but a wheel: they do something else in the air. */
+  rollerRuns: number;
 }
 
 /** What only a phone has to remember. Records and the last machine are in the same save as on a computer. */
 export class Prefs {
-  private readonly data: Saved = { scheme: 'slide', quality: 0, runs: 0 };
+  private readonly data: Saved = { scheme: 'slide', quality: 0, runs: 0, rollerRuns: 0 };
 
   constructor() {
     try {
       const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Saved> | null;
       if (SCHEMES.some(({ id }) => id === raw?.scheme)) this.data.scheme = raw!.scheme!;
-      if (Number.isInteger(raw?.quality)) this.data.quality = raw!.quality!;
-      if (Number.isInteger(raw?.runs)) this.data.runs = raw!.runs!;
+      for (const key of ['quality', 'runs', 'rollerRuns'] as const) if (Number.isInteger(raw?.[key])) this.data[key] = raw![key]!;
     } catch {
       // Private mode or bad JSON: start fresh.
     }

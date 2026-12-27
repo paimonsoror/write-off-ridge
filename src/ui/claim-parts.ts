@@ -5,7 +5,6 @@ import type { Grade } from './grade.ts';
 
 /** What one mode has to say. The page around it is the same for both. */
 export interface ClaimText {
-  /** In giant letters behind the wreck. */
   headline: string;
   /** Where it happened, starting in lower case. */
   where: readonly (Node | string)[];

@@ -79,6 +79,7 @@ export function createPhoneUi(container: HTMLElement, callbacks: UiCallbacks, th
         thumbs.use(id);
         prefs.set('scheme', id);
         prefs.set('runs', 0);
+        prefs.set('rollerRuns', 0);
         drive.glass.fit();
         paintPause(reason);
       },
@@ -111,8 +112,9 @@ export function createPhoneUi(container: HTMLElement, callbacks: UiCallbacks, th
     },
     carArea: () => (current === claim.root ? claim : yard).carArea(),
     showHud(_zones, trackLengthMeters, stage) {
-      const runs = prefs.get('runs');
-      prefs.set('runs', Math.min(HINTED_RUNS, runs + 1));
+      const counter = thumbs.scheme.isRoller ? 'rollerRuns' : 'runs';
+      const runs = prefs.get(counter);
+      prefs.set(counter, Math.min(HINTED_RUNS, runs + 1));
       flash('');
       open(drive.root);
       drive.show(trackLengthMeters, stage ?? null, runs < HINTED_RUNS);

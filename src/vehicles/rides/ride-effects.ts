@@ -18,7 +18,8 @@ const m1 = new THREE.Matrix4();
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 const rand = (spread: number): number => (Math.random() - 0.5) * 2 * spread;
 
-function scrapGeometry(): THREE.BufferGeometry {
+/** One flake of whatever a machine is made of. */
+export function scrapGeometry(): THREE.BufferGeometry {
   const b = new PartBuilder();
   const s = surf(0xffffff, 0.5, 0.2, 0.5);
   const p = [[-0.5, 0.05, -0.4], [0.1, -0.12, -0.5], [0.5, 0.1, 0.05], [0.12, -0.05, 0.5], [-0.42, 0.14, 0.3]] as const;

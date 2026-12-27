@@ -58,7 +58,8 @@ const TRUNK: readonly Ring[] = [
   [1.44, 0.146, 0.102, 0.11],
   [1.47, 0.09, 0.07, 0.075],
 ];
-const trunkAt = (y: number): Ring => {
+/** The ring round the trunk at a height: half width, and how far it goes ahead and behind. */
+export const trunkAt = (y: number): Ring => {
   const i = Math.max(1, TRUNK.findIndex((r) => r[0] >= y));
   const [p, q] = [TRUNK[i - 1]!, TRUNK[i]!];
   const mix = (k: 1 | 2 | 3): number => lerp(p[k], q[k], (y - p[0]) / (q[0] - p[0]));

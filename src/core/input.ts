@@ -38,6 +38,8 @@ export class KeyboardInput {
       'keydown',
       (e) => {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
+        // A name being typed is not for the car.
+        if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
         if (DRIVING_KEYS.has(e.code)) {
           this.held.add(e.code);
           if (this.isDriving) e.preventDefault();
