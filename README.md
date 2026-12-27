@@ -2,15 +2,15 @@
 
 ![An insurance adjuster with a clipboard rides a tricycle down a coast road, past a burning muscle car in mid-air.](public/assets/social-card.jpg)
 
-Tune a car, launch it down a 3.2 km mountain highway full of ramps, gaps and concrete pillars, and try to reach the bottom without writing it off. Finishing is hard. Finishing under 5% totaled is something to brag about. Failing should be worth watching again.
+Tune a car, launch it down three kilometres of ramps, gaps and concrete pillars, and try to reach the bottom without writing it off. Finishing is hard. Finishing under 5% totaled is something to brag about. Failing should be worth watching again.
 
-Or skip the mountain: **survival mode** sends you off a ski jump over forty parked cars, fourteen buses, a stranded fishing fleet or a freight train, and counts what you clear.
+Or skip the road: **survival mode** sends you off a ski jump over forty parked cars, fourteen buses, a stranded fishing fleet or a freight train, and counts what you clear.
 
 Runs entirely in the browser. No server, no accounts, no downloads.
 
 ## Play
 
-Pick a car or a ride, change its setup, choose the downhill run or one of eight survival jumps, and press **Launch**.
+Pick a vehicle, change its setup, choose one of seven downhill courses or eight survival jumps, and press **Launch**.
 
 | Key | On the road | In the air |
 |---|---|---|
@@ -26,7 +26,15 @@ Pick a car or a ride, change its setup, choose the downhill run or one of eight 
 
 On your roof? Hold left or right to roll back over.
 
-- **Six cars**, each with its own interior, engine note and way of falling apart
+- **Seven ways down**, six of them with weather that gets involved:
+  - **Write-Off Ridge**: sun, sea and a road nobody maintained
+  - **Rainbow's End**: drizzle, ducks and a pot of gold worth hitting
+  - **Cold Shoulder Pass**: black ice, avalanches and a palace full of columns
+  - **Monsoon Gorge**: the bridge is out, so the flood takes you down
+  - **Pea Soup Pass**: fog with sheep in it
+  - **Gale Force Bridge**: gusts that move you in mid-air. Watch the windsocks
+  - **Lightning Alley**: lightning brings down the signs, and the signs are the ramps
+- **Eight cars and six heavies**, from an 80s coupe to a school bus and a fire engine, each with its own interior, engine note and way of falling apart
 - **Six rides**: two motorcycles, a quad, two scooters and a tricycle, each with a rider who may not stay on it. The run lasts as long as they keep sliding
 - **Eight survival stages**, scored on what you clear, how far you fly, tricks, the landing and what is left of the car
 - **Setup sliders** for weight, springs, damping, ride height, grip, downforce, chassis strength and crash bounce
@@ -55,7 +63,8 @@ npm test
 |---|---|
 | `src/shared` | The types and car specs everything else agrees on |
 | `src/physics` | Suspension, tires, crashes and damage on top of Rapier, at a fixed 120 Hz |
-| `src/track` | The course: one description drives both the collision and the scenery |
+| `src/track` | The courses: one description each drives both the collision and the scenery |
+| `src/weather` | Rain, snow, fog, wind and lightning, and what they do to grip and cars |
 | `src/vehicles` | Car models built in code, their interiors, dents, loose panels, smoke and fire. `rides` holds the bikes and their riders |
 | `src/mods` | What each part does, how it sounds and when it breaks off |
 | `src/look` | The inked, cel-shaded drawing style |
@@ -73,7 +82,8 @@ Useful while developing:
 ```sh
 node scripts/playtest.ts --drivers expert,rookie   # simulated drivers, no browser (add --cars rides for the bikes)
 node scripts/stage-playtest.ts                     # the same for the survival stages
-node scripts/verify-build.mjs                      # checks a running preview in Chrome
+node scripts/verify-build.mjs                      # drives every course in a running preview, in Chrome
+node scripts/verify-build.mjs http://localhost:4173 fps   # only the frame rate; needs a quiet computer
 ```
 
 ## Credits

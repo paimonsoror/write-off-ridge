@@ -99,7 +99,7 @@ function planLightningAlley(seed: number): CoursePlan {
   plan.bump(1486, 0.12, 1.6);
 
   // -------------------------------------------------------------- Hoodoo Slalom
-  // Columns left standing by the wind, in the places it liked least. Each row leaves nine metres somewhere: the signs are what is hard here.
+  // Columns left standing by the wind, in the places it liked least. Each row leaves eight metres clear somewhere: the signs are what is hard here.
   const rows: readonly (readonly [number, readonly number[]])[] = [
     [1590, [-7.2, 4.4, 7.4]],
     [1644, [-6.6, 2.6, 7.2]],

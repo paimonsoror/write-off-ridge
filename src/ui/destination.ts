@@ -17,7 +17,7 @@ export function createDestination(onChange: () => void): Destination {
     'destination',
     onChange,
     image,
-    h('span', {}, h('small', {}, `1 of ${PLACES.length} places`), h('strong', {}, name.node)),
+    h('span', {}, h('small', {}, `Next stop, one of ${PLACES.length}`), h('strong', {}, name.node)),
     h('span', { class: 'destination-change' }, 'Change'),
   );
   return {

@@ -48,6 +48,8 @@ export function createLook(renderer: THREE.WebGLRenderer): Look {
   /** Made the first time it is asked for. */
   let film: FilmLook | null = null;
   let isFilm = false;
+  /** Built the first time the pen is needed. */
+  let hasPen = false;
   const setStyle = (style: LookStyle): void => {
     isFilm = 'film' in style;
     if ('film' in style) {
@@ -66,12 +68,16 @@ export function createLook(renderer: THREE.WebGLRenderer): Look {
   };
   setStyle(STYLES.inked);
   fit();
-  pass.compile(renderer);
 
   return {
     adopt(root) {
-      if (isFilm) return film!.adopt(root);
-      if (film) sharpen(root);
+      if (isFilm) return film!.prepare(root);
+      if (film) {
+        sharpen(root);
+        renderer.setRenderTarget(null);
+      }
+      if (!hasPen) pass.compile(renderer);
+      hasPen = true;
       inkMaterials(root, uniforms);
     },
     render(scene, camera) {

@@ -50,7 +50,10 @@ varying vec3 vDirection;
 void main() {
   vec3 d = normalize(vDirection);
   vec3 color = textureLod(uSkyMap, skyUv(d), 0.0).rgb;
-  float s = dot(d, uSunDir);
+  // In the plane of the picture too, for the same reason.
+  vec3 sun = mat3(viewMatrix) * uSunDir, at = mat3(viewMatrix) * d;
+  vec2 off = sun.xy / min(sun.z, -0.05) - at.xy / min(at.z, -0.05);
+  float s = sun.z < -0.05 ? 1.0 - 0.5 * dot(off, off) : 0.0;
   color += uDisc * vec3(1.0, 0.86, 0.62) * (smoothstep(0.99955, 0.99975, s) * 26.0 + smoothstep(0.9965, 1.0, s) * 0.9);
   color = behindClouds(withMoon(color, d), d);
   color = mix(color, airColor(d), smoothstep(0.0, -0.03, d.y));

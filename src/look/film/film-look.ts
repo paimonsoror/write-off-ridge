@@ -69,8 +69,7 @@ export class FilmLook {
     uShown: { value: new THREE.Vector3() },
   };
   private readonly roles = new WeakMap<THREE.Material, Role>();
-  private readonly gapPaint = new WeakMap<THREE.Material, { value: THREE.Color }>();
-  private readonly gapSource = new WeakSet<THREE.BufferGeometry>();
+  private readonly closed = new WeakSet<THREE.BufferGeometry>();
   private readonly pools: THREE.Mesh[] = [];
   private sun: THREE.DirectionalLight | null = null;
   private subject: THREE.Object3D | null = null;
@@ -103,7 +102,10 @@ export class FilmLook {
   private readonly keptColor = new THREE.Color();
   private readonly sunLight = new THREE.Color();
 
+  private readonly renderer: THREE.WebGLRenderer;
+
   constructor(renderer: THREE.WebGLRenderer) {
+    this.renderer = renderer;
     const anisotropy = Math.min(2, renderer.capabilities.getMaxAnisotropy());
     this.maps = createGrainMaps(anisotropy);
     this.road = filmRoadTexture(Math.min(6, renderer.capabilities.getMaxAnisotropy()));
@@ -129,6 +131,9 @@ export class FilmLook {
     this.canFocus = focus;
     if (kind !== this.kind) this.place = -1;
     this.kind = kind;
+    // Building shaders takes the graphics driver seconds. It has threads of its own for that, as long as it hears early.
+    this.pass.compile(this.renderer);
+    this.painter.compile(this.renderer, kind === 'tabletop' ? 'craft' : 'film');
   }
 
   /** Where this place's own sun stands. */
@@ -198,6 +203,15 @@ export class FilmLook {
     root.traverse(this.meet);
   }
 
+  /**
+   * Adopt something that `renderer.compile` is about to build shaders for. They come out different for the screen and for a
+   * picture like the one this look draws into, so that picture is left as the target. Drawing sets its own.
+   */
+  prepare(root: THREE.Object3D): void {
+    this.adopt(root);
+    this.renderer.setRenderTarget(this.pass.canvas);
+  }
+
   /** Kept, because it is handed out every frame. */
   private readonly meet = (object: THREE.Object3D): void => {
     if (object instanceof THREE.DirectionalLight) this.sun ??= object;
@@ -212,7 +226,11 @@ export class FilmLook {
     const isNew = changeInto(material, this.kind!);
     if (material instanceof THREE.ShaderMaterial) {
       if (isNew) this.dressCustom(material, mesh);
-      if (mesh.name === 'clouds') this.clouds = mesh;
+      if (mesh.name === 'clouds') {
+        this.clouds = mesh;
+        if (isNew && this.kind === 'film' && ((mesh.userData['look'] as CloudSpec | undefined)?.low ?? 0) > 0) this.painter.compile(this.renderer, 'storm');
+      }
+      if ('tLetters' in material.uniforms && mesh.visible && !material.transparent) this.pass.headline = material.uniforms['uDepth'] as { value: number };
       if (material.name === 'night-sky') this.hasMoon = true;
       if ('uAtlas' in material.uniforms && 'uNear' in material.uniforms) this.pools.push(mesh);
       else if ('zenith' in material.uniforms && 'ground' in material.uniforms) this.skyColors = material.uniforms;
@@ -231,7 +249,7 @@ export class FilmLook {
       const isFar = !mesh.receiveShadow && mesh.geometry.getAttribute('position').count < 180;
       shapeUp(mesh.geometry, true, isFar ? FAR_BUSH : BUSH);
     }
-    if (role === 'body') this.matchGaps(material, mesh.geometry);
+    if (role === 'body') this.closeGaps(mesh.geometry);
     if (!isNew) return;
     if (role === 'body' && mesh.renderOrder === 0) mesh.renderOrder = -0.5;
     const before = material.onBeforeCompile;
@@ -239,33 +257,20 @@ export class FilmLook {
     const { kind, u } = this;
     material.onBeforeCompile = (shader, renderer) => {
       before.call(material, shader, renderer);
-      filmShader(shader, role, role === 'body' ? { ...u, uGapPaint: this.gapPaint.get(material)! } : u, kind!);
+      filmShader(shader, role, u, kind!);
     };
     material.customProgramCacheKey = () => `${kind}-${role}|${ownKey.call(material)}`;
     material.needsUpdate = true;
   }
 
-  /** Find the paint around the gaps between panels, so that far-off gaps can fade into it. */
-  private matchGaps(material: THREE.Material, geometry: THREE.BufferGeometry): void {
-    let paint = this.gapPaint.get(material);
-    if (!paint) this.gapPaint.set(material, (paint = { value: new THREE.Color(0.1, 0.1, 0.1) }));
-    if (this.gapSource.has(geometry)) return;
-    this.gapSource.add(geometry);
-    const color = geometry.getAttribute('color');
-    const surf = geometry.getAttribute('aSurf');
-    if (!color || !surf) return;
-    const sum = new THREE.Vector3();
-    let count = 0;
-    for (let i = 0; i < color.count; i += 7) {
-      if (surf.getZ(i) < 0.95) continue;
-      sum.x += color.getX(i);
-      sum.y += color.getY(i);
-      sum.z += color.getZ(i);
-      count++;
-    }
-    // Small parts have little paint, and often another colour.
-    if (count > 60) paint.value.setRGB(sum.x / count, sum.y / count, sum.z / count);
-    geometry.setAttribute('aThin', new THREE.BufferAttribute(thinStrips(geometry, color), 1));
+  /** Find the gaps between panels, once for each shape, and what is next to them. */
+  private closeGaps(geometry: THREE.BufferGeometry): void {
+    if (this.closed.has(geometry)) return;
+    this.closed.add(geometry);
+    const strips = thinStrips(geometry);
+    if (!strips) return;
+    geometry.setAttribute('aBeside', strips.beside);
+    geometry.setAttribute('aFacing', strips.facing);
   }
 
   /** The game's hand-written shaders, recognised by the uniforms they read. */
@@ -290,7 +295,7 @@ export class FilmLook {
   private survey(scene: THREE.Scene): void {
     this.pools.length = 0;
     this.hasCliff = this.hasMoon = false;
-    this.sun = this.around = this.subject = this.clouds = null;
+    this.sun = this.around = this.subject = this.clouds = this.pass.headline = null;
     this.adopt(scene);
     for (const o of scene.children) if ((o.name.startsWith('car-') || o.name.startsWith('ride-')) && !o.name.includes('effects')) this.subject = o;
   }

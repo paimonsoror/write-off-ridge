@@ -171,6 +171,29 @@ const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
   },
 };
 
+/** Dark strips thinner than two pixels or so would break into dashes, so far off they take on the colour next to them. */
+const CLOSE_GAPS = /* glsl */ `
+#ifdef USE_COLOR
+// 1 is what comes in for a part that has no such strips.
+if (aBeside.w != 0.0 && aBeside.w < 0.5) {
+  // A gap is a groove about a centimetre across. How much of that shows depends on how its panel stands to the camera, and its own walls don't say.
+  bool isGap = aBeside.w < 0.0;
+  bool isKnown = isGap && dot(aFacing.xyz, aFacing.xyz) > 0.5;
+  vec3 outward = isKnown ? normalize(normalMatrix * aFacing.xyz) : normalize(transformedNormal);
+  float wide = (isGap ? 0.01 : aBeside.w) * abs(dot(outward, normalize(mvPosition.xyz))) * uPixels / max(0.1, -mvPosition.z);
+  float closed = isGap ? 1.0 - smoothstep(4.0, 9.0, wide) : 1.0 - smoothstep(1.8, 3.6, wide);
+  vColor.rgb = mix(vColor.rgb, aBeside.rgb * (isGap ? mix(1.0, 0.6, smoothstep(0.9, 2.6, wide)) : mix(0.94, 0.55, smoothstep(0.5, 2.0, wide))), closed);
+  // Until it is dented, light runs straight across it.
+  float even = isKnown ? closed * (1.0 - smoothstep(0.0, 0.06, aWear)) : 0.0;
+  vNormal = normalize(mix(vNormal, outward, even));
+  // Between two painted panels it carries their stripes on, too.
+  if (isGap && aBeside.w > -0.75 && closed > 0.5) {
+    vSurf.z = 1.0;
+    if (isKnown) vBodyNormal = aFacing.xyz;
+  }
+}
+#endif`;
+
 const DECLARE = 'vec2 filmGloss = vec2(0.0, 0.5);\nfloat filmShade = 1.0;\nfloat filmSparkle = 0.0;\n';
 
 const CHEAP_MATERIAL = /* glsl */ `
@@ -219,19 +242,6 @@ function applyStandard(shader: Shader, role: Role, isCraft: boolean): void {
     .replace('#include <lights_fragment_end>', '')
     .replace('#include <fog_fragment>', '')
     .replace('#include <clearcoat_normal_fragment_begin>', 'vec3 clearcoatNormal = nonPerturbedNormal;');
-  if (role === 'body') {
-    f = `uniform vec3 uGapPaint;\nvarying float vThin;\n${f}`;
-    // Dark strips thinner than two pixels or so would break into dashes, so they fade into the paint instead.
-    f = f.replace('PhysicalMaterial material;', `if (vThin < 0.0) {
-  // A gap is a groove. How wide its walls are says little, so it goes by distance: about a centimetre across.
-  float wide = 0.01 * uPixels / vViewPosition.z;
-  diffuseColor.rgb = mix(diffuseColor.rgb, uGapPaint * mix(0.92, 0.62, smoothstep(1.0, 4.0, wide)), 1.0 - smoothstep(4.0, 9.0, wide));
-} else if (vThin > 0.0) {
-  float wide = vThin * uPixels / vViewPosition.z * abs(dot(normal, normalize(vViewPosition)));
-  diffuseColor.rgb = mix(diffuseColor.rgb, uGapPaint * mix(0.94, 0.55, smoothstep(0.5, 2.0, wide)), 1.0 - smoothstep(1.8, 3.6, wide));
-}
-PhysicalMaterial material;`);
-  }
   if (role === 'glass') {
     f = f.replace('#include <opaque_fragment>', /* glsl */ `
       {
@@ -259,7 +269,7 @@ export function filmShader(shader: Shader, role: Role, uniforms: Record<string, 
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>\n${VERTEX_PARS}`)
     .replace('#include <project_vertex>', `#include <project_vertex>\n${VERTEX_MAIN}`);
-  if (role === 'body') shader.vertexShader = `attribute float aThin;\nvarying float vThin;\n${shader.vertexShader}`.replace(VERTEX_MAIN, `${VERTEX_MAIN}\nvThin = aThin;`);
+  if (role === 'body') shader.vertexShader = `attribute vec4 aBeside;\nattribute vec4 aFacing;\nuniform float uPixels;\n${shader.vertexShader}`.replace(VERTEX_MAIN, `${VERTEX_MAIN}\n${shader.vertexShader.includes('vBodyNormal') ? CLOSE_GAPS : ''}`);
   if (role === 'leaf' && !isCraft) {
     shader.vertexShader = `varying vec3 vCorner;\nflat varying float vLeaf;\n${shader.vertexShader}`.replace(
       VERTEX_MAIN,

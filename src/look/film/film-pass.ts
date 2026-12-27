@@ -12,6 +12,9 @@ void main() {
 /** Distance along the view axis from a depth sample. uLens: 1 / far, 1 / near - 1 / far. */
 const DISTANCE = 'float distanceAt(float d) { return 1.0 / (uLens.x + (1.0 - d) * uLens.y); }';
 
+/** A headline stands behind the car, all of it at one depth that nothing else has: that is how to tell. uLetters: that depth, 0 for no headline. */
+const LETTERS = 'uniform float uLetters;\nbool isLetter(float d) { return uLetters > 0.0 && abs(d - uLetters) < 3e-7; }';
+
 /** Darkening where things meet, at half size: four looks around each point for something standing in front of its plane. */
 const CONTACT = /* glsl */ `
 varying vec2 vUv;
@@ -28,14 +31,14 @@ uniform vec2 uHaze;
 ${DISTANCE}
 vec3 at(vec2 uv, float z) { return vec3((uv * 2.0 - 1.0 + uView.zw) * uView.xy * z, -z); }
 void main() {
-  float d = texture2D(tDepth, vUv).x;
+  float d = textureLod(tDepth, vUv, 0.0).x;
   float z = distanceAt(d);
   // The far half of the picture has nothing to gain.
   if (z > uSight) { gl_FragColor = vec4(1.0); return; }
   vec3 p = at(vUv, z);
   vec2 t = uTexel;
-  float l = distanceAt(texture2D(tDepth, vUv - vec2(t.x, 0.0)).x), r = distanceAt(texture2D(tDepth, vUv + vec2(t.x, 0.0)).x);
-  float b = distanceAt(texture2D(tDepth, vUv - vec2(0.0, t.y)).x), a = distanceAt(texture2D(tDepth, vUv + vec2(0.0, t.y)).x);
+  float l = distanceAt(textureLod(tDepth, vUv - vec2(t.x, 0.0), 0.0).x), r = distanceAt(textureLod(tDepth, vUv + vec2(t.x, 0.0), 0.0).x);
+  float b = distanceAt(textureLod(tDepth, vUv - vec2(0.0, t.y), 0.0).x), a = distanceAt(textureLod(tDepth, vUv + vec2(0.0, t.y), 0.0).x);
   vec3 dx = abs(l - z) < abs(r - z) ? p - at(vUv - vec2(t.x, 0.0), l) : at(vUv + vec2(t.x, 0.0), r) - p;
   vec3 dy = abs(b - z) < abs(a - z) ? p - at(vUv - vec2(0.0, t.y), b) : at(vUv + vec2(0.0, t.y), a) - p;
   vec3 n = normalize(cross(dx, dy));
@@ -50,7 +53,7 @@ void main() {
     float k = (float(i) + 0.25 + 0.75 * fract(turn * 5.3)) / 4.0;
     float angle = turn + float(i) * 2.3999632;
     vec2 uv = vUv + vec2(cos(angle), sin(angle)) * radius * k;
-    float zz = distanceAt(texture2D(tDepth, uv).x);
+    float zz = distanceAt(textureLod(tDepth, uv, 0.0).x);
     vec3 v = at(uv, zz) - p;
     float dd = dot(v, v);
     float up = dot(v, n) - 0.012 * z * 0.12 - 0.015;
@@ -71,13 +74,13 @@ uniform vec2 uTexel;
 uniform float uStep;
 float depthOf(vec4 c) { return c.g + c.b / 255.0; }
 void main() {
-  vec4 here = texture2D(tContact, vUv);
+  vec4 here = textureLod(tContact, vUv, 0.0);
   float z = depthOf(here);
   float sum = here.r, weight = 1.0;
   for (int i = 0; i < 8; i++) {
     float k = float(i < 4 ? i : i + 1);
     vec2 o = (vec2(mod(k, 3.0), floor(k / 3.0)) - 1.0) * uStep;
-    vec4 c = texture2D(tContact, vUv + o * uTexel);
+    vec4 c = textureLod(tContact, vUv + o * uTexel, 0.0);
     float w = max(0.0, 1.0 - abs(depthOf(c) - z) * 11.0 / (z + 0.02));
     sum += c.r * w;
     weight += w;
@@ -136,8 +139,11 @@ uniform vec4 uFocus;
 uniform float uFirst;
 uniform float uSpread;
 ${DISTANCE}
+${LETTERS}
 float blurAt(vec2 uv) {
-  float z = distanceAt(texture2D(tDepth, uv).x);
+  float d = textureLod(tDepth, uv, 0.0).x;
+  if (isLetter(d)) return 0.0;
+  float z = distanceAt(d);
   return max(smoothstep(uFocus.y, uFocus.y + uFocus.z, z), smoothstep(uFocus.x, uFocus.x * 0.45, z) * uFocus.w);
 }
 void main() {
@@ -146,7 +152,7 @@ void main() {
     float k = sqrt((float(i) + 0.5) / 9.0);
     float a = float(i) * 2.3999632;
     vec2 uv = vUv + vec2(cos(a), sin(a)) * k * uTexel * uSpread;
-    vec4 c = texture2D(tFrom, uv);
+    vec4 c = textureLod(tFrom, uv, 0.0);
     if (!(dot(c.rgb, vec3(1.0)) < 1e4)) c = vec4(0.0);
     if (uFirst > 0.5) { float w = blurAt(uv) + 0.0008; c = vec4(c.rgb * w, w); }
     sum += c;
@@ -179,6 +185,7 @@ uniform float uSaturation;
 uniform float uVignette;
 uniform vec3 uShadeTint;
 ${DISTANCE}
+${LETTERS}
 /** A film curve: toe, straight middle, long shoulder, colours paling as they burn out. */
 vec3 filmCurve(vec3 c) {
   c = mat3(0.59719, 0.076, 0.0284, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * c;
@@ -191,11 +198,13 @@ void main() {
   // Shade in a crease keeps some of its colour.
   // Pale things light their own corners.
   if (uTouching > 0.0) c *= mix(uShadeTint + 0.42 * min(c, 1.0), vec3(1.0), mix(1.0, texture2D(tContact, vUv).r, uTouching));
+  // Words are there to be read: sharp, and with no more than a breath of smoke over them.
+  bool isWord = uLetters > 0.0 && isLetter(texture2D(tDepth, vUv).x);
   if (uSmoky > 0.0) {
-    vec4 smoke = texture2D(tSmoke, vUv);
+    vec4 smoke = texture2D(tSmoke, vUv) * (isWord ? 0.15 : 1.0);
     c = c * (1.0 - smoke.a) + smoke.rgb;
   }
-  if (uFocusing > 0.0) {
+  if (uFocusing > 0.0 && !isWord) {
     float z = distanceAt(texture2D(tDepth, vUv).x);
     float far = max(smoothstep(uFocus.y, uFocus.y + uFocus.z, z), smoothstep(uFocus.x, uFocus.x * 0.45, z) * uFocus.w) * uFocusing;
     if (far > 0.0) {
@@ -253,7 +262,7 @@ export class FilmPass {
   private readonly smokeTarget: THREE.WebGLRenderTarget;
   private readonly glow: THREE.WebGLRenderTarget[] = [];
   private readonly defocus: THREE.WebGLRenderTarget[] = [];
-  private readonly shared: Record<'uLens' | 'uView' | 'uFocus', THREE.IUniform>;
+  private readonly shared: Record<'uLens' | 'uView' | 'uFocus' | 'uLetters', THREE.IUniform>;
   private readonly materials: Record<'contact' | 'blur' | 'shrink' | 'spread' | 'defocus' | 'develop', THREE.ShaderMaterial>;
   private readonly quad: THREE.Mesh;
   private readonly stage = new THREE.Scene();
@@ -273,6 +282,8 @@ export class FilmPass {
   readonly focus = new THREE.Vector4(5, 11, 16, 0.8);
   /** Soften with the quarter-size copy the glow is made from. Coarser, but at speed nobody is studying the background. */
   isQuick = false;
+  /** Depth of the headline on the screen, -1 to 1, if there is one. It is worked out while the scene is drawn. */
+  headline: { value: number } | null = null;
   /** Nothing is moving, so there is time for finer edges. */
   isStill = false;
   private readonly clearColor = new THREE.Color();
@@ -291,7 +302,7 @@ export class FilmPass {
     this.smokeTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
     for (let i = 0; i < GLOW_SHARES.length; i++) this.glow.push(new THREE.WebGLRenderTarget(1, 1, light));
     for (let i = 0; i < 2; i++) this.defocus.push(new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
-    this.shared = { uLens: { value: new THREE.Vector3() }, uView: { value: new THREE.Vector4() }, uFocus: { value: this.focus } };
+    this.shared = { uLens: { value: new THREE.Vector3() }, uView: { value: new THREE.Vector4() }, uFocus: { value: this.focus }, uLetters: { value: 0 } };
     const make = (name: string, fragmentShader: string, own: Uniforms, blending: THREE.Blending = THREE.NoBlending): THREE.ShaderMaterial =>
       new THREE.ShaderMaterial({ name: `film-${name}`, vertexShader: VERTEX, fragmentShader, uniforms: { ...this.shared, ...own }, depthTest: false, depthWrite: false, toneMapped: false, blending, transparent: blending !== THREE.NoBlending });
     const texel = (): THREE.IUniform => ({ value: new THREE.Vector2() });
@@ -326,6 +337,22 @@ export class FilmPass {
     this.quad = new THREE.Mesh(triangle, this.materials.develop);
     this.quad.frustumCulled = false;
     this.stage.add(this.quad);
+  }
+
+  /** What the scene is drawn into. */
+  get canvas(): THREE.WebGLRenderTarget {
+    return this.main;
+  }
+
+  /** Have every shader of these passes built in the background. */
+  compile(renderer: THREE.WebGLRenderer): void {
+    const before = renderer.getRenderTarget();
+    for (const material of [...Object.values(this.materials), this.smokeMaterial, this.smooth]) {
+      this.quad.material = material;
+      renderer.setRenderTarget(material === this.smooth ? null : this.developed);
+      renderer.compile(this.stage, this.flat);
+    }
+    renderer.setRenderTarget(before);
   }
 
   private dropFine(): void {
@@ -438,6 +465,7 @@ export class FilmPass {
     const { near, far, projectionMatrix: p } = camera;
     (this.shared.uLens.value as THREE.Vector3).set(1 / far, 1 / near - 1 / far, 0);
     (this.shared.uView.value as THREE.Vector4).set(1 / p.elements[0]!, 1 / p.elements[5]!, p.elements[8]!, p.elements[9]!);
+    this.shared.uLetters.value = this.headline ? this.headline.value * 0.5 + 0.5 : 0;
     const m = this.materials;
     const touch = this.hasContact ? this.touch : 0;
     if (touch > 0) {

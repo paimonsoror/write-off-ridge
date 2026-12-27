@@ -132,6 +132,13 @@ const POSTERS: Record<string, Poster> = {
     camera: { from: [-3, 1, 33], to: [0.9, 3.9, 15], fov: 50, roll: 5 },
     shadows: 70, loose: 6, hatch: 0.3,
   },
+  // Answering a call, a little early. The screen has just been hit and is letting go.
+  lightning_alley: {
+    anchor: 2520,
+    car: { model: 'fire_engine', at: [4.6, 3, -52], turn: [10, 130, -10], velocity: [0, 1, 22], droop: 0.12, lead: 0.6 },
+    camera: { from: [-3, 1.2, -73], to: [2.8, 13, -15], fov: 38, roll: -3 },
+    shadows: 80, loose: 3.08, hatch: 0.3,
+  },
   forty_cars: {
     car: { model: 'muscle_gt', at: [0.1, -5.4, 45], turn: [-16, 14, 16], velocity: [0, -4, 26], droop: 0.12, lead: 0.6 },
     camera: { from: [1.5, -10.6, 54.4], to: [0.1, -7.5, 41], fov: 64, roll: 5 },

@@ -123,51 +123,65 @@ export const ENAMEL = /* glsl */ `
 #endif
 `;
 
-/** The backdrop: a painted cloth, wadding on strings, hills of cut card, and a soft-box that only shiny things see. */
-export const CRAFT_SKY = /* glsl */ `
-vec3 craftSky(vec3 d, float azimuth, float elevation) {
+/** The backdrop: a painted cloth, and a soft-box that only shiny things see. */
+export const CRAFT_CLEAR = /* glsl */ `
+void main() {
+  vec3 d = skyRay(vUv);
   float up = max(d.y, 0.0);
+  float azimuth = atan(d.x, -d.z);
+  float elevation = asin(clamp(d.y, -1.0, 1.0));
   float cloth = 0.985 + 0.03 * fbm(vec2(azimuth * 60.0, elevation * 60.0));
   float brush = fbm(vec2(azimuth * 5.0, elevation * 34.0)) - 0.5;
   vec3 color = mix(uLow, uMiddle, smoothstep(0.0, 0.24, up + brush * 0.05));
   color = mix(color, uZenith, smoothstep(0.2, 0.8, up + brush * 0.12)) * cloth;
-  for (int i = 0; i < 20; i++) {
-    vec4 h = uHeaps[i];
-    float away = mod(azimuth - h.x + 9.42477796, 6.2831853) - 3.14159265;
-    float seed = float(i) * 5.7 + 1.0;
-    float tall = h.w * 0.92;
-    vec2 q = vec2(away * cos(elevation), elevation - h.y - 0.02) / tall;
-    float wide = h.z / tall * 0.72;
-    if (abs(q.x) > wide + 0.7 || q.y < -0.4) continue;
-    // Two threads each. Nobody painted them out.
-    float strings = 0.0;
-    for (int k = 0; k < 2; k++) strings = max(strings, smoothstep(0.0011, 0.0004, abs(q.x - wide * (float(k) - 0.5) * 1.05) * tall));
-    if (i > 7) color = mix(color, uCloudShade * 0.72, strings * step(0.5, q.y) * 0.8);
-    if (q.y > 1.7) continue;
-    float t = heap(q, wide, seed);
-    float fibres = fbm(q * vec2(26.0, 20.0) + seed) - 0.5;
+  float lamp = smoothstep(0.0, 0.03, 0.3 - abs(elevation - 1.02)) * smoothstep(0.0, 0.08, 0.75 - abs(mod(azimuth - 1.0 + 9.42477796, 6.2831853) - 3.14159265));
+  gl_FragColor = vec4(color + vec3(2.6, 2.5, 2.3) * lamp, 1.0);
+}`;
+
+/** Wadding on strings. */
+export const CRAFT_HEAP = /* glsl */ `
+uniform float uHung;
+void main() {
+  vec3 d = skyRay(vUv);
+  vec2 q = inHeap(atan(d.x, -d.z), asin(clamp(d.y, -1.0, 1.0)));
+  gl_FragColor = vec4(0.0);
+  if (abs(q.x) > uHeap.z + 0.7 || q.y < -0.4) return;
+  // Two threads each. Nobody painted them out.
+  float threads = smoothstep(0.0011, 0.0004, abs(abs(q.x) - uHeap.z * 0.525) * uHeap.w) * step(0.5, q.y) * 0.8 * uHung;
+  vec4 sum = vec4(uCloudShade * 0.72, 1.0) * threads;
+  if (q.y < 1.7) {
+    float t = heap(q);
+    float fibres = fbm(q * vec2(26.0, 20.0) + uSeed) - 0.5;
     float cover = smoothstep(0.0, 0.07, t + fibres * 0.12);
-    if (cover < 0.004) continue;
-    const float E = 0.08;
-    vec2 slope = vec2(heap(q + vec2(E, 0.0), wide, seed) - t, heap(q + vec2(0.0, E), wide, seed) - t) / E;
-    vec3 n = normalize(vec3(-slope * 0.6 + fibres * 0.5, 1.0));
-    float lit = smoothstep(-0.7, 0.9, dot(n, normalize(vec3(0.45, 0.8, 0.45))));
-    color = mix(color, mix(uCloudShade, uCloudLit, lit), cover);
+    if (cover > 0.004) {
+      const float E = 0.08;
+      vec2 slope = vec2(heap(q + vec2(E, 0.0)) - t, heap(q + vec2(0.0, E)) - t) / E;
+      vec3 n = normalize(vec3(-slope * 0.6 + fibres * 0.5, 1.0));
+      float lit = smoothstep(-0.7, 0.9, dot(n, normalize(vec3(0.45, 0.8, 0.45))));
+      sum = mix(sum, vec4(mix(uCloudShade, uCloudLit, lit), 1.0), cover);
+    }
   }
+  gl_FragColor = sum;
+}`;
+
+/** Hills of cut card, each with a little shade behind it. */
+export const CRAFT_LAND = /* glsl */ `
+void main() {
+  vec3 d = skyRay(vUv);
+  float azimuth = atan(d.x, -d.z);
+  float elevation = asin(clamp(d.y, -1.0, 1.0));
+  float cloth = 0.985 + 0.03 * fbm(vec2(azimuth * 60.0, elevation * 60.0));
+  vec4 sum = vec4(0.0);
   for (int i = 0; i < 3; i++) {
     float k = float(i);
     float rise = (0.085 - k * 0.026) * smoothstep(0.3, 0.7, noise(vec2(azimuth * 1.3 + k * 5.3 + 2.0, k * 3.0)));
     rise = rise * (0.7 + 0.5 * noise(vec2(azimuth * 9.0 + k * 9.0, k))) - 0.002;
     float edge = smoothstep(0.0009, -0.0009, elevation - rise);
-    float shade = smoothstep(0.012, 0.0, elevation - rise) * (1.0 - edge) * 0.22;
-    color *= 1.0 - shade;
-    color = mix(color, mix(uLandLit, uLand, k * 0.5) * cloth, edge);
+    sum = mix(sum, vec4(0.0, 0.0, 0.0, 1.0), smoothstep(0.012, 0.0, elevation - rise) * (1.0 - edge) * 0.22);
+    sum = mix(sum, vec4(mix(uLandLit, uLand, k * 0.5) * cloth, 1.0), edge);
   }
-  // The lamp.
-  float lamp = smoothstep(0.0, 0.03, 0.3 - abs(elevation - 1.02)) * smoothstep(0.0, 0.08, 0.75 - abs(mod(azimuth - 1.0 + 9.42477796, 6.2831853) - 3.14159265));
-  return color + vec3(2.6, 2.5, 2.3) * lamp;
-}
-`;
+  gl_FragColor = sum;
+}`;
 
 /** Rows of cut-paper waves on a sheet of blue card. */
 export const CRAFT_SEA = /* glsl */ `

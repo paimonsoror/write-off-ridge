@@ -78,6 +78,13 @@ export const LOCAL_ADVICE: Readonly<Record<string, Readonly<Record<string, strin
     'Missing Sections': 'In the air the wind moves you a lane over. Take the ramp on the side it blows from.',
     'The Budget Ran Out': 'The last gap is the widest. Take the ramp on the windy side, and all the speed you have.',
   },
+  lightning_alley: {
+    'Last Gas': 'There is nothing here to hit, so well done. Use it to get up to speed.',
+    'Static': 'Each bump covers half the road. Go right, then left, then stay right of the crates.',
+    'The Neon Mile': 'The sign is the ramp. Drive straight at it, and it will be down before you get there.',
+    'Hoodoo Slalom': 'Every row has one wide gap. Slow down and look for the next one early.',
+    'The Drive-In': 'Stay in the middle and at speed for the countdown. Brake once you land. The exit is narrow.',
+  },
 };
 
 /** Hotter than this, they no longer hold a heavy on a steep stretch. One hard stop stays well below it. */
