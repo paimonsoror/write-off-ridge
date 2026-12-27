@@ -251,7 +251,7 @@ class Works {
       const x = side * eye.lateral;
       this.egg(s, side * rx, HEAD.up - 0.4, 0.4, [1.1, 1.9, 1.4], scaleRgb(skin, 0.9), { sides: 8 });
       if (isShut) {
-        // He can't look. He knows what comes next. `Onlookers` opens one of these when you are over it.
+        // He can't look. He knows what comes next. `Onlookers` opens one of these now and then.
         this.egg(s, x, eye.up, eye.ahead, [eye.radius, eye.radius, eye.radius], scaleRgb(skin, 0.93), { sides: 16 });
         // Lashes along the ball, turned up at the ends.
         const lash = (k: number): Vec3 => {

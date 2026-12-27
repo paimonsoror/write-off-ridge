@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { TrackLayout, Vec3 } from '../shared/contract.ts';
 import type { TrackView } from '../shared/view-contract.ts';
 import { Foliage } from './foliage.ts';
+import { Gleam } from './gleam.ts';
 import { buildHazardMeshes } from './hazard-mesh.ts';
 import type { CourseLayout } from './layout.ts';
 import { buildLandmarks } from './landmarks.ts';
@@ -39,6 +40,9 @@ export function createTrackView(layout: TrackLayout, renderer: THREE.WebGLRender
   const foliage = new Foliage(course, terrain.trees);
   const props = new Props(layout.props, course.plan.props);
   const woolly = course.plan.props.some((p) => p.kind === 'sheep') ? new Woolly(layout.props, course) : null;
+  const gold = layout.props[course.plan.props.findIndex((p) => p.kind === 'pot')];
+  const gleam = gold ? new Gleam() : null;
+  if (gold) gleam?.moveTo(gold.position);
   const weather = buildWeather(course, conditions, anisotropy);
   const sun = new Sun(spec);
 
@@ -47,6 +51,7 @@ export function createTrackView(layout: TrackLayout, renderer: THREE.WebGLRender
   root.add(sky.root, terrain.flank.root, landmarks.group, foliage.root, props.root, sun.root);
   if (weather) root.add(weather.root);
   if (woolly) root.add(woolly.root);
+  if (gleam) root.add(gleam.mesh);
   for (const span of spans) root.add(span.root);
   for (const field of fields) root.add(field.mesh);
 
@@ -63,12 +68,12 @@ export function createTrackView(layout: TrackLayout, renderer: THREE.WebGLRender
   };
 
   if (weather) {
-    weather.onThunder = (distance) => view.onLightning?.(distance);
+    if (weather.storm) weather.storm.onThunder = (distance) => view.onLightning?.(distance);
     weather.onSlide = (distance, kind) => view.onSlide?.(distance, kind);
   }
   const light = (): void => {
-    const flash = weather?.flash ?? null;
-    if (flash !== null) sun.flash(flash);
+    const storm = weather?.storm;
+    if (storm) sun.flash(storm.glow, storm.glare);
   };
 
   if (woolly) woolly.flock.onBaa = (at, who) => view.onBaa?.(at, who);
@@ -91,15 +96,18 @@ export function createTrackView(layout: TrackLayout, renderer: THREE.WebGLRender
       landmarks.update(dtSeconds);
       weather?.update(dtSeconds, distanceMeters, vehicle);
       woolly?.update(weather?.elapsed ?? 0, focus);
+      gleam?.update(dtSeconds, focus);
       light();
     },
     syncProps(moved) {
       props.sync(moved);
       woolly?.sync(moved);
+      if (gleam) for (const prop of moved) if (prop.id === gold!.id) gleam.moveTo(prop.position);
     },
     resetProps() {
       props.reset();
       woolly?.reset();
+      if (gold) gleam?.moveTo(gold.position);
       weather?.reset();
       light();
     },
@@ -121,6 +129,7 @@ export function createTrackView(layout: TrackLayout, renderer: THREE.WebGLRender
       foliage.dispose();
       props.dispose();
       woolly?.dispose();
+      gleam?.dispose();
       weather?.dispose();
       sun.dispose();
       for (const span of spans) span.dispose();
@@ -138,6 +147,7 @@ class Sun {
   private readonly fill: THREE.HemisphereLight;
   private readonly direction: THREE.Vector3;
   private readonly fillPower: number;
+  private readonly sunPower: number;
   private readonly right = new THREE.Vector3();
   private readonly up = new THREE.Vector3();
   private readonly center = new THREE.Vector3();
@@ -146,6 +156,7 @@ class Sun {
     const light = (this.light = new THREE.DirectionalLight(spec.sun, spec.sunPower));
     this.fill = new THREE.HemisphereLight(spec.above, spec.below, spec.fillPower);
     this.fillPower = spec.fillPower;
+    this.sunPower = spec.sunPower;
     this.direction = sunDirection(sky);
     light.castShadow = true;
     light.shadow.mapSize.set(SHADOW.mapWidth, SHADOW.mapHeight);
@@ -184,9 +195,14 @@ class Sun {
     light.updateMatrixWorld();
   }
 
-  /** Lightning lights from everywhere at once. */
-  flash(amount: number): void {
-    this.fill.intensity = this.fillPower + amount * 5;
+  /**
+   * Lightning, 0..1 each: far off it lights from everywhere at once, overhead it is one hard light
+   * and the shade goes black. A look can read how bright it is meant to be from the fill's `flash`.
+   */
+  flash(glow: number, glare: number): void {
+    this.fill.intensity = this.fillPower * (1 - 0.65 * glare) + glow * 5;
+    this.fill.userData.flash = Math.max(glow, glare);
+    this.light.intensity = this.sunPower * (1 + 6 * glare);
   }
 
   dispose(): void {

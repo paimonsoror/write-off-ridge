@@ -232,7 +232,10 @@ function sceneTarget(width: number, height: number, samples: number): THREE.WebG
   });
 }
 
-const GLOW_SIZES = 5;
+/** What the glow's copies are divided by. Every step costs a millisecond's tenth or two, so there are few. */
+const GLOW_SHARES = [4, 8, 32, 128] as const;
+/** How much of the next smaller copy goes over each. The largest stays as it is: it doubles as the soft background of the scale model. */
+const GLOW_OVER = [0, 0.5, 0.35] as const;
 
 /** Draws the scene in linear light, adds what a lens and film would, and smooths the stair-steps last. */
 export class FilmPass {
@@ -286,7 +289,7 @@ export class FilmPass {
     this.contactEven = this.contact.clone();
     this.contactSoft = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false, format: THREE.RedFormat });
     this.smokeTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
-    for (let i = 0; i < GLOW_SIZES; i++) this.glow.push(new THREE.WebGLRenderTarget(1, 1, light));
+    for (let i = 0; i < GLOW_SHARES.length; i++) this.glow.push(new THREE.WebGLRenderTarget(1, 1, light));
     for (let i = 0; i < 2; i++) this.defocus.push(new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
     this.shared = { uLens: { value: new THREE.Vector3() }, uView: { value: new THREE.Vector4() }, uFocus: { value: this.focus } };
     const make = (name: string, fragmentShader: string, own: Uniforms, blending: THREE.Blending = THREE.NoBlending): THREE.ShaderMaterial =>
@@ -347,7 +350,7 @@ export class FilmPass {
     this.developed.setSize(width, height);
     const half = [Math.ceil(width / 2), Math.ceil(height / 2)] as const;
     for (const target of [this.contact, this.contactEven, this.contactSoft, this.smokeTarget]) target.setSize(...half);
-    this.glow.forEach((target, i) => target.setSize(Math.max(1, width >> (i + 2)), Math.max(1, height >> (i + 2))));
+    this.glow.forEach((target, i) => target.setSize(Math.ceil(width / GLOW_SHARES[i]!), Math.ceil(height / GLOW_SHARES[i]!)));
     for (const target of this.defocus) target.setSize(Math.ceil(width / 4), Math.ceil(height / 4));
     const texelOf = (m: THREE.ShaderMaterial, name: string, w: number, h: number): void => void (m.uniforms[name]!.value as THREE.Vector2).set(1 / w, 1 / h);
     texelOf(this.materials.contact, 'uTexel', ...half);
@@ -405,7 +408,7 @@ export class FilmPass {
     const m = this.materials;
     const from = m.shrink.uniforms['tFrom']!;
     const texel = m.shrink.uniforms['uTexel']!.value as THREE.Vector2;
-    for (let i = 0; i < GLOW_SIZES; i++) {
+    for (let i = 0; i < this.glow.length; i++) {
       const source = i === 0 ? this.main : this.glow[i - 1]!;
       from.value = source.texture;
       texel.set(1 / source.width, 1 / source.height);
@@ -414,12 +417,11 @@ export class FilmPass {
     }
     const auto = renderer.autoClear;
     renderer.autoClear = false;
-    // The largest copy stays as it is: it doubles as the soft background of the scale model.
-    for (let i = GLOW_SIZES - 1; i > 1; i--) {
+    for (let i = this.glow.length - 1; i > 1; i--) {
       const source = this.glow[i]!;
       m.spread.uniforms['tFrom']!.value = source.texture;
       (m.spread.uniforms['uTexel']!.value as THREE.Vector2).set(1 / source.width, 1 / source.height);
-      m.spread.uniforms['uShare']!.value = 0.62;
+      m.spread.uniforms['uShare']!.value = GLOW_OVER[i - 1]!;
       this.draw(renderer, m.spread, this.glow[i - 1]!);
     }
     renderer.autoClear = auto;

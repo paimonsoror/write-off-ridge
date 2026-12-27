@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { SMOOTH, VERTEX } from '../ink-pass.ts';
 import { changeInto } from '../wardrobe.ts';
-import { clearIce, seaFragment, SKY_FRAGMENT, SPARK_FRAGMENT, SPARK_VERTEX } from './film-backdrop.ts';
+import { clearIce, NIGHT_FRAGMENT, seaFragment, SKY_FRAGMENT, SPARK_FRAGMENT, SPARK_VERTEX } from './film-backdrop.ts';
 import { filmShader, roleOf } from './film-materials.ts';
 import type { Role } from './film-materials.ts';
 import { FilmPass } from './film-pass.ts';
 import { createGrainMaps } from './grain-maps.ts';
 import type { GrainMaps } from './grain-maps.ts';
 import { moodFor } from './moods.ts';
-import type { FilmKind, Mood, Tint } from './moods.ts';
+import type { CloudSpec, FilmKind, Mood, Tint } from './moods.ts';
 import type { FilmStyle } from '../styles.ts';
 import { filmRoadTexture } from './road-map.ts';
 import { SkyPainter } from './sky-painter.ts';
@@ -25,6 +25,8 @@ const SPARK = 1;
 
 /** A box this small holds nothing. */
 const NO_CAR = -1e3;
+/** Half the moon's width over its distance. Films like it large. */
+const MOON_SIZE = 0.088;
 
 const FLANK: Softness = { color: true };
 const FAR_BUSH: Softness = { rounds: 0 };
@@ -55,8 +57,9 @@ export class FilmLook {
     uSunColor: color(),
     uHazeSun: color(), uHazeAway: color(), uHaze: { value: new THREE.Vector2() },
     uFillAbove: color(), uFillSun: color(), uFillAway: color(), uFillGround: color(), uFillCliff: color(),
-    uFloor: color(),
+    uFloor: color(), uStone: { value: 1 }, uGlare: { value: 1 }, uDisc: { value: 1 }, uMoon: { value: 0 },
     uSeaDeep: color(), uSeaShallow: color(), uGlitter: { value: 1 },
+    uCloudMap: { value: null as THREE.Texture | null }, uAdrift: { value: new THREE.Vector2() },
     uShadowStep: { value: 0 }, uPixels: { value: 1 },
     uCar: { value: new THREE.Matrix4() }, uCarMid: { value: new THREE.Vector3() }, uCarHalf: { value: new THREE.Vector3().setScalar(NO_CAR) },
     uBlaze: { value: new THREE.Vector4(0, -1e4, 0, 1) }, uBlazeColor: color(),
@@ -71,8 +74,11 @@ export class FilmLook {
   private readonly pools: THREE.Mesh[] = [];
   private sun: THREE.DirectionalLight | null = null;
   private subject: THREE.Object3D | null = null;
+  /** The course's own clouds. Hidden, but they know how far the wind has taken them. */
+  private clouds: THREE.Mesh | null = null;
   private measured: THREE.Object3D | null = null;
   private hasCliff = false;
+  private hasMoon = false;
   private readonly wasAt = new THREE.Vector3();
   private stillFor = 0;
   /** Metres per second, evened out. */
@@ -82,7 +88,9 @@ export class FilmLook {
   private readonly toSun = new THREE.Vector3(0.52, 0.72, 0.46).normalize();
   /** The course's light from everywhere. It jumps when lightning strikes. */
   private around: THREE.HemisphereLight | null = null;
-  private calmPower = Infinity;
+  /** How strong the course's own light is while no lightning adds to it. */
+  private calmFill = 0;
+  private calmSun = 0;
   /** Colours the course gave its own sky. */
   private skyColors: Record<string, THREE.IUniform> | null = null;
   private height = 1;
@@ -140,7 +148,6 @@ export class FilmLook {
     if (place === this.place) return;
     this.place = place;
     const { sun, skyColors, around } = this;
-    this.calmPower = Infinity;
     const mood = (this.mood = moodFor(this.kind!, place, () => ({
       toSun: this.toSun,
       sunColor: sun?.color ?? new THREE.Color(0xfff3df),
@@ -151,7 +158,9 @@ export class FilmLook {
       zenith: (skyColors?.['zenith']?.value as THREE.Color | undefined) ?? new THREE.Color(0x2f7fd8),
       middle: (skyColors?.['middle']?.value as THREE.Color | undefined) ?? new THREE.Color(0x9ccbee),
       haze: new THREE.Color(place),
+      clouds: this.clouds?.userData['look'] as CloudSpec | undefined,
       sight: scene.fog instanceof THREE.Fog ? scene.fog.far : 2300,
+      hasMoon: this.hasMoon,
     })));
     const { u, sky } = this;
     u.uSunDir.value.set(...mood.sun).normalize();
@@ -164,6 +173,10 @@ export class FilmLook {
     tint(u.uFillAway, mood.fill.away);
     tint(u.uFillGround, mood.fill.ground);
     tint(u.uFloor, mood.floor);
+    u.uStone.value = mood.stone ?? 1;
+    u.uDisc.value = mood.disc ?? 1;
+    u.uMoon.value = this.hasMoon ? MOON_SIZE : 0;
+    u.uGlare.value = 0.4 / mood.exposure;
     u.uSeaDeep.value.set(mood.sea.deep);
     u.uSeaShallow.value.set(mood.sea.shallow);
     u.uGlitter.value = mood.sea.glitter;
@@ -176,7 +189,8 @@ export class FilmLook {
     tint(sky.uLand, mood.sky.land);
     tint(sky.uLandLit, mood.sky.landLit);
     sky.uShown.value.set(mood.clouds, mood.cirrus, mood.hills);
-    this.painter.paint(renderer, this.kind === 'tabletop');
+    this.painter.paint(renderer, this.kind === 'tabletop', mood.isStormy ?? false);
+    u.uCloudMap.value = this.painter.clouds?.texture ?? null;
     this.pass.setMood(mood, this.kind!);
   }
 
@@ -197,7 +211,9 @@ export class FilmLook {
   private dress(material: THREE.Material, mesh: THREE.Mesh): void {
     const isNew = changeInto(material, this.kind!);
     if (material instanceof THREE.ShaderMaterial) {
-      if (isNew) this.dressCustom(material);
+      if (isNew) this.dressCustom(material, mesh);
+      if (mesh.name === 'clouds') this.clouds = mesh;
+      if (material.name === 'night-sky') this.hasMoon = true;
       if ('uAtlas' in material.uniforms && 'uNear' in material.uniforms) this.pools.push(mesh);
       else if ('zenith' in material.uniforms && 'ground' in material.uniforms) this.skyColors = material.uniforms;
       return;
@@ -253,15 +269,18 @@ export class FilmLook {
   }
 
   /** The game's hand-written shaders, recognised by the uniforms they read. */
-  private dressCustom(material: THREE.ShaderMaterial): void {
+  private dressCustom(material: THREE.ShaderMaterial, { renderOrder }: THREE.Mesh): void {
     const has = (...names: string[]): boolean => names.every((name) => name in material.uniforms);
     Object.assign(material.uniforms, this.u);
     if (has('zenith', 'middle', 'haze', 'ground')) material.fragmentShader = SKY_FRAGMENT;
     else if (has('deep', 'shallow', 'time')) material.fragmentShader = seaFragment(this.kind === 'tabletop');
     else if (has('uAtlas', 'uNear')) Object.assign(material, { vertexShader: SPARK_VERTEX, fragmentShader: SPARK_FRAGMENT });
     else if (has('ice', 'frost', 'mirrorHaze')) material.fragmentShader = clearIce(material.fragmentShader);
-    // Clouds and headlands are in the painted sky already.
-    else if ('USE_TINT' in material.defines) material.visible = false;
+    else if (material.name === 'night-sky') material.fragmentShader = NIGHT_FRAGMENT;
+    // Headlands (12) and clouds (13) are in the painted sky already. Lightning stays exactly as the game times it: how it rises and falls is a safety matter.
+    else if ('USE_TINT' in material.defines) material.visible = renderOrder !== 12 && renderOrder !== 13;
+    // Neon light is added to a picture that this look exposes brighter than the game does.
+    else if (material.name === 'glow') material.fragmentShader = material.fragmentShader.replace(/}\s*$/, '  gl_FragColor.rgb *= 0.7;\n}');
     // Finished screen colours, brought back to light.
     else if (!material.fragmentShader.includes('colorspace_fragment')) material.fragmentShader = material.fragmentShader.replace(/}\s*$/, '  gl_FragColor.rgb = pow(gl_FragColor.rgb, vec3(2.2)) * 1.15;\n}');
     material.needsUpdate = true;
@@ -270,8 +289,8 @@ export class FilmLook {
   /** The light, whoever burns, and what the camera should be looking at. */
   private survey(scene: THREE.Scene): void {
     this.pools.length = 0;
-    this.hasCliff = false;
-    this.sun = this.around = this.subject = null;
+    this.hasCliff = this.hasMoon = false;
+    this.sun = this.around = this.subject = this.clouds = null;
     this.adopt(scene);
     for (const o of scene.children) if ((o.name.startsWith('car-') || o.name.startsWith('ride-')) && !o.name.includes('effects')) this.subject = o;
   }
@@ -322,7 +341,9 @@ export class FilmLook {
     snap(v, this.up, (camera.top - camera.bottom) / mapSize.y);
     position.copy(v).addScaledVector(uSunDir.value, distance);
     light.updateMatrixWorld();
-    this.sunLight.copy(this.u.uSunColor.value).multiplyScalar(1 / light.intensity);
+    // Lightning close by is the game's own light turned up, and goes down again with it.
+    const struck = this.calmSun > 0 ? Math.min(4, light.intensity / this.calmSun) : 1;
+    this.sunLight.copy(this.u.uSunColor.value).multiplyScalar(struck / light.intensity);
     light.color.copy(this.sunLight);
   }
 
@@ -373,7 +394,7 @@ export class FilmLook {
     this.lastAt = now;
     if (seconds > 0.001) this.pace += (Math.min(80, moved / seconds) - this.pace) * Math.min(1, seconds * 4);
     // At speed nobody sees where a post meets the grass, and every millisecond counts. Crashes are slow enough to get it back.
-    pass.touch = 1 - smoothstep(this.pace, 10, 18);
+    pass.touch = 1 - smoothstep(this.pace, 5, 11);
     this.wasAt.copy(subject.position);
     this.stillFor = moved < 0.012 ? Math.min(40, this.stillFor + 1) : 0;
     const distance = this.v.setFromMatrixPosition(camera.matrixWorld).distanceTo(subject.position);
@@ -396,17 +417,21 @@ export class FilmLook {
 
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
     this.survey(scene);
+    if (!((this.around?.userData['flash'] as number | undefined) ?? 0)) {
+      this.calmFill = this.around?.intensity ?? 0;
+      this.calmSun = this.sun?.intensity ?? 0;
+    }
     this.goTo(renderer, scene);
     if (this.hasCliff) tint(this.u.uFillCliff, this.mood!.fill.cliff);
     else this.u.uFillCliff.value.setScalar(0);
     camera.updateMatrixWorld();
     this.tendFire(camera);
+    this.u.uAdrift.value.set((this.clouds?.rotation.y ?? 0) / (2 * Math.PI), this.painter.clouds ? 1 : 0);
     this.standCar();
     this.focus(camera);
-    const power = this.around?.intensity ?? 1;
-    this.calmPower = Math.min(this.calmPower, power);
     // Lightning lights the air as well as the ground: the whole picture jumps.
-    this.pass.flash = this.calmPower > 0 ? Math.min(3, power / this.calmPower - 1) : 0;
+    // It follows the course's own flash and adds nothing of its own: one rise, one fall, softer for whoever asked for less motion.
+    this.pass.flash = this.calmFill > 0 ? THREE.MathUtils.clamp((this.around?.intensity ?? 0) / this.calmFill - 1, 0, 3) : 0;
     this.u.uPixels.value = (camera.projectionMatrix.elements[5]! * this.height) / 2;
     const light = this.sun;
     if (light) this.aimSun(light);

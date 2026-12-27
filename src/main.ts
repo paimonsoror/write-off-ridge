@@ -1,14 +1,18 @@
 import { createIntro } from './intro/index.ts';
 import type { Game } from './core/game.ts';
+import type { StyleName } from './look/index.ts';
 
 const app = document.querySelector<HTMLElement>('#app')!;
 const stage = document.querySelector<HTMLElement>('#stage')!;
 const uiRoot = document.querySelector<HTMLElement>('#ui')!;
 
 // ?debug exposes the running game and goes straight to the garage; ?debug=title stays on the title
-// screen; ?debug=autopilot lets the test driver take the wheel. ?look=off draws without the ink.
+// screen; ?debug=autopilot lets the test driver take the wheel. ?look=a to d tries another
+// graphics style: today's ink, a finer pen, an animated film, a scale model. ?look=off has none.
 const query = new URLSearchParams(location.search);
 const debug = query.get('debug');
+const LOOKS: Readonly<Record<string, StyleName | null>> = { a: 'inked', b: 'refined', c: 'film', d: 'tabletop', off: null };
+const style = LOOKS[query.get('look')?.toLowerCase() ?? 'a'];
 
 let game: Game | null = null;
 const start = (): void => {
@@ -22,7 +26,7 @@ try {
   intro.setProgress(0.05, 'Collecting the paperwork');
   // The engine is most of the download. The loading screen is already moving by now.
   const { Game } = await import('./core/game.ts');
-  game = await Game.create(stage, uiRoot, (fraction, label) => intro.setProgress(fraction, label), query.get('look') !== 'off');
+  game = await Game.create(stage, uiRoot, (fraction, label) => intro.setProgress(fraction, label), style);
   game.coverScreen = (swap) => intro.transition(swap);
   game.onMutedChange = (muted) => intro.setMuted(muted);
   game.onTitleConfirm = start;
@@ -34,11 +38,15 @@ try {
       const { createAutopilot } = await import('./core/autopilot.ts');
       const { flatOut } = await import('./stages/index.ts');
       const running = game;
-      const pilot = createAutopilot(running.track);
+      // Every course needs a line of its own.
+      let { track } = running;
+      let pilot = createAutopilot(track);
       const input = { throttle: 0, brake: 0, steer: 0, handbrake: false };
       game.driver = () => {
         const { vehicle } = running.physics;
-        return running.stageRun ? flatOut(vehicle, running.stageRun.judge, input) : pilot.drive(vehicle);
+        if (running.stageRun) return flatOut(vehicle, running.stageRun.judge, input);
+        if (track !== running.track) pilot = createAutopilot((track = running.track));
+        return pilot.drive(vehicle);
       };
     }
   }

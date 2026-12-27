@@ -80,9 +80,8 @@ export function buildHazardMeshes(course: Course, anisotropy: number): HazardMes
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
       polygonOffsetUnits: -4,
-    }),
+    }, onTopOfRoad),
   };
 
   const old = masonry && buildMasonry(course, masonry);
@@ -402,6 +401,14 @@ function buildPillars(course: Course, material: THREE.Material): InstanceField[]
 }
 
 // ------------------------------------------------------------------ road decals
+
+/**
+ * Paint counts as 0.3% nearer than it is, enough for the few millimetres it dips under a curved road. An offset by slope has no limit: with the camera close to
+ * the ground it would lift paint in front of the barrier that stands before it.
+ */
+function onTopOfRoad(shader: THREE.WebGLProgramParametersWithUniforms): void {
+  shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  gl_Position.z += projectionMatrix[3][2] * 0.003;');
+}
 
 type DecalKey = keyof typeof DECAL;
 

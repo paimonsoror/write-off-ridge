@@ -31,6 +31,8 @@ uniform vec3 uHaze;
 uniform float uWide;
 /** 0 = the full weight of ink everywhere. */
 uniform float uCalm;
+/** Metres between which thick fog swallows the lines. */
+uniform vec2 uVeil;
 
 const float SKY = ${(1 - 3.2 * BACKDROP_STEP).toFixed(8)};
 
@@ -120,6 +122,7 @@ void main() {
     line = max(line, smoothstep(0.2, 0.42, paint.a - thinnest) * uPen.x * 0.8 * (1.0 - smoothstep(30.0, 160.0, z)));
   }
 
+  line *= 1.0 - smoothstep(uVeil.x, uVeil.y, z);
   float grey = dot(color, vec3(0.2126, 0.7152, 0.0722));
   color = max(vec3(0.0), mix(vec3(grey), color, 1.0 + uPen.w));
   vec3 ink = mix(vec3(0.02, 0.1, 0.085), uHaze * 0.62, smoothstep(160.0, 1500.0, z) * 0.85);
@@ -168,6 +171,9 @@ void main() {
   gl_FragColor = vec4(color, 1.0);
 }`;
 
+/** From here on outlines get fainter by themselves. */
+const LINES_FADE_M = 900;
+
 /** Draws the scene off screen, then onto the canvas with its edges inked. */
 export class InkPass {
   readonly pen = new THREE.Vector4();
@@ -182,6 +188,7 @@ export class InkPass {
   private readonly lens = new THREE.Vector3();
   private readonly sun = new THREE.Vector2();
   private readonly haze = new THREE.Color();
+  private readonly veil = new THREE.Vector2();
   private readonly toLight = new THREE.Vector3();
   private readonly camera = new THREE.OrthographicCamera();
 
@@ -206,6 +213,7 @@ export class InkPass {
         uHaze: { value: this.haze },
         uWide: { value: 1 },
         uCalm: { value: 0 },
+        uVeil: { value: this.veil },
       },
       depthTest: false,
       depthWrite: false,
@@ -250,6 +258,9 @@ export class InkPass {
     this.toLight.copy(sunDirection).transformDirection(camera.matrixWorldInverse);
     this.sun.set(this.toLight.x, this.toLight.y).normalize();
     if (scene.fog) this.haze.copy(scene.fog.color).convertLinearToSRGB();
+    // What the fog hides must not stand there in outline. Where it closes farther off than lines reach, it changes nothing.
+    if (scene.fog instanceof THREE.Fog && scene.fog.far < LINES_FADE_M) this.veil.set(THREE.MathUtils.lerp(scene.fog.near, scene.fog.far, 0.4), scene.fog.far);
+    else this.veil.set(1e5, 2e5);
     // Leave the frame's draw counts readable.
     info.autoReset = false;
     this.quad.material = this.material;

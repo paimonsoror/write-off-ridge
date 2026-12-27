@@ -130,7 +130,7 @@ localStorage.clear();
 const uiRoot = document.querySelector<HTMLElement>('#ui')!;
 uiRoot.hidden = params.get('ui') !== '1';
 // Without its own ink, so this page can switch strengths and time the passes.
-const game = await Game.create(document.querySelector<HTMLElement>('#stage')!, uiRoot, undefined, false);
+const game = await Game.create(document.querySelector<HTMLElement>('#stage')!, uiRoot, undefined, null);
 const inside = game as unknown as Inside;
 const { renderer } = game;
 renderer.setAnimationLoop(null);

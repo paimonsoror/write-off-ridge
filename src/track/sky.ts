@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { SkySpec } from './course-spec.ts';
 import { COAST } from './courses/coast.ts';
 import { sceneryMaterial } from './materials.ts';
+import { nightSkyGeometry } from './night-sky.ts';
 import { createRng, noise1 } from './rng.ts';
 import { stormCloudGeometry } from './storm-clouds.ts';
 
@@ -165,6 +166,9 @@ export class Sky {
     const tintMaterial = backdropMaterial(TINT_FRAGMENT, {}, true);
     const islands = backdropMesh(islandGeometry(haze, spec), tintMaterial, 12);
     const clouds = backdropMesh((spec.clouds.low ?? 0) > 0 ? stormCloudGeometry(haze, spec, sun) : cloudGeometry(haze, spec, sun), tintMaterial, 13);
+    // A look that paints its own clouds goes by these.
+    clouds.name = 'clouds';
+    clouds.userData.look = spec.clouds;
 
     this.clouds = clouds;
     this.drift = -(spec.clouds.speed ?? 0) / CLOUDS_AWAY_M;
@@ -203,6 +207,14 @@ export class Sky {
       const rainbow = backdropMesh(rainbowGeometry(spec), tintMaterial, 11.5);
       this.root.add(rainbow);
       this.geometries.push(rainbow.geometry);
+    }
+    if (spec.night) {
+      const material = backdropMaterial(TINT_FRAGMENT, {}, true);
+      material.name = 'night-sky';
+      const night = backdropMesh(nightSkyGeometry(spec.night), material, 10.5);
+      this.root.add(night);
+      this.geometries.push(night.geometry);
+      this.materials.push(material);
     }
     this.geometries.push(dome.geometry, seaGeometry, islands.geometry, clouds.geometry);
     this.materials.push(skyMaterial, tintMaterial, seaMaterial);

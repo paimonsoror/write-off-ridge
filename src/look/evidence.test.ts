@@ -19,3 +19,12 @@ test('steps back from a car standing on its nose, so the headline can be read', 
   assert.ok(upright.radius > flat.radius * 1.2, `${upright.radius} m for ${flat.radius} m`);
   assert.ok(upright.radius < flat.radius * 1.9);
 });
+
+test('stands close to a truck that has lost its trailer', () => {
+  const pose = { rotation: { x: 0, y: 0, z: 0, w: 1 } };
+  const standOff = (isHitched: boolean): number => {
+    const truck = { ...pose, position: { x: 0, y: 2, z: 0 }, trailer: { ...pose, position: { x: 0, y: 2.5, z: isHitched ? 9 : 90 }, isHitched } } as VehicleState;
+    return frameWreck(new THREE.Group(), { config: { modelId: 'semi' } } as RunSummary, truck, truck).radius;
+  };
+  assert.ok(standOff(false) < standOff(true) * 0.7, `${standOff(false)} m, and ${standOff(true)} m with it`);
+});

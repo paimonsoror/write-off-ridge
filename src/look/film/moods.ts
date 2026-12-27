@@ -20,7 +20,13 @@ export interface Mood {
   cirrus: number;
   /** How plainly the far headlands show, 0..1. */
   hills: number;
+  /** Storm clouds instead of fair ones: low, dark underneath, and moving. */
+  isStormy?: boolean;
   sea: { deep: number; shallow: number; glitter: number };
+  /** How light the cliff's own stone is. */
+  stone?: number;
+  /** How bright the sun itself is in the sky: 1 unless something hides it. */
+  disc?: number;
   /** What a mirror sees below the horizon. */
   floor: Tint;
   exposure: number;
@@ -57,19 +63,23 @@ const COAST_FILM: Mood = {
 
 const COLD_FILM: Mood = {
   ...COAST_FILM,
-  sun: [0.8, 0.44, 0.24],
-  sunlight: [0xffd3b6, 5.8],
-  fill: { above: [0xa4bdf6, 2.3], sunward: [0xffdcd2, 1.5], away: [0xaebcf0, 1.4], ground: [0xc8d0f0, 1.2], cliff: [0xb4bce2, 0.5] },
-  haze: { toSun: [0xffc9ae, 1.25], away: [0xecc8d6, 1.0], density: 1 / 1150, thins: 110 },
+  // A low sun, white by the time it lands on snow, and shade as blue as the sky it comes from.
+  sun: [0.8, 0.5, 0.24],
+  sunlight: [0xffe6ca, 7.2],
+  fill: { above: [0x8cb6ff, 1.9], sunward: [0xffe6d6, 1.4], away: [0x94b4fa, 1.3], ground: [0xc4d6f6, 1.1], cliff: [0xb4bce2, 0.4] },
+  haze: { toSun: [0xffbc8c, 1.3], away: [0xffd0b4, 1.05], density: 1 / 2900, thins: 110 },
   sky: {
-    zenith: [0x3f6cc4, 0.95], middle: [0x9db4ee, 1.05], low: [0xffd0c4, 1.15], glow: [0xffa878, 1.6],
-    cloudLit: [0xffdcc6, 1.5], cloudShade: [0x8790c6, 0.85], land: [0x6c7cae, 0.7], landLit: [0xd8d2e6, 0.85],
+    zenith: [0x2a5fd0, 0.95], middle: [0x86a8f2, 1.05], low: [0xffbe98, 1.25], glow: [0xffa062, 1.8],
+    cloudLit: [0xffe4cc, 1.75], cloudShade: [0x8a98e0, 0.9], land: [0x7f92d6, 0.85], landLit: [0xfff0e4, 1.1],
   },
   // The valley is full of cloud.
-  sea: { deep: 0xc4c4ec, shallow: 0xffeee6, glitter: 0.12 },
-  floor: [0xc9d2ee, 0.9],
-  exposure: 0.68,
-  saturation: 1.05,
+  sea: { deep: 0xa4b8f0, shallow: 0xfff2ea, glitter: 0.12 },
+  // Dark rock makes the snow on it white.
+  stone: 0.6,
+  floor: [0xc9d8f4, 0.9],
+  exposure: 0.77,
+  gain: [1.04, 1.035, 1.035],
+  saturation: 1.12,
 };
 
 const COAST_HAZE = 0xc3e0f0;
@@ -108,6 +118,12 @@ const COLD_TABLE: Mood = {
   sea: { deep: 0xb9c4ea, shallow: 0xf6f2f6, glitter: 0 },
 };
 
+export interface CloudSpec {
+  lit: number;
+  shade: number;
+  low?: number;
+}
+
 /** What a course says about its own light. */
 export interface CourseLight {
   toSun: THREE.Vector3;
@@ -120,8 +136,12 @@ export interface CourseLight {
   zenith: THREE.Color;
   middle: THREE.Color;
   haze: THREE.Color;
+  /** What the course says about its clouds, if it says anything. */
+  clouds: CloudSpec | undefined;
   /** Metres to where the course's own fog closes. */
   sight: number;
+  /** The course draws a moon, and its light comes from there. */
+  hasMoon: boolean;
 }
 
 const COAST_POWER = 3.9;
@@ -135,7 +155,8 @@ const lightness = ({ r, g, b }: THREE.Color): number => 0.2126 * r + 0.7152 * g 
  * A mood for a course nobody has painted one for: the coast's, moved to that course's own sun, sky,
  * haze, dark and fog. Nothing here may count on a bright sun. Some courses have none.
  */
-function moodFrom(base: Mood, { toSun, sunColor, sunPower, above, below, fillPower, zenith, middle, haze, sight }: CourseLight): Mood {
+function moodFrom(base: Mood, { toSun, sunColor, sunPower, above, below, fillPower, zenith, middle, haze, clouds, sight, hasMoon }: CourseLight): Mood {
+  const isStormy = (clouds?.low ?? 0) > 0;
   const share = Math.min(1.2, sunPower / COAST_POWER);
   // Under cloud there is little sun and much sky. The picture is exposed for what there is.
   const dull = clamp(1 - share, 0, 1);
@@ -149,7 +170,9 @@ function moodFrom(base: Mood, { toSun, sunColor, sunPower, above, below, fillPow
   const own = (tint: Tint, color: THREE.Color, amount: number, power = 1): Tint => [blend(tint[0], color, amount), tint[1] * power];
   return {
     ...base,
-    sun: [toSun.x, Math.max(0.22, toSun.y * 0.72), toSun.z],
+    // A lower sun throws longer shadows. A moon can be seen, so its light has to come from where it is.
+    sun: hasMoon ? [toSun.x, toSun.y, toSun.z] : [toSun.x, Math.max(0.22, toSun.y * 0.72), toSun.z],
+    disc: hasMoon ? 0 : 1 - fog,
     sunlight: [new THREE.Color(base.sunlight[0]).lerp(sunColor, 0.6).getHex(), base.sunlight[1] * share],
     fill: {
       above: own(base.fill.above, above, 0.7, fill),
@@ -170,18 +193,20 @@ function moodFrom(base: Mood, { toSun, sunColor, sunPower, above, below, fillPow
       middle: [middle.clone().lerp(haze, 0.95 * fog).getHex(), 1],
       low: [haze.getHex(), 1],
       glow: [base.sky.glow[0], base.sky.glow[1] * share * share * day * (1 - 0.8 * fog)],
-      cloudLit: own(base.sky.cloudLit, haze, Math.min(1, 0.3 + 0.5 * dull + fog), 0.5 + 0.5 * share),
-      cloudShade: own(base.sky.cloudShade, grey, Math.min(1, 0.4 + fog)),
+      cloudLit: isStormy ? [clouds!.lit, 1.25] : own(base.sky.cloudLit, haze, Math.min(1, 0.3 + 0.5 * dull + fog), 0.5 + 0.5 * share),
+      cloudShade: isStormy ? [clouds!.shade, 0.9] : own(base.sky.cloudShade, grey, Math.min(1, 0.4 + fog)),
       land: own(base.sky.land, haze, Math.min(1, 0.2 + fog)),
       landLit: own(base.sky.landLit, haze, Math.min(1, 0.2 + fog)),
     },
     clouds: (base.clouds + dull * 0.5) * (1 - fog),
     cirrus: (base.cirrus + dull) * (1 - fog),
     hills: 1 - fog,
+    isStormy,
     sea: { deep: blend(base.sea.deep, grey, 0.2 + 0.4 * dull), shallow: blend(base.sea.shallow, grey, 0.2 + 0.4 * dull), glitter: base.sea.glitter * share * share },
     floor: own(base.floor, below, 0.3),
     // Eyes get used to the dark, but not so well that it stops being dark.
-    exposure: base.exposure * (1 + 0.45 * dull * day + 1.1 * (1 - day)),
+    // By moonlight least of all: there, lamps and lightning are to be the bright things.
+    exposure: base.exposure * (1 + 0.45 * dull * day + 1.1 * (1 - day)) * (hasMoon ? 0.6 : 1),
     saturation: lerp(base.saturation, 1, 0.5 * fog),
     glow: base.glow * (1 + 0.8 * (1 - day)),
   };

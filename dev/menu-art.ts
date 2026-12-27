@@ -111,6 +111,27 @@ const POSTERS: Record<string, Poster> = {
     camera: { from: [4.4, 1.2, -7], to: [0.1, 2.7, 9], fov: 43, roll: -4 },
     shadows: 70, hatch: 0.3,
   },
+  // Prom night, by river. The face it came out of looks on.
+  monsoon_gorge: {
+    anchor: 2110,
+    car: { model: 'stretch_limo', at: [-0.3, 2.5, 28], turn: [9, 212, -9], velocity: [0, 0, 24], droop: 0.12, lead: 0.6 },
+    camera: { from: [3.6, 2.7, 43], to: [-0.6, 2.8, 24], fov: 48, roll: 4 },
+    shadows: 70, loose: 4, hatch: 0.3,
+  },
+  // Three pairs of headlights. One of them is a car.
+  pea_soup_pass: {
+    anchor: 1916,
+    car: { model: 'family_suv', at: [1.7, 2.4, 8], turn: [-7, 168, 13], velocity: [0, 1, 20], droop: 0.1, lead: 0.6 },
+    camera: { from: [-0.6, 1.3, -24], to: [-2.2, 1.8, 6], fov: 18, roll: -3 },
+    shadows: 50, hatch: 0.3,
+  },
+  // Over the hole where the bridge was, going the way the wind is going.
+  gale_force: {
+    anchor: 1370,
+    car: { model: 'motorhome', at: [1.4, 4.5, 18], turn: [8, 62, -22], velocity: [4, 0, 20], droop: 0.14, lead: 0.6 },
+    camera: { from: [-3, 1, 33], to: [0.9, 3.9, 15], fov: 50, roll: 5 },
+    shadows: 70, loose: 6, hatch: 0.3,
+  },
   forty_cars: {
     car: { model: 'muscle_gt', at: [0.1, -5.4, 45], turn: [-16, 14, 16], velocity: [0, -4, 26], droop: 0.12, lead: 0.6 },
     camera: { from: [1.5, -10.6, 54.4], to: [0.1, -7.5, 41], fov: 64, roll: 5 },
@@ -231,7 +252,9 @@ function trim(from: HTMLCanvasElement, width: number, height: number, keep = 1, 
 
 const cut = ({ plan, width, height, keep, isTight }: Portrait): HTMLCanvasElement => trim(studio.shoot(plan, width * 2, height * 2, 'cars'), width, height, keep, plan.fit?.close !== undefined, isTight);
 
-const names = (set: string): string[] => (set === 'stages' ? Object.keys(POSTERS) : Object.keys(SETS[set]!()));
+/** A course only gets its poster once it is on the menu. */
+const isOpen = (id: string): boolean => POSTERS[id]!.anchor === undefined || COURSE_OF.has(id);
+const names = (set: string): string[] => (set === 'stages' ? Object.keys(POSTERS).filter(isOpen) : Object.keys(SETS[set]!()));
 const shoot = (set: string, name: string, scale = 1): HTMLCanvasElement => (set === 'stages' ? poster(name, scale) : cut(SETS[set]!()[name]!));
 
 Object.assign(window, {

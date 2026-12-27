@@ -3,24 +3,77 @@ import { AIR, SKY_MAP } from './film-glsl.ts';
 
 /** Sky, sea and particles of the painted-light looks. They read the uniforms the game's own shaders already have. */
 
+/** Clouds that move have a picture of their own, turned about the camera. uAdrift: how far, in whole turns, and whether there are any. */
+const MOVING_CLOUDS = /* glsl */ `
+uniform sampler2D uCloudMap;
+uniform vec2 uAdrift;
+vec3 behindClouds(vec3 color, vec3 d) {
+  if (uAdrift.y < 0.5) return color;
+  vec4 c = textureLod(uCloudMap, skyUv(d) + vec2(uAdrift.x, 0.0), 0.0);
+  return color * (1.0 - c.a) + c.rgb;
+}`;
+
+/** Seas on the moon: place and size on a disc of radius 1. */
+const SEAS = [[-0.3, 0.36, 0.34], [0.3, 0.42, 0.24], [0.14, -0.06, 0.3], [-0.44, -0.24, 0.2], [0.52, -0.24, 0.17], [-0.08, -0.6, 0.14]] as const;
+
+/** uMoon: its size, 0 where there is none. Measured in the plane of the picture: a disc in the sky would turn into an egg toward the edges of a wide lens. */
+const MOON = /* glsl */ `
+uniform sampler2D uGrain;
+uniform float uMoon;
+vec3 withMoon(vec3 color, vec3 d) {
+  vec3 m = mat3(viewMatrix) * uSunDir, v = mat3(viewMatrix) * d;
+  if (uMoon <= 0.0 || m.z > -0.05 || v.z > -0.02) return color;
+  vec2 q = (m.xy / m.z - v.xy / v.z) / uMoon;
+  vec2 up = normalize((mat3(viewMatrix) * vec3(0.0, 1.0, 0.0)).xy + vec2(0.0, 1e-4));
+  q = vec2(q.x * up.y - q.y * up.x, dot(q, up));
+  float r = length(q);
+  float beyond = max(0.0, r - 1.0);
+  color += vec3(0.62, 0.56, 0.78) * (0.5 * exp(-beyond * 3.2) + 0.16 * exp(-beyond * 0.75));
+  float soft = fwidth(r) + 0.004;
+  if (r > 1.0 + soft) return color;
+  vec2 torn = q + (texture2D(uGrain, q * 0.13 + 0.2).ra - 0.5) * 0.34;
+  float sea = 0.0;
+  ${SEAS.map(([x, y, r]) => `sea = max(sea, 1.0 - smoothstep(${(r * 0.55).toFixed(3)}, ${(r * 1.15).toFixed(3)}, length(torn - vec2(${x.toFixed(2)}, ${y.toFixed(2)}))));`).join('\n  ')}
+  vec3 face = mix(vec3(2.5, 2.36, 2.02), vec3(1.42, 1.38, 1.42), sea * 0.8) * (0.9 + 0.2 * texture2D(uGrain, q * 0.31).g);
+  face *= mix(0.74, 1.0, sqrt(max(0.0, 1.0 - r * r)));
+  return mix(face, color, smoothstep(1.0 - soft, 1.0 + soft, r));
+}`;
+
 export const SKY_FRAGMENT = /* glsl */ `
 uniform sampler2D uSkyMap;
+uniform float uDisc;
 ${SKY_MAP}
 ${AIR}
+${MOON}
+${MOVING_CLOUDS}
 varying vec3 vDirection;
 void main() {
   vec3 d = normalize(vDirection);
   vec3 color = textureLod(uSkyMap, skyUv(d), 0.0).rgb;
   float s = dot(d, uSunDir);
-  color += vec3(1.0, 0.86, 0.62) * (smoothstep(0.99955, 0.99975, s) * 26.0 + smoothstep(0.9965, 1.0, s) * 0.9);
+  color += uDisc * vec3(1.0, 0.86, 0.62) * (smoothstep(0.99955, 0.99975, s) * 26.0 + smoothstep(0.9965, 1.0, s) * 0.9);
+  color = behindClouds(withMoon(color, d), d);
   color = mix(color, airColor(d), smoothstep(0.0, -0.03, d.y));
   gl_FragColor = vec4(color, 1.0);
+}`;
+
+/** The game's own stars, a little brighter and behind the moving clouds. Around the moon there are none: this look draws its own, and it drowns them. */
+export const NIGHT_FRAGMENT = /* glsl */ `
+${SKY_MAP}
+${MOVING_CLOUDS}
+uniform vec3 uSunDir;
+varying vec3 vDirection;
+varying vec3 vTint;
+void main() {
+  vec3 d = normalize(vDirection);
+  if (dot(d, uSunDir) > 0.985) discard;
+  gl_FragColor = vec4(behindClouds(vTint * 1.6, d), 1.0);
 }`;
 
 export const seaFragment = (isCraft: boolean): string => /* glsl */ `
 uniform sampler2D uSkyMap;
 uniform sampler2D uGrain;
-uniform vec3 uSeaDeep, uSeaShallow, uSunColor;
+uniform vec3 uSeaDeep, uSeaShallow, uSunColor, uFillAbove;
 uniform float uGlitter;
 uniform float time;
 ${SKY_MAP}
@@ -52,6 +105,20 @@ void main() {
   vec2 far = mat2(0.8, 0.6, -0.6, 0.8) * vWorld.xz;
   float spark = texture2D(uGrain, far * vec2(0.0031, 0.0113) + time * 0.004).r * 0.55 + texture2D(uGrain, far.yx * vec2(0.0171, 0.0067) - time * 0.006).r * 0.6;
   color += uSunColor * uGlitter * (broad * 0.05 + smoothstep(0.62, 0.8, spark) * broad * 0.6);
+  #ifdef CAPS
+    // Breaking crests, one to a cell at most: each rises, runs a little way downwind and leaves a torn streak.
+    vec2 p = vec2(vWorld.x + time * 4.0, vWorld.z) / vec2(26.0, 11.0);
+    vec2 cell = mod(floor(p), 1024.0);
+    float c0 = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453), c1 = fract(c0 * 57.31);
+    float age = fract(time * (0.16 + 0.1 * c1) + c0);
+    vec2 q = (fract(p) - vec2(0.3 + 0.4 * c1, 0.35 + 0.3 * c0)) / vec2(0.34, 0.15);
+    q.y += q.x * q.x * 0.5;
+    float torn = texture2D(uGrain, vWorld.xz * vec2(0.05, 0.13)).r;
+    float crest = (1.0 - smoothstep(0.45, 1.0, length(q) + (torn - 0.5) * 1.1)) * smoothstep(0.0, 0.15, age) * (1.0 - smoothstep(0.3, 0.75, age)) * step(1.0 - CAPS, fract(c1 * 13.7));
+    // Far out they run together into a paler sea.
+    crest = mix(crest, CAPS * 0.3 * smoothstep(0.45, 0.8, a.r), smoothstep(250.0, 1300.0, range));
+    color = mix(color, (uSunColor * 0.5 + uFillAbove) * 0.29, crest);
+  #endif
   gl_FragColor = vec4(mix(color, airColor(v), min(0.97, 1.0 - exp(-range / 11000.0))), 1.0);
 }`;
 

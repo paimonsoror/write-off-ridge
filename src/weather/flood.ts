@@ -115,7 +115,11 @@ const FRAGMENT = /* glsl */ `
     color = mix(color, foam * (0.72 + 0.4 * sun), froth * 0.92);
     color = mix(color, fogColor, smoothstep(fogRange.x, fogRange.y, range));
     float ragged = isJet ? smoothstep(0.0, 0.3, 1.0 - abs(vRoad.y) + (b - 0.5) * 0.7) : 1.0;
-    gl_FragColor = vec4(color, vFill * ragged * (isJet ? 0.94 : 0.96));
+    // The road goes underneath the jet, and whoever drives through it must still see the road.
+    float near = isJet ? smoothstep(4.0, 16.0, range) : 1.0;
+    // A look that outlines things would still outline what is too thin to see.
+    if (near < 0.15) discard;
+    gl_FragColor = vec4(color, vFill * ragged * near * (isJet ? 0.94 : 0.96));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }

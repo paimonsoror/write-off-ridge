@@ -128,7 +128,7 @@ function planRainbowsEnd(seed: number): CoursePlan {
   plan.gap(LEAP, 18, 3.4, 2, { landingGrade: 0.14, holdM: 50, easeM: 75 });
   const [end, left] = FOOT;
   plan.props.push({ kind: 'pot', s: end + 22, lateral: left, yaw: 0.4 });
-  for (const [ahead, across, count] of [[17, -1.7, 4], [18.4, 1.5, 5], [21, -2.6, 6], [22.8, 2.5, 5], [24.6, -1.2, 4], [25, 0.9, 5]] as const) plan.coins(end + ahead, left + across, count);
+  for (const [ahead, across, count] of [[16, -1.9, 5], [17.4, 1.7, 7], [20.5, -2.9, 8], [22.8, 2.9, 9], [25.6, -1.4, 6], [26, 1.3, 8]] as const) plan.coins(end + ahead, left + across, count);
 
   plan.water(2464, 4.8, 12, 3, 0.07);
   plan.duck(2463, 5.4);

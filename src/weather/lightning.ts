@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createRng } from '../track/rng.ts';
 import type { Rng } from '../track/rng.ts';
 import { TINT_FRAGMENT, backdropMaterial, backdropMesh } from '../track/sky.ts';
+import { flashAt } from './flash.ts';
 
 const BOLTS = 5;
 const HOLD_S = 0.42;
@@ -21,6 +22,8 @@ export class Lightning {
   private readonly strikes = new Float64Array(STRIKES * 3);
   private readonly periodS: number;
   private last = -1;
+  /** The latest one was kept back. */
+  private isSilent = false;
 
   constructor(seed: number, every: number) {
     const rng = createRng(seed + 1500);
@@ -43,8 +46,11 @@ export class Lightning {
     this.mesh.visible = false;
   }
 
-  /** The sky so many seconds into the run. `isLive`: this is really happening, so there will be thunder. */
-  show(seconds: number, isLive: boolean): void {
+  /**
+   * The sky so many seconds into the run. `isLive`: this is really happening, so there will be thunder.
+   * `isHushed` says whether a strike that long ago has to be left out.
+   */
+  show(seconds: number, isLive: boolean, isHushed?: (age: number) => boolean): void {
     const { strikes } = this;
     const t = seconds % this.periodS;
     let i = this.last >= 0 && strikes[this.last * 3]! <= t ? this.last : -1;
@@ -52,10 +58,11 @@ export class Lightning {
     const isNew = i !== this.last;
     this.last = i;
     const age = i < 0 ? Infinity : t - strikes[i * 3]!;
-    // Two beats: a crack and its echo.
-    this.flash = Math.max(beat(age, 0.12), 0.8 * beat(age - 0.17, 0.26));
-    this.mesh.visible = age < HOLD_S && this.flash > 0.12;
-    if (i < 0 || !isNew) return;
+    // Asked once a strike: an answer that changed halfway would flicker.
+    if (isNew) this.isSilent = isHushed?.(age) ?? false;
+    this.flash = this.isSilent ? 0 : flashAt(age);
+    this.mesh.visible = age < HOLD_S && !this.isSilent;
+    if (i < 0 || !isNew || this.isSilent) return;
     const bolt = strikes[i * 3 + 1]!;
     this.mesh.geometry.setDrawRange(this.bolts[bolt]!, this.bolts[bolt + 1]! - this.bolts[bolt]!);
     if (isLive) this.onStrike?.(strikes[i * 3 + 2]!);
@@ -66,8 +73,6 @@ export class Lightning {
     (this.mesh.material as THREE.Material).dispose();
   }
 }
-
-const beat = (age: number, length: number): number => (age < 0 ? 0 : Math.max(0, 1 - age / length));
 
 /** A crooked line down the sky from `top` to `bottom` elevation, tapering, with a fork or two. */
 function addBolt(out: number[], rng: Rng, azimuth: number, top: number, bottom: number, width: number): void {

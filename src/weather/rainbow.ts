@@ -12,6 +12,7 @@ const VERTEX = /* glsl */ `
   uniform vec3 foot;
   uniform vec3 across;
   uniform vec3 along;
+  uniform float slope;
   varying float vBand;
   varying float vRise;
   varying vec3 vWorld;
@@ -25,7 +26,8 @@ const VERTEX = /* glsl */ `
     float a = position.x;
     // The sheets part only near the ground, where you go through them.
     float part = mix(0.06, 1.0, 1.0 - smoothstep(4.0, 34.0, sin(a) * r)) * step(cos(a), 0.0);
-    vWorld = middle + across * cos(a) * r + vec3(0.0, sin(a) * r, 0.0) + along * position.z * part;
+    // Each sheet stands on its own bit of the hill.
+    vWorld = middle + across * cos(a) * r + vec3(0.0, sin(a) * r + position.z * part * slope, 0.0) + along * position.z * part;
     vBand = position.y;
     vRise = sin(a) * r;
     vSize = radius;
@@ -93,6 +95,7 @@ export function buildRainbow({ spec, line, flank }: Course, at: NonNullable<Cour
     uniforms: {
       foot: { value: new THREE.Vector3(foot.x, foot.y, foot.z) },
       along: { value: new THREE.Vector3(f.tangent.x / flat, 0, f.tangent.z / flat) },
+      slope: { value: f.tangent.y / flat },
       across: { value: new THREE.Vector3(-f.tangent.z / flat, 0, f.tangent.x / flat) },
       fogColor: { value: new THREE.Color(spec.sky.haze) },
       sea: { value: flank.sea },

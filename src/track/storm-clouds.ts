@@ -67,8 +67,11 @@ export function stormCloudGeometry(haze: THREE.Color, { clouds }: SkySpec, sun: 
     }
     heaps.sort((a, b) => b[3] - a[3]);
     for (const [x, up, wide, tall] of heaps) heap(azimuth + x, up, wide, tall, base, height, away);
-    // Rags torn off underneath.
-    for (let i = 0; i < 3; i++) heap(azimuth + half * rng.range(-0.8, 0.8), base - height * rng.range(0.04, 0.2), half * rng.range(0.12, 0.26), height * 0.07, -1, height, away);
+    // Rags torn off underneath, all of them in the dark.
+    for (let i = 0; i < 3; i++) {
+      const [tall, up] = [height * 0.09, base - height * rng.range(0.04, 0.16)];
+      heap(azimuth + half * rng.range(-0.7, 0.7), up, half * rng.range(0.14, 0.3), tall, up - tall, 9, away);
+    }
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));

@@ -4,6 +4,8 @@ import type { Centerline } from './centerline.ts';
 
 /** A suspension bridge along an open stretch of road. Distances along the course; colours are sRGB hex. */
 export interface BridgeSpec {
+  /** A bus stop on the far side, with people at it. */
+  queueAt?: number;
   /** Where the crew stand: giants in the sea, one leg on either side of the road, holding the cables up. */
   readonly towers: readonly number[];
   /** Where a rope has let go: distance, and 1 for the right side or -1 for the left. */

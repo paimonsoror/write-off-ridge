@@ -39,7 +39,8 @@ const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
       float white = snowy(diffuseColor.rgb);
       float blades = mix(0.5, turf.b, 1.0 - smoothstep(20.0, 110.0, vViewPosition.z));
       diffuseColor.rgb = mix(soil * vec3(0.5, 0.56, 0.52), soil * vec3(1.32, 1.24, 1.0), blades * 0.75 + drift * 0.3) * (0.82 + 0.36 * turf.r);
-      diffuseColor.rgb = mix(diffuseColor.rgb, SNOW * (0.93 + 0.1 * turf.r), white);`,
+      diffuseColor.rgb = mix(diffuseColor.rgb, SNOW * (0.93 + 0.1 * turf.r), white);
+      filmSparkle = white;`,
     shape: 'normal = normalize(normal + (1.0 - 0.75 * white) * (viewMatrix * vec4((turf.b - 0.5) * 0.5, 0.0, (turf.r - 0.5) * 0.5, 0.0)).xyz * (1.0 - smoothstep(10.0, 70.0, vViewPosition.z)));',
   },
   cliff: {
@@ -53,7 +54,7 @@ const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
       // The drawn bands are far apart in tone. Real beds are cousins.
       stone = mix(stone, stone / max(dot(stone, LUMA), 0.02) * 0.3, 0.5);
       stone *= mix(vec3(0.86, 0.92, 1.04), vec3(1.1, 1.0, 0.9), drift);
-      diffuseColor.rgb = stone * (0.42 + 0.72 * bed.b + 0.34 * (chip.b - 0.4)) * mix(0.62, 1.0, bed.a) * (0.72 + 0.56 * drift);
+      diffuseColor.rgb = stone * (0.42 + 0.72 * bed.b + 0.34 * (chip.b - 0.4)) * mix(0.62, 1.0, bed.a) * (0.72 + 0.56 * drift) * uStone;
       filmShade = mix(0.5, 1.0, bed.a) * (0.5 + 0.75 * bed.b);
       // Snow lies over the ledges and fills whatever is under it.
       diffuseColor.rgb = mix(diffuseColor.rgb, SNOW * (0.94 + 0.1 * drift), white);
@@ -146,11 +147,14 @@ const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
     shape: '',
   },
   // Painted ground that brings its own wet or frosty shine.
-  lane: { color: '#ifdef USE_MAP\n  diffuseColor *= texture2D(map, vMapUv);\n#endif', shape: '' },
+  lane: { color: '#ifdef USE_MAP\n  diffuseColor *= texture2D(map, vMapUv);\n#endif\nfilmSparkle = snowy(diffuseColor.rgb);', shape: '' },
   plain: {
     color: /* glsl */ `
       #ifdef USE_MAP
         diffuseColor *= texture2D(map, vMapUv);
+      #else
+        // Blue paint under a warm sun multiplies out to grey. An eye would still call it blue.
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.6, 1.12, 1.75), smoothstep(0.35, 0.8, (diffuseColor.b - diffuseColor.r) / max(diffuseColor.b, 0.01)) * (1.0 - smoothstep(0.25, 0.6, diffuseColor.b)));
       #endif
       {
         float high = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
@@ -158,12 +162,16 @@ const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
         // Grey things are metal or stone and take a sheen; painted ones a little gloss.
         filmGloss = vec2(0.35 + 0.65 * (1.0 - smoothstep(0.05, 0.25, (high - low) / max(high, 0.01))), 0.42);
         filmGloss.x *= step(snowy(diffuseColor.rgb), 0.5);
+        #ifdef DOUBLE_SIDED
+          // Thin enough to be seen from behind: cloth and feathers.
+          filmGloss.x = 0.0;
+        #endif
       }`,
     shape: '',
   },
 };
 
-const DECLARE = 'vec2 filmGloss = vec2(0.0, 0.5);\nfloat filmShade = 1.0;\n';
+const DECLARE = 'vec2 filmGloss = vec2(0.0, 0.5);\nfloat filmShade = 1.0;\nfloat filmSparkle = 0.0;\n';
 
 const CHEAP_MATERIAL = /* glsl */ `
 PhysicalMaterial material;
@@ -240,6 +248,11 @@ PhysicalMaterial material;`);
 
 /** Everything a lit material needs to join this look, on top of whatever it already does to its shader. */
 export function filmShader(shader: Shader, role: Role, uniforms: Record<string, THREE.IUniform>, kind: FilmKind): void {
+  if (!shader.fragmentShader.includes('#include <shadowmap_pars_fragment>')) {
+    // Lamps and lightning need no light. They only have to outshine paper in the sun.
+    shader.fragmentShader = `#define FILM_LOOK\n${shader.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight *= 1.6;\n#include <opaque_fragment>')}`;
+    return;
+  }
   const isCraft = kind === 'tabletop';
   Object.assign(shader.uniforms, uniforms);
   const isLambert = shader.fragmentShader.includes('#define LAMBERT');
@@ -260,6 +273,8 @@ export function filmShader(shader: Shader, role: Role, uniforms: Record<string, 
   if (role === 'leaf' && !isCraft) shader.fragmentShader = `#define FILM_LEAF\nvarying vec3 vCorner;\nflat varying float vLeaf;\n${shader.fragmentShader}`;
   if (role === 'bush' || role === 'crown') shader.fragmentShader = `#define FILM_BUSH\n${role === 'crown' ? '#define FILM_CROWN\n' : ''}${shader.fragmentShader}`;
   if (role === 'road' || role === 'lane' || role === 'marks') shader.fragmentShader = `#define FILM_ROAD\n${shader.fragmentShader}`;
+  if (role === 'ground' || role === 'lane') shader.fragmentShader = `#define FILM_SPARKLE\n${shader.fragmentShader}`;
+  if (role === 'leaf' || role === 'cliff' || role === 'flank' || role === 'bush' || role === 'crown') shader.fragmentShader = `#define FILM_UPRIGHT\n${shader.fragmentShader}`;
   if (role === 'cloth') shader.fragmentShader = `#define FILM_CLOTH\n${shader.fragmentShader}`;
 }
 
@@ -270,17 +285,17 @@ export function roleOf(material: THREE.Material, mesh: THREE.Mesh): Role {
     if (mesh.name === 'ride-rider') return 'cloth';
     return material.transparent ? 'glass' : 'body';
   }
-  const { map, side, transparent, name } = material as THREE.MeshLambertMaterial;
+  const { map, transparent, name } = material as THREE.MeshLambertMaterial;
   const known = NAMED[name];
   if (known) return known;
   if (transparent) return 'plain';
   if (name === 'road') return map && isPale(map) ? 'lane' : 'road';
   const image = map?.image as { width: number; height: number } | undefined;
   if (image) return image.width === 1024 && image.height === 2048 && !isPale(map!) ? 'road' : 'plain';
-  return side === THREE.DoubleSide ? 'leaf' : 'plain';
+  return 'plain';
 }
 
-/** Names the track gives its materials. Anything else is judged by its colours. */
+/** Names the track gives its materials. Only these get grain, veins or bark: anything else is paint, metal or cloth. */
 const NAMED: Partial<Record<string, Role>> = { ground: 'ground', plain: 'ground', cliff: 'cliff', mountain: 'flank', leaf: 'leaf', plant: 'bush', crown: 'crown', 'ploughed-lane': 'lane', 'road-paint': 'marks' };
 
 /** Snow on the road? */

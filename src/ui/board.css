@@ -54,8 +54,8 @@
     gap: 0 1em;
     min-height: 0;
   }
-  /* Three on their own would be cut to tall strips. */
-  .runs .posters:only-child:has(> :nth-child(3)) {
+  /* Two or three on their own would be huge, or cut to tall strips. */
+  .runs .posters:only-child {
     grid-template-rows: minmax(0, 31em) auto;
     align-content: start;
   }

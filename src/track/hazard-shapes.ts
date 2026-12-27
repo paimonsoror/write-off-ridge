@@ -235,7 +235,8 @@ function snowmanHull(): Float32Array {
 /** A bath toy the size of a dog: an egg and a ball, as [middle, half size]. The beak points up the course. */
 export const DUCK = { halfHeight: 0.62, body: [[0, 0.4, -0.06], [0.44, 0.4, 0.6]], head: [[0, 0.92, 0.2], 0.31] } as const;
 export const COIN_RADIUS = 0.42;
-export const POT = { halfHeight: 0.72, radius: 1.02 } as const;
+/** `size` is how many times larger it is than the measures below: too big to miss. */
+export const POT = { halfHeight: 0.72, radius: 1.02, size: 2.2 } as const;
 /** Side of the cauldron, [radius, height] from the middle, bottom to top. */
 export const POT_SIDE = [[0.55, -0.72], [0.9, -0.42], [1.02, -0.02], [0.92, 0.36], [0.8, 0.5], [0.96, 0.62]] as const;
 
@@ -268,7 +269,7 @@ function duckHull(): Float32Array {
 function potHull(): Float32Array {
   const points: number[] = [];
   for (const [r, y] of POT_SIDE) for (let i = 0; i < 12; i++) points.push(Math.cos(i * 0.5236) * r, y, Math.sin(i * 0.5236) * r);
-  return new Float32Array(points);
+  return new Float32Array(points.map((v) => v * POT.size));
 }
 
 export const PROP_SHAPES: Readonly<Record<PropPlan['kind'], PropShape>> = {
@@ -292,7 +293,7 @@ export const PROP_SHAPES: Readonly<Record<PropPlan['kind'], PropShape>> = {
   },
   duck: { shape: { type: 'hull', points: duckHull() }, massKg: 7, standHeight: DUCK.halfHeight },
   coin: { shape: { type: 'cylinder', halfHeight: COIN_THICK / 2, radius: COIN_RADIUS }, massKg: 3, standHeight: COIN_THICK / 2 },
-  pot: { shape: { type: 'hull', points: potHull() }, massKg: 170, standHeight: POT.halfHeight },
+  pot: { shape: { type: 'hull', points: potHull() }, massKg: 300, standHeight: POT.halfHeight * POT.size },
   sheep: { shape: { type: 'hull', points: sheepHull() }, massKg: 15, standHeight: SHEEP.halfHeight },
   trampoline: { shape: { type: 'hull', points: new Float32Array(trampolinePoints()) }, massKg: TRAMPOLINE.massKg, standHeight: TRAMPOLINE.radius },
   toilet: { shape: { type: 'box', halfExtents: { x: TOILET.halfWidth, y: TOILET.halfHeight, z: TOILET.halfLength } }, massKg: TOILET.massKg, standHeight: TOILET.halfHeight },

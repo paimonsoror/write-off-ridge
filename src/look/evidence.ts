@@ -121,12 +121,42 @@ function* moments({ recorder, jump }: Darkroom, summary: RunSummary): Generator<
   yield { at: 0.3, kind: 'start', apart: 0.3 };
 }
 
-const lengthOf = ({ config: { modelId } }: RunSummary): number => (isRide(modelId) ? 2.4 : reachOf(specOf(modelId)).length);
+/** Is there a trailer to show? It counts until it has gone its own way. */
+function hasTrailer({ config: { modelId } }: RunSummary, { position, trailer }: VehicleState): boolean {
+  if (!trailer) return false;
+  const apart = Math.hypot(trailer.position.x - position.x, trailer.position.y - position.y, trailer.position.z - position.z);
+  return trailer.isHitched || apart < reachOf(specOf(modelId)).length * 0.7;
+}
 
-/** The box around the machine, with room for luggage. */
-function machine({ config: { modelId } }: RunSummary, vehicle: VehicleState): number[] {
-  const { x, y, z } = specOf(modelId).halfExtents;
-  return boxSides(vehicle, isRide(modelId) ? { x: x + 0.1, y: y + 0.3, z } : { x, y, z });
+/** Metres from end to end. */
+function lengthOf(summary: RunSummary, vehicle: VehicleState): number {
+  const { modelId } = summary.config;
+  if (isRide(modelId)) return 2.4;
+  return hasTrailer(summary, vehicle) ? reachOf(specOf(modelId)).length : specOf(modelId).halfExtents.z * 2;
+}
+
+/** The box around the machine, with room for luggage, and another around its trailer. */
+function machine(summary: RunSummary, vehicle: VehicleState): number[] {
+  const { modelId } = summary.config;
+  const { halfExtents, trailer } = specOf(modelId);
+  const { x, y, z } = halfExtents;
+  const box = boxSides(vehicle, isRide(modelId) ? { x: x + 0.1, y: y + 0.3, z } : halfExtents);
+  return hasTrailer(summary, vehicle) ? [...box, ...boxSides(vehicle.trailer!, trailer!.halfExtents)] : box;
+}
+
+/** How much of the picture some boxes fill, across or from top to bottom, whichever is more. 1 is enough. */
+function filled(at: THREE.Vector3, view: Viewpoint, box: readonly number[], wide: number, tall: number): number {
+  const lens = lensAt(at, view);
+  const ahead = at.clone().sub(lens).normalize();
+  const right = new THREE.Vector3(-ahead.z, 0, ahead.x).normalize();
+  const above = new THREE.Vector3().crossVectors(right, ahead);
+  const span = new THREE.Box2();
+  const corner = new THREE.Vector3();
+  for (let i = 0; i < box.length; i += 3) {
+    const away = corner.fromArray(box, i).sub(lens).dot(ahead);
+    span.expandByPoint(new THREE.Vector2(corner.dot(right), corner.dot(above)).divideScalar(Math.max(0.5, away)));
+  }
+  return Math.max((span.max.x - span.min.x) / wide / 0.42, (span.max.y - span.min.y) / tall / 0.62);
 }
 
 /**
@@ -140,7 +170,9 @@ export function takeEvidence(darkroom: Darkroom, summary: RunSummary): Evidence[
   const camera = new THREE.PerspectiveCamera(38, width / height, 0.25, 4000);
   const car = new THREE.Vector3();
   const facing = new THREE.Vector3();
-  const length = lengthOf(summary);
+  // The size of the finished picture, as seen from a metre away.
+  const tall = 2 * Math.tan((camera.fov / 2) * THREE.MathUtils.DEG2RAD) * Math.min(1, (camera.aspect * HEIGHT) / WIDTH);
+  const wide = (tall * WIDTH) / HEIGHT;
   let lastSide = -1;
 
   /** Where to stand for this one, or null if it can't be seen from anywhere. `isOfRider`: of somebody who has come off. */
@@ -148,15 +180,27 @@ export function takeEvidence(darkroom: Darkroom, summary: RunSummary): Evidence[
     facing.copy(vehicle.linearVelocity as THREE.Vector3).setY(0);
     if (facing.lengthSq() < 1) facing.set(0, 0, -1).applyQuaternion(vehicle.rotation as THREE.Quaternion);
     const ahead = Math.atan2(facing.x, facing.z);
+    const length = lengthOf(summary, vehicle);
+    const box = isOfRider ? boxSides(vehicle.rider!.parts[TORSO]!, { x: 0.3, y: 0.85, z: 0.3 }) : machine(summary, vehicle);
     const reach = facing.set(0, 0, isOfRider ? 0.4 : length * 0.4).applyQuaternion(vehicle.rotation as THREE.Quaternion);
     for (const { farther, higher } of STEPS_BACK) {
       const [radius, up] = [setup.radius * length * farther, setup.height + higher];
-      const near = surroundings(darkroom.scenery, car, Math.hypot(radius, up) + 1);
+      const places = SIDES.map((side) => {
+        const place = { angle: ahead + side, radius, height: up };
+        while (place.radius < radius * 2 && filled(car, place, box, wide, tall) > 1.35) place.radius *= 1.08;
+        return place;
+      });
+      const near = surroundings(darkroom.scenery, car, Math.hypot(Math.max(...places.map((place) => place.radius)), up) + 1);
       // The machine can hide its rider like anything else.
       if (isOfRider) near.push(...machine(summary, vehicle));
       const target = { at: car, reach, under: airUnder(near, car) };
-      const places = SIDES.map((side) => ({ angle: ahead + side, radius, height: up }));
       const best = clearest(near, target, places, (side) => (side === lastSide ? -3 : 0) - side * 0.2, [0], darkroom.toSun ?? SUN_DIRECTION);
+      // Closer, until there is enough of it in the picture.
+      for (let n = 0; n < 12 && filled(car, best, box, wide, tall) < 1; n++) {
+        const closer = { ...best, radius: best.radius * 0.92, height: best.height * 0.92 };
+        if (shown(near, target, closer) < best.seen) break;
+        Object.assign(best, closer);
+      }
       // Off the ground a little, and then make sure that nothing has come in between.
       best.height += 0.45 - clearance(near, lensAt(car, best), new THREE.Vector3(0, -1, 0), 0.45);
       if (shown(near, target, best) < ENOUGH) continue;
@@ -216,7 +260,7 @@ export function takeEvidence(darkroom: Darkroom, summary: RunSummary): Evidence[
 /** How the orbit camera should look at what is left. `subject`: the car, or the rider once thrown. */
 export function frameWreck(scenery: THREE.Object3D, summary: RunSummary, subject: VehicleState, vehicle: VehicleState, toSun: Vec3 = SUN_DIRECTION): View & { behind: number } {
   const isThrown = vehicle.rider?.isThrown ?? false;
-  const length = lengthOf(summary);
+  const length = lengthOf(summary, vehicle);
   const radius = isThrown ? 4.4 : Math.max(5.4, length * 1.35);
   // Of somebody lying in the grass, the face is what there is to see.
   const { position, rotation } = isThrown ? vehicle.rider!.parts[HEAD]! : vehicle;

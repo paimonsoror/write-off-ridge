@@ -87,8 +87,9 @@ function planMonsoonGorge(seed: number): CoursePlan {
 
   // -------------------------------------------------------------- The Washouts
   // What is left of the road, with a river in each hole.
-  plan.ramp(1408, -4.7, 3.2, 6.5);
-  plan.ramp(1408, 4.7, 3.2, 9.5);
+  plan.ramp(1408, -5.35, 2.5, 6.5);
+  plan.ramp(1408, 0, 2.6, 8);
+  plan.ramp(1408, 5.35, 2.5, 9.5);
   plan.gap(1408, 11, 2.8, 1);
   plan.water(1470, 4.8, 12, 3, 0.1);
   plan.duck(1471, 5.2);
@@ -99,8 +100,9 @@ function planMonsoonGorge(seed: number): CoursePlan {
   plan.gap(1536, 14, 3, 1.2);
   plan.water(1602, -4.6, 13, 3.2, 0.11);
 
-  plan.ramp(1660, 4.8, 3, 7);
-  plan.ramp(1660, -4.4, 3.4, 10.5);
+  plan.ramp(1660, 5.35, 2.5, 7);
+  plan.ramp(1660, 0, 2.6, 8.5);
+  plan.ramp(1660, -5.35, 2.5, 10.5);
   plan.gap(1660, 16, 3.2, 1.6);
   plan.prop('barrel', 1712, 0);
   plan.prop('barrel', 1713, 1.2);
@@ -134,8 +136,9 @@ function planMonsoonGorge(seed: number): CoursePlan {
   plan.bump(2524, 0.12, 1.7, -4, 4);
   plan.corridor(2556, 2574, 2602, -1.8, 6);
   plan.water(2588, -1.8, 9, 2.5, 0.06);
-  plan.drop(2650, 2);
-  for (const lateral of [-7.2, -3.8, 3.4, 7]) plan.pillar(2710, lateral * m, true);
+  plan.drop(2634, 1.8);
+  // Far enough behind it for whoever came down crooked.
+  for (const lateral of [-7.5, -4.3, 4.3, 7.5]) plan.pillar(2718, lateral, true);
   plan.water(2742, 0, 12, 9.4, 0.08);
   plan.ramp(2796, -5.6, 2.2, 10);
   plan.ramp(2796, 0, 3.2, 6.5);
@@ -223,7 +226,7 @@ export const MONSOON_GORGE: CourseSpec = {
     sun: [0.4, 0.8, 0.3],
     sea: { deep: 0x1a5a68, shallow: 0x4a9a88 },
     headlands: { lit: 0x4c8e90, shade: 0x26546e, rise: 2 },
-    clouds: { lit: 0x5488a0, shade: 0x203662 },
+    clouds: { lit: 0x5488a0, shade: 0x203662, low: 1, speed: 5 },
   },
   light: { sun: 0xcfeaff, sunPower: 2.3, above: 0x9cd0e8, below: 0x4a8a7c, fillPower: 1.9, fogNear: 60, fogFar: 1050 },
   signs: {

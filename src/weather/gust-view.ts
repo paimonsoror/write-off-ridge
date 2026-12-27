@@ -23,6 +23,8 @@ const SOCK = { rings: 5, pitch: 0.92, mouth: 0.6, tip: 0.27, height: 6.2, latera
 const SOCKS_AT = [-74, -50, -28, -9, 34, 60] as const;
 /** Arrow boards over the road, this far ahead of the place. */
 const BOARD = { ahead: 80, near: 58, bottom: 7.4, height: 1.9, halfWidth: 5.4, arrows: 5 } as const;
+/** Or beside it, lower and smaller, where jumps follow each other and there is a face to be seen behind. */
+const ASIDE = { lateral: 13.3, bottom: 3.2, size: 0.58 } as const;
 const STREAKS = 60;
 const STREAKS_EACH = 30;
 const RIBBON = 44;
@@ -90,6 +92,10 @@ interface Site {
   stations: Float32Array;
   socks: { ds: number; lateral: number; up: number; scale: number }[];
   board: number;
+  /** The arrow board's middle, bottom edge and size. */
+  aside: number;
+  bottom: number;
+  size: number;
   seed: number;
 }
 
@@ -213,10 +219,12 @@ export class GustView {
     const socks: Site['socks'] = [];
     for (const ds of SOCKS_AT) {
       if (isMissing(s + ds)) continue;
-      for (const side of [-1, 1]) if (side === 1 || isOpen(s + ds)) socks.push({ ds, lateral: side * SOCK.lateral, up: SOCK.height, scale: 1 });
+      // None in front of a sign: people want to read those.
+      const isInTheWay = spec.signs.billboards.some((b) => b.s - s - ds > -2 && b.s - s - ds < 20);
+      for (const side of [-1, 1]) if (side === 1 ? !isInTheWay : isOpen(s + ds)) socks.push({ ds, lateral: side * SOCK.lateral, up: SOCK.height, scale: 1 });
     }
     const crowded = clock.plan.leadSeconds < 3.6 && isOpen(s);
-    return { clock, side: Math.sign(push), power: Math.abs(push) / most, stations, socks, board: crowded ? -BOARD.near : -BOARD.ahead, seed: plan.seed + i * 13 };
+    return { clock, side: Math.sign(push), power: Math.abs(push) / most, stations, socks, board: crowded ? -BOARD.near : -BOARD.ahead, aside: crowded ? -Math.sign(push) * ASIDE.lateral : 0, bottom: crowded ? ASIDE.bottom : BOARD.bottom, size: crowded ? ASIDE.size : 1, seed: plan.seed + i * 13 };
   }
 
   private addMasts(out: SpanBuilder, course: Course, site: Site): void {
@@ -235,15 +243,24 @@ export class GustView {
       box(ds, lateral, up + 0.36, 0.13, 0.09, 0.13, rgb(0xe2382c));
     }
     out.span(s + site.board - 1, s + site.board + 1);
-    const { bottom, height, halfWidth } = BOARD;
-    const isBridge = (course.spec.land.open ?? []).some(([from, to]) => s + site.board > from && s + site.board < to);
-    const left = isBridge ? -SOCK.lateral - 0.2 : -8.6;
-    for (const lateral of [left, SOCK.lateral + 0.2]) box(site.board, lateral, bottom / 2, 0.14, bottom / 2 + 1.1, 0.14);
-    box(site.board, (left + SOCK.lateral + 0.2) / 2, bottom - 0.12, (SOCK.lateral + 0.2 - left) / 2, 0.12, 0.12);
-    box(site.board, 0, bottom + height / 2, halfWidth, height / 2, 0.16, dark);
+    const { board, aside, bottom } = site;
+    const [height, halfWidth] = [BOARD.height * site.size, BOARD.halfWidth * site.size];
+    const middle = bottom + height / 2;
+    if (aside === 0) {
+      const isBridge = (course.spec.land.open ?? []).some(([from, to]) => s + board > from && s + board < to);
+      const [left, right] = [isBridge ? -SOCK.lateral - 0.2 : -8.6, SOCK.lateral + 0.2];
+      for (const lateral of [left, right]) box(board, lateral, bottom / 2, 0.14, bottom / 2 + 1.1, 0.14);
+      box(board, (left + right) / 2, bottom - 0.12, (right - left) / 2, 0.12, 0.12);
+    } else {
+      // Out over the sea on an arm.
+      const post = Math.sign(aside) * (SOCK.lateral + 0.2);
+      box(board, post, middle / 2 - 0.5, 0.14, middle / 2 + 0.6, 0.14);
+      box(board, (post + aside) / 2, bottom - 0.1, Math.abs(aside - post) / 2 + halfWidth * 0.8, 0.1, 0.1);
+    }
+    box(board, aside, middle, halfWidth, height / 2, 0.16, dark);
     for (const edge of [-1, 1]) {
-      box(site.board, 0, bottom + height / 2 + edge * height / 2, halfWidth + 0.1, 0.07, 0.24, rgb(0xffc62e));
-      box(site.board, edge * halfWidth, bottom + height / 2, 0.07, height / 2, 0.24, rgb(0xffc62e));
+      box(board, aside, middle + (edge * height) / 2, halfWidth + 0.1, 0.07, 0.24, rgb(0xffc62e));
+      box(board, aside + edge * halfWidth, middle, 0.07, height / 2, 0.24, rgb(0xffc62e));
     }
   }
 
@@ -326,11 +343,11 @@ export class GustView {
     const { blow, time } = site.clock;
     const isOn = time >= 0 && blow > 0.001;
     for (let i = 0; i < BOARD.arrows; i++) {
-      this.locate(site, site.board, (i - (BOARD.arrows - 1) / 2) * 2 * site.side, BOARD.bottom + BOARD.height / 2);
+      this.locate(site, site.board, site.aside + (i - (BOARD.arrows - 1) / 2) * 2 * site.side * site.size, site.bottom + (BOARD.height / 2) * site.size);
       const h = Math.atan2(this.right.z, this.right.x);
       this.at.set(this.at.x + Math.sin(h) * -0.2, this.at.y, this.at.z + Math.cos(h) * 0.2);
       this.rotation.setFromEuler(this.turn.set(0, -h, 0));
-      this.matrix.compose(this.at, this.rotation, this.size.set(site.side, 1, 1));
+      this.matrix.compose(this.at, this.rotation, this.size.set(site.side * site.size, site.size, 1));
       this.arrows.setMatrixAt(from + i, this.matrix);
       const run = isOn ? 0.35 + 0.65 * smoothstep(1 - Math.abs(((seconds * 1.9 - i / BOARD.arrows + 8) % 1) - 0.5) * 2.6) : 0;
       this.arrows.setColorAt(from + i, this.tint.copy(this.dim).lerp(this.lit, run));

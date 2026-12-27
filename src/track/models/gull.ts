@@ -27,6 +27,12 @@ export function gullGeometry(): THREE.BufferGeometry {
 
 /** Bowler hat, white where the instance's colour goes. Origin in the middle, the head hole down. */
 export function hatGeometry(): THREE.BufferGeometry {
-  const profile = [[0, -0.1], [0.42, -0.1], [0.5, -0.05], [0.43, -0.06], [0.29, -0.07], [0.29, 0.1], [0.24, 0.22], [0.12, 0.29], [0, 0.3]];
-  return painted(new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 14), (p) => (p.y > -0.06 && p.y < 0.03 && Math.hypot(p.x, p.z) > 0.26 && Math.hypot(p.x, p.z) < 0.31 ? 0x2a2230 : 0xffffff));
+  // Hollow, with a dark lining: half the time you see one from below.
+  const profile = [[0, 0.24], [0.2, 0.2], [0.26, 0.08], [0.27, -0.1], [0.42, -0.09], [0.52, 0], [0.51, 0.02], [0.41, -0.05], [0.3, -0.06], [0.3, 0.04], [0.29, 0.16], [0.24, 0.3], [0.13, 0.38], [0, 0.39]];
+  return painted(new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 14), (p) => {
+    const r = Math.hypot(p.x, p.z);
+    const isLining = r < 0.275 && p.y < 0.25 && p.y < 0.25 - 0.5 * Math.max(0, r - 0.2);
+    const isBand = r > 0.28 && r < 0.31 && p.y > -0.055 && p.y < 0.1;
+    return isLining || isBand ? 0x2a2230 : 0xffffff;
+  });
 }

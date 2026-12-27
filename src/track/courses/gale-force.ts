@@ -57,8 +57,8 @@ export const GUSTS: readonly GustPlan[] = [
   { s: FIRST, leadSeconds: 4.2, holdSeconds: 9, push: 3 },
   { s: SECOND, leadSeconds: 4.2, holdSeconds: 9, push: -3.6 },
   { s: VAN_JUMP, leadSeconds: 4.6, holdSeconds: 9, push: 3.7 },
-  { s: ZIG, leadSeconds: 4, holdSeconds: 9, push: 3.4 },
-  { s: ZAG, leadSeconds: 3.4, holdSeconds: 9, push: -3.4 },
+  { s: ZIG, leadSeconds: 4, holdSeconds: 9, push: 2.6 },
+  { s: ZAG, leadSeconds: 3.4, holdSeconds: 9, push: -3.2 },
   { s: 1980, leadSeconds: 4, holdSeconds: 9, push: -3 },
   { s: 2206, leadSeconds: 4, holdSeconds: 9, push: 3.6 },
   { s: LAST, leadSeconds: 4.8, holdSeconds: 9, push: 2.7 },
@@ -135,10 +135,11 @@ function planGaleForce(seed: number): CoursePlan {
   plan.drop(1808, 1.9);
   for (const lateral of [-7, -3.3, 4.9]) plan.pillar(1868, lateral, false);
   for (const lateral of [-5.4, -1.4, 7.2]) plan.pillar(1910, lateral, false);
-  plan.gate(1958, 2.8, 6);
+  // Wide enough for a bus that is still getting over the last jump.
+  plan.gate(1958, 2.6, 7.4);
   for (const [s, lateral] of [[1970, -4], [1973, -5.4], [1977, -4.6]] as const) plan.prop('cone', s, lateral);
   plan.bump(1996, 0.13, 1.7);
-  plan.gate(2044, -2.8, 6);
+  plan.gate(2044, -2.6, 7.4);
   for (const lateral of [-7.2, -3.4, 4.2, 7.4]) plan.pillar(2090, lateral, false);
   plan.corridor(2122, 2142, 2172, -1.4, 6);
   // Occupied.
@@ -152,12 +153,12 @@ function planGaleForce(seed: number): CoursePlan {
   plan.gap(LAST, 18, 3, 2, { landingGrade: 0.09, holdM: 34, easeM: 60 });
 
   // The island, where nothing blows. It has other ideas.
-  plan.gate(2604, 2.4, 6.8);
+  plan.gate(2604, 1.8, 7.8);
   for (const lateral of [-7.2, -3.2, 3.6, 7.2]) plan.pillar(2656, lateral, true);
   plan.drop(2700, 1.8);
-  plan.gate(2776, -2.6, 5.6);
+  plan.gate(2776, -2, 7.2);
   plan.washboard(2816, 11, 0.07, 0, 8);
-  for (const lateral of [-7.1, 1, 5.2]) plan.pillar(2868, lateral, true);
+  for (const lateral of [-7.3, 2, 5.8]) plan.pillar(2868, lateral, true);
   plan.bump(2912, 0.15, 1.8);
 
   for (const lateral of [-5.35, 0, 5.35]) plan.mark('jump', VAN_JUMP - 58, 10, lateral, 2);
@@ -179,6 +180,7 @@ export const BRIDGE: BridgeSpec = {
   towers: [775, 1250, 1725],
   anchors: [610, 1895],
   tollAt: TOLL_AT,
+  queueAt: 2585,
   snapped: [[1216, 1]],
   paint: {
     jersey: 0xf6efdd,
@@ -279,13 +281,15 @@ export const GALE_FORCE: CourseSpec = {
       { s: 300, back: YELLOW, lines: [['HIGH VEHICLES', 0.36, 88, INK], ['GOODBYE', 0.74, 78, RED]] },
       { s: 456, back: PAPER, lines: [['TOLL: ONE DOOR', 0.36, 84, NAVY], ['WE WILL COLLECT IT LATER', 0.76, 44, RED]] },
       { s: 690, back: NAVY, lines: [['BRIDGE 94% BUILT', 0.36, 78, PAPER], ['WHAT ARE THE ODDS', 0.76, 56, YELLOW]] },
-      { s: 1010, back: '#ff7a1a', lines: [['AIM LEFT', 0.34, 116, INK], ['TO GO RIGHT', 0.74, 80, PAPER]] },
+      // True of the first jump, and of no other. High enough up the sag for the cable to pass over it.
+      { s: 880, back: '#ff7a1a', lines: [['AIM LEFT', 0.34, 116, INK], ['TO GO RIGHT', 0.74, 80, PAPER]] },
       { s: 1296, back: RED, lines: [['AIM FOR THE VAN', 0.36, 84, PAPER], ['TRUST THE WIND', 0.75, 68, YELLOW]] },
       { s: 1700, back: PAPER, lines: [['KITE SCHOOL', 0.36, 100, '#d6336c'], ['LESSON ONE HAS BEGUN', 0.76, 48, NAVY]] },
       { s: 1780, back: YELLOW, lines: [['EAST HALF MEETS WEST', 0.36, 64, INK], ['ROUGHLY', 0.74, 78, RED]] },
       { s: 2060, back: '#2f9e44', lines: [['MEN AT WORK', 0.36, 98, PAPER], ['SOMEWHERE DOWNWIND', 0.76, 48, YELLOW]] },
       { s: 2320, back: INK, lines: [['THE BRIDGE FUND', 0.36, 82, YELLOW], ['THANKS YOU BOTH', 0.76, 56, PAPER]] },
-      { s: 2540, back: '#1c7ed6', lines: [['WINDSURFING', 0.36, 98, PAPER], ['BOARDS EXTRA. CARS FINE', 0.76, 44, YELLOW]] },
+      // The queue stands just past it, where no tree grows.
+      { s: 2574, back: '#1c7ed6', lines: [['NEXT BUS', 0.36, 116, PAPER], ['WHEN IT COMES DOWN', 0.76, 52, YELLOW]] },
     ],
     door: 'CLOSED IN HIGH WINDS',
     warnings: [['warn-narrow', 330], ['warn-bump', 414], ['warn-ramp', 850], ['warn-ramp', 1290], ['warn-ramp', 1460], ['warn-pillar', 1836], ['warn-ramp', 2256], ['warn-pillar', 2606]],

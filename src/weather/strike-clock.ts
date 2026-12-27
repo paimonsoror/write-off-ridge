@@ -1,4 +1,5 @@
-import { clamp, smoothstep } from '../track/rng.ts';
+import { smoothstep } from '../track/rng.ts';
+import { FLASH_APART_S, flashAt } from './flash.ts';
 import type { EventClock } from './timeline.ts';
 
 /** What a sign says. Colours as in the course's other signs. */
@@ -20,15 +21,17 @@ export interface StrikePlan {
   spareSeconds: number;
 }
 
-/** From the first crackle to the bolt, for a sign; and a screen's countdown before that. */
-export const CRACKLE_S = 0.7;
+/** From the first crackle to the bolt, long enough for any flash in the distance to have been. A screen counts down instead, and is hit on zero. */
+export const CRACKLE_S = FLASH_APART_S + 0.1;
 export const COUNT_S = 0.95;
 /** Hangs by one post, then comes down, then settles. */
 export const HANG_S = 0.35;
 export const FALL_S = 1.05;
 const SETTLE_S = 0.5;
-/** Nobody has ever driven faster than this. It has to be down for them too. */
-const FASTEST_MS = 95;
+/** It has to be down in time for somebody with his foot on the floor the whole way too, m/s². */
+const HARDEST_MS2 = 6;
+/** The ramp's foot is at most this far before its edge. */
+const FOOT_M = 17;
 
 /** One strike's timetable. Physics and scenery each run their own, off the same car. */
 export class StrikeClock implements EventClock {
@@ -42,7 +45,7 @@ export class StrikeClock implements EventClock {
 
   /** The bolt itself, in seconds after the start. */
   get boltAt(): number {
-    return CRACKLE_S + (this.plan.kind === 'screen' ? COUNT_S * 3 : 0);
+    return this.plan.kind === 'screen' ? COUNT_S * 3 : CRACKLE_S;
   }
 
   /** When it has come to rest. */
@@ -61,8 +64,10 @@ export class StrikeClock implements EventClock {
       return;
     }
     const ahead = this.plan.lip - carS;
-    const least = this.restAt * Math.min(FASTEST_MS, Math.max(28, speed * 1.35));
-    if (ahead > 0 && ahead < Math.max(least, speed * (this.restAt + this.plan.spareSeconds))) this.time = 0;
+    const { restAt } = this;
+    const steady = speed * (restAt + this.plan.spareSeconds);
+    const flatOut = speed * restAt + (HARDEST_MS2 / 2) * restAt * restAt;
+    if (ahead > 0 && ahead - FOOT_M < Math.max(steady, flatOut)) this.time = 0;
   }
 
   apart(carS: number): number {
@@ -98,10 +103,8 @@ export class StrikeClock implements EventClock {
     return t < 0 || t > SETTLE_S ? 0 : Math.sin(t * 34) * (1 - t / SETTLE_S) ** 2;
   }
 
-  /** How bright the flash is, 0..1, in two beats. */
+  /** How bright the flash is, 0..1. */
   get flash(): number {
-    const { struck } = this;
-    if (struck < 0 || struck > 0.6) return 0;
-    return Math.max(clamp(1 - struck / 0.14, 0, 1), 0.85 * clamp(1 - Math.abs(struck - 0.24) / 0.2, 0, 1));
+    return flashAt(this.struck);
   }
 }

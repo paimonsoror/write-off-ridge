@@ -19,23 +19,19 @@ import { buildPrecipitation } from './precipitation.ts';
 import { buildRainbow } from './rainbow.ts';
 import { addCaps, addClearedLane, addDrift } from './snow-cover.ts';
 import { ploughedLaneTexture } from './textures.ts';
+import { Storm } from './storm.ts';
 import { StrikeClock } from './strike-clock.ts';
 import { StrikeView } from './strike-view.ts';
 import { Timeline } from './timeline.ts';
 import { TireTracks } from './tire-tracks.ts';
 import { snowSparkle, wetFilm } from './wet.ts';
 
-/** How far off a bolt sounds that hits the sign you are about to drive under. */
-const STRUCK_M = 80;
-
 /** Everything the weather adds to a course's scenery. */
 export interface WeatherView {
   readonly root: THREE.Group;
   readonly spans: readonly SpanMesh[];
-  /** 0..1: how far lightning lights up the world just now. Null where it never does. */
-  readonly flash: number | null;
-  /** Something struck, so many metres off. Never in a replay. */
-  onThunder?: (distanceMeters: number) => void;
+  /** Null where there is never any lightning. */
+  readonly storm: Storm | null;
   /** Seconds since the run began, also in a replay. */
   readonly elapsed: number;
   onSlide?: TrackView['onSlide'];
@@ -121,26 +117,15 @@ export function buildWeather(course: Course, conditions: WeatherConditions | und
   const { wind: blowing, gust: gusting } = spec.weather;
   const wind: Vec3 = { x: 0, y: 0, z: 0 };
   let carS = 0;
-  /** Which of the strikes have come down. */
-  const struck = strikes.map(() => false);
-  let flash = 0;
+  const storm = lightning || strikes.length > 0 ? new Storm(lightning, strikes) : null;
   const show = (isLive: boolean): void => {
     for (const event of events) event.show(carS, timeline.elapsed);
-    lightning?.show(timeline.elapsed, isLive);
-    flash = lightning?.flash ?? 0;
-    strikes.forEach((clock, i) => {
-      flash = Math.max(flash, clock.flash);
-      const isDown = clock.struck >= 0;
-      if (isLive && isDown && !struck[i]) view.onThunder?.(STRUCK_M);
-      struck[i] = isDown;
-    });
+    storm?.show(timeline.elapsed, isLive);
   };
   const view: WeatherView = {
     root,
     spans,
-    get flash() {
-      return lightning || strikes.length > 0 ? flash : null;
-    },
+    storm,
     get elapsed() {
       return timeline.elapsed;
     },
@@ -175,6 +160,5 @@ export function buildWeather(course: Course, conditions: WeatherConditions | und
   timeline.onStart = (clock) => {
     if (clock.kind === 'snow' || clock.kind === 'water') view.onSlide?.(clock.apart(carS), clock.kind);
   };
-  if (lightning) lightning.onStrike = (distance) => view.onThunder?.(distance);
   return view;
 }

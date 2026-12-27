@@ -107,3 +107,9 @@ describe('the wind you can see', () => {
 it('no giant stands in front of a jump', () => {
   for (const s of BRIDGE.towers) assert.ok(!GUSTS.some((gust) => Math.abs(gust.s - s) < 30), `a gust is hidden behind the tower at ${s}`);
 });
+
+it('nobody at the bus stop has a tree in the way, or a sign', () => {
+  const { course } = createTrackLayout(1, GALE_FORCE);
+  const at = GALE_FORCE.land.bridge!.queueAt!;
+  for (const { s } of [...course.palms, ...course.billboards]) assert.ok(Math.abs(s - at) > 8, `something at ${s.toFixed(0)}`);
+});

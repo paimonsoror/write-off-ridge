@@ -674,7 +674,7 @@ const PUBLIC_KIND: Readonly<Record<PropPlan['kind'], DynamicPropSpec['kind']>> =
 };
 /** Room each takes up on the road, as half a side. */
 const PROP_SIZE: Readonly<Record<PropPlan['kind'], number>> = {
-  barrel: BARREL_RADIUS, cone: BARREL_RADIUS, crate: 0.6, snowman: SNOWMAN[0][1], snowball: SNOWBALL_RADIUS, gate_pole: POLE.half * 2, duck: DUCK.body[1][0], coin: COIN_RADIUS, pot: POT.radius, sheep: SHEEP.halfWidth,
+  barrel: BARREL_RADIUS, cone: BARREL_RADIUS, crate: 0.6, snowman: SNOWMAN[0][1], snowball: SNOWBALL_RADIUS, gate_pole: POLE.half * 2, duck: DUCK.body[1][0], coin: COIN_RADIUS, pot: POT.radius * POT.size, sheep: SHEEP.halfWidth,
   trampoline: TRAMPOLINE.radius, toilet: TOILET.halfLength,
 };
 

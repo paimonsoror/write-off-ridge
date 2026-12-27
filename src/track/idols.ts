@@ -21,6 +21,8 @@ export interface IdolPlace {
 const HALF = 3.7;
 const TALL = 10;
 const DEEP = 5;
+/** No part of a face below its brow is nearer the middle of the road than this, metres: cameras pass here too. */
+const CLEAR_M = 9.2;
 /** Turned from straight across the road toward the traffic. */
 const TURN = 0.62;
 export const MOUTH = { up: 2.05, half: 1.75, halfHeight: 0.62 } as const;
@@ -36,7 +38,7 @@ export function placeIdol(line: Centerline, terrain: TerrainGrid, spec: IdolSpec
   const across = { x: right.x * sin + ahead.x * cos, y: 0, z: right.z * sin + ahead.z * cos };
   // It sits on the first ledge and leans out over the verge, so that its mouth clears the rock.
   const ledge = terrain.ledge(spec.s, 2.2);
-  const reach = -terrain.cliffFoot(spec.s) + (HALF * sin - 1.5) * spec.size;
+  const reach = Math.max(-terrain.cliffFoot(spec.s) + (HALF * sin - 1.5) * spec.size, HALF * sin * spec.size + CLEAR_M);
   const middle = { x: f.position.x - right.x * reach, y: ledge.y - 0.5 * spec.size, z: f.position.z - right.z * reach };
   return {
     spec,

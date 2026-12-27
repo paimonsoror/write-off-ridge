@@ -110,10 +110,10 @@ export interface PaintSpec {
 }
 
 export interface PlantSpec {
-  tree: 'palm' | 'pine' | 'blossom' | 'jungle';
+  tree: 'palm' | 'pine' | 'blossom' | 'jungle' | 'cactus';
   /** Share of the usual number of them. */
   trees?: number;
-  /** A leafy tree's crown, underneath and on top. */
+  /** A leafy tree's crown, underneath and on top; a cactus in its grooves and on its ribs. */
   crown?: readonly [number, number];
   /** Woods on the mountainside. */
   woods: 'round' | 'pine';
@@ -144,6 +144,8 @@ export interface SkySpec {
   /** `low` above 0 makes them storm clouds, few and big; `speed` is how fast they cross the road toward the right, m/s. */
   clouds: { lit: number; shade: number; low?: number; speed?: number };
   rainbow?: boolean;
+  /** The moon's azimuth, elevation and radius, radians, and how many stars. Point `sun` at the moon. */
+  night?: { moon: readonly [number, number, number]; stars: number };
 }
 
 export interface LightSpec {

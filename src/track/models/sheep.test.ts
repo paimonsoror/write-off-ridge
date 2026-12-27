@@ -63,6 +63,15 @@ describe('sheep', () => {
     assert.ok(Math.min(...shut.map(({ seen: { lid } }) => lid)) < -1.1);
   });
 
+  it('keep looking over the same shoulder when the road bends behind them', () => {
+    const moor = new Moor();
+    moor.pass();
+    for (let t = 8; t < 12; t += STEP) {
+      const { yaw } = moor.look(t, new Vector3(ASIDE - (t - 8) * 8, 0.6, -120));
+      assert.ok(yaw > 2, `turned round to ${yaw} at ${t}`);
+    }
+  });
+
   it('lean aside too late, away from the car', () => {
     const seen = new Moor().pass();
     const early = seen.filter(({ t }) => t < -0.15);

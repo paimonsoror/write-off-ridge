@@ -29,8 +29,8 @@ import { CameraRig } from './camera-rig.ts';
 import { createDestination, createHighway, disposeCourse, resetCourse, type Course, type StageRun } from './course.ts';
 import { KeyboardInput } from './input.ts';
 import { frameWreck, takeEvidence } from '../look/evidence.ts';
-import { createLook } from '../look/index.ts';
-import type { Look } from '../look/index.ts';
+import { STYLES, createLook } from '../look/index.ts';
+import type { Look, StyleName } from '../look/index.ts';
 import { Marquee } from '../look/marquee.ts';
 import { createRenderer } from './renderer.ts';
 import { ReplayPlayer, ReplayRecorder, createReplayState, type ReplaySink } from './replay.ts';
@@ -172,7 +172,7 @@ export class Game {
     stage: HTMLElement,
     uiRoot: HTMLElement,
     onProgress: (fraction: number, label: string) => void = () => {},
-    isInked = true,
+    style: StyleName | null = 'inked',
   ): Promise<Game> {
     const breathe = async (fraction: number, label: string) => {
       onProgress(fraction, label);
@@ -180,7 +180,7 @@ export class Game {
     };
     const renderer = createRenderer(stage);
     const highway = await createHighway(renderer, (label, fraction) => breathe(fraction, label));
-    const game = new Game(stage, uiRoot, renderer, highway, isInked);
+    const game = new Game(stage, uiRoot, renderer, highway, style);
     // The graphics driver compiles shaders on its own threads while the cars are being built.
     const warming = [game.compileShaders()];
     // The first build of a vehicle is the slow one. These are seen straight away, and between them have
@@ -202,7 +202,7 @@ export class Game {
     return game;
   }
 
-  private constructor(stage: HTMLElement, uiRoot: HTMLElement, renderer: THREE.WebGLRenderer, highway: Course, isInked: boolean) {
+  private constructor(stage: HTMLElement, uiRoot: HTMLElement, renderer: THREE.WebGLRenderer, highway: Course, style: StyleName | null) {
     this.stage = stage;
     this.course = this.highway = highway;
     const { track, physics } = highway;
@@ -213,7 +213,8 @@ export class Game {
     this.cameraMode = this.save.camera;
 
     this.renderer = renderer;
-    this.look = isInked ? createLook(this.renderer) : null;
+    this.look = style && createLook(this.renderer);
+    if (style) this.look!.setStyle(STYLES[style]);
     this.scene.add(this.marquee.mesh);
     this.showCourse();
 

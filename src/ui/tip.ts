@@ -55,7 +55,7 @@ export const LOCAL_ADVICE: Readonly<Record<string, Readonly<Record<string, strin
     'Black Ice': 'On ice it goes wherever it was already going, so pick a side before you get there.',
     'Avalanche Country': 'The avalanche starts when you arrive. Do not slow down to look at it.',
     'The Crevasses': 'Cross the crevasses fast and straight. They are all deep.',
-    'The Ice Palace': 'The columns are only ice, but so is the floor. Slow down before you go in.',
+    'The Ice Palace': 'Ice columns are as hard as stone ones, and the floor is ice too. Slow down before you go in.',
   },
   rainbows_end: {
     'Puddle Lane': 'Tires float on deep water. Be straight before the puddle, and brake after it.',

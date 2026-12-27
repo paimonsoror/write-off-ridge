@@ -151,6 +151,8 @@ function buildLattice(
 
   const leftSteps = [0, 22, 50, 84, 125, 180, 260, 380];
   const rightSteps = [0, 0.03, 0.065, 0.11, 0.165, 0.23, 0.31, 0.41, 0.53, 0.67, 0.83, 1, 1.12];
+  // From a bridge you can see behind the mountain, so there it has to have a back.
+  const backs = terrain.openStretches.length > 0 ? [1, 1, 1, 1, 0.97, 0.86, 0.5, 0] : null;
   const lefts: Vec3[][] = [];
   const rights: Vec3[][] = [];
   for (const row of flankRows) {
@@ -171,7 +173,8 @@ function buildLattice(
       const ridge = Math.sin(Math.min(1, distance / 330) * Math.PI * 0.62) * land.ridge;
       const crag = land.peaks === 0 ? 0 : land.peaks * peak(x / 105, row.left.z / 105, seed + 68) * Math.min(1, distance / 120);
       const y = row.left.y + (ridge + crag + n * Math.min(1, distance / 50)) * back - (1 - back) * (distance / 380) * (row.left.y - sea + 6);
-      return { x, y: Math.max(y, sea - 4), z: row.left.z + noise2(k * 3, row.s / 20, seed) * 5 };
+      const height = backs ? lerp(sea - 4, y, backs[k]!) : y;
+      return { x, y: Math.max(height, sea - 4), z: row.left.z + noise2(k * 3, row.s / 20, seed) * 5 };
     }));
     const fullReach = lerp(980, 130, clamp(row.s / terrainEnd, 0, 1) ** 0.8);
     const reach = cape < 1 ? lerp(40, fullReach, cape) : fullReach;

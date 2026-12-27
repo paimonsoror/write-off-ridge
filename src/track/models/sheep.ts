@@ -221,7 +221,7 @@ export function sheepGeometry(isFar = false): THREE.BufferGeometry {
     ball(clay, eye, [r, r, r], [isFar ? 1.6 : 1.7, PI], around, () => 0xf0f0f0, { part: PART.eye, side, dye: DYE.skin });
     // The lid is a visor that turns about the line through both ends of the eye. It goes far enough round to cover the top when it is down.
     // Coarse shells dip further inside their round.
-    const shell = r * (isFar ? 1.3 : 1.11);
+    const shell = r * (isFar ? 1.3 : 1.17);
     const across = isFar ? 4 : 7;
     clay.grid((isFar ? [0, 0.95, 1.9, 2.8] : [0, 0.95, 1.95, 2.9]).map((lift) => Array.from({ length: across + 1 }, (_, k) => {
       const a = (k / across - 0.5) * PI * 0.98;
@@ -673,7 +673,9 @@ export class Flock {
     const to = this.v.copy(this.car).sub(at).applyQuaternion(this.q.copy(turn).conjugate());
     to.y += 0.2 - SHEEP.neck[1] * s.size;
     const attention = wasHit ? cross : isBusy ? 0 : 1;
-    const yaw = Math.atan2(to.x, to.z) * attention;
+    let yaw = Math.atan2(to.x, to.z) * attention;
+    // Right behind it, either shoulder will do: the one it is looking over already.
+    if (abs(yaw) > 2.4 && abs(s.yaw) > 1 && yaw * s.yaw < 0) yaw -= Math.sign(yaw) * PI * 2;
     const bow = -Math.atan2(to.y, hypot(to.x, to.z)) * attention;
     // No hurry afterwards. It wants you to see it turning round.
     const ease = isLive ? 1 - exp(-(wasHit && !isRolling ? 3.5 : 14) * dt) : dt === 0 ? 0 : 1;
@@ -720,6 +722,6 @@ export class Flock {
     const chews = smooth(-0.35, 0.1, sin(seconds * 0.31 + own * 40)) * (wasHit ? 0 : 1 - smooth(1.7, 1.3, arrival) * smooth(-2.6, -1.6, arrival));
     s.jaw = sin(seconds * 7.2 + own * 20) * 0.95 * chews;
     const baa = seconds - s.baaAt;
-    if (baa > 0 && baa < 0.5) s.jaw = 1 + smooth(0, 0.08, baa) * smooth(0.5, 0.36, baa);
+    if (baa > 0 && baa < 0.65) s.jaw = 1 + smooth(0, 0.08, baa) * smooth(0.65, 0.5, baa);
   }
 }

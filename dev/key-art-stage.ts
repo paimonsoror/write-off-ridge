@@ -390,7 +390,11 @@ export class Studio {
     const focus = frame.at([first.at[0], 0, first.at[2]]);
     track.update(0.6, focus, shot.anchor);
     const { moments } = track;
-    if (shot.loose !== undefined) moments?.seek(shot.loose, moments.history().map(() => 0));
+    if (shot.loose !== undefined) {
+      moments?.seek(shot.loose, moments.history().map(() => 0));
+      // It has no notes of where the car was then, and draws nothing far from it.
+      track.update(0, focus, shot.anchor);
+    }
     // The game spreads its shadow map over 140 m of road; a picture only needs the set.
     const reach = shot.shadows ?? 30;
     Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach + 14, bottom: -reach, near: 1, far: 400 });

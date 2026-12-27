@@ -8,7 +8,9 @@ import { createRng, hash2, lerp, smoothstep } from '../track/rng.ts';
 import type { Rng } from '../track/rng.ts';
 import { SpanBuilder, rgb } from '../track/span-mesh.ts';
 import type { Rgb, SpanMesh } from '../track/span-mesh.ts';
+import { NeonGlow, WhiteSky } from './neon.ts';
 import { Powder } from './powder.ts';
+import { Roadside } from './roadside.ts';
 import { CRACKLE_S, FALL_S, HANG_S } from './strike-clock.ts';
 import type { StrikeClock } from './strike-clock.ts';
 import { StrikeSheet } from './strike-sheet.ts';
@@ -21,6 +23,8 @@ const DUST = 34;
 const BOLT_TOP_M = 230;
 const SEEN_M = 620;
 const PASSED_M = 90;
+/** How much brighter the sign is than what it is painted with. */
+const NEON = 1.7;
 
 interface Falling {
   clock: StrikeClock;
@@ -36,6 +40,7 @@ interface Falling {
   group: THREE.Group;
   face: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   bolt: THREE.Mesh;
+  glow: NeonGlow;
   cells: StrikeSheet['cells'][number];
   shown: number;
 }
@@ -50,6 +55,8 @@ export class StrikeView {
   private readonly frames: SpanMesh;
   private readonly sparks: THREE.InstancedMesh;
   private readonly dust: Powder;
+  private readonly sky: WhiteSky;
+  private readonly roadside: Roadside | null;
   private readonly trash: { dispose(): void }[] = [];
   private readonly at = new THREE.Vector3();
   private readonly way = new THREE.Vector3();
@@ -57,10 +64,9 @@ export class StrikeView {
   private readonly size = new THREE.Vector3();
   private readonly matrix = new THREE.Matrix4();
 
-  constructor(course: Course, clocks: readonly StrikeClock[]) {
+  constructor(course: Course, clocks: readonly StrikeClock[], sheet: Pick<StrikeSheet, 'texture' | 'cells'> = new StrikeSheet(clocks.map((clock) => clock.plan))) {
     const steel = sceneryMaterial({ name: 'landmark', vertexColors: true });
-    const white = new THREE.MeshBasicMaterial({ name: 'lamp', color: new THREE.Color(2.4, 2.6, 3.4), side: THREE.DoubleSide, fog: false });
-    const sheet = new StrikeSheet(clocks.map((clock) => clock.plan));
+    const white = new THREE.MeshBasicMaterial({ name: 'lamp', vertexColors: true, side: THREE.DoubleSide, fog: false });
     this.trash.push(steel, white, sheet.texture);
 
     this.signs = clocks.map((clock, i) => {
@@ -82,11 +88,18 @@ export class StrikeView {
     const tint = new THREE.Color();
     for (let i = 0; i < SPARKS; i++) this.sparks.setColorAt(i, tint.setRGB(3.2, 1.5 + 1.4 * hash2(i, 1, 3), 0.5 + hash2(i, 2, 3)));
     this.dust = new Powder(course.spec, DUST, { lit: course.spec.light.sun, shade: course.spec.light.below });
-    this.root.add(this.sparks, this.dust.mesh);
-    this.trash.push(ember, hot, this.sparks, this.dust);
+    this.sky = new WhiteSky(course);
+    this.root.add(this.sparks, this.dust.mesh, this.sky.root);
+    this.trash.push(ember, hot, this.sparks, this.dust, this.sky);
+    const { struck } = course.spec.weather ?? {};
+    this.roadside = struck ? new Roadside(course, struck) : null;
+    if (this.roadside) {
+      this.root.add(this.roadside.root);
+      this.trash.push(this.roadside);
+    }
   }
 
-  private hang(course: Course, clock: StrikeClock, ramp: RampPlan, sheet: StrikeSheet, i: number, steel: THREE.Material, white: THREE.Material): Falling {
+  private hang(course: Course, clock: StrikeClock, ramp: RampPlan, sheet: Pick<StrikeSheet, 'cells' | 'texture'>, i: number, steel: THREE.Material, white: THREE.Material): Falling {
     const { line } = course;
     const stations = rampStations(ramp);
     const first = stations[0]!.s;
@@ -137,27 +150,33 @@ export class StrikeView {
     group.add(face, box);
 
     const boltGeometry = new THREE.BufferGeometry();
-    boltGeometry.setAttribute('position', new THREE.Float32BufferAttribute(boltShape(createRng(course.plan.seed + 700 + i)), 3));
+    const { positions, colors: boltColors } = boltShape(createRng(course.plan.seed + 700 + i));
+    boltGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    boltGeometry.setAttribute('color', new THREE.Float32BufferAttribute(boltColors, 3));
     const bolt = new THREE.Mesh(boltGeometry, white);
     bolt.position.copy(foot).addScaledVector(up, CLEAR_M + length);
     bolt.rotation.y = -line.heading(first);
-    this.root.add(group, bolt);
-    this.trash.push(faceGeometry, bodyGeometry, boltGeometry, lit);
-    return { clock, ramp, stations, foot, right, up, ahead, length, group, face, bolt, cells: sheet.cells[i]!, shown: -1 };
+    const glow = new NeonGlow(course, first, clock.plan.art.glow, { right, ahead, up, halfWidth: ramp.halfWidth, length });
+    group.add(glow.halo);
+    this.root.add(group, bolt, glow.pool);
+    this.trash.push(faceGeometry, bodyGeometry, boltGeometry, lit, glow);
+    return { glow, clock, ramp, stations, foot, right, up, ahead, length, group, face, bolt, cells: sheet.cells[i]!, shown: -1 };
   }
 
   show(carS: number, seconds: number): void {
     let sparks = 0;
     let dust = 0;
+    let flash = 0;
     for (const sign of this.signs) {
-      const { clock, group, bolt } = sign;
+      const { clock, group, bolt, glow } = sign;
       const ahead = clock.plan.lip - carS;
       const isNear = ahead < SEEN_M && ahead > -PASSED_M;
-      group.visible = isNear;
+      group.visible = glow.pool.visible = isNear;
       bolt.visible = isNear && clock.flash > 0.14;
       if (!isNear) continue;
+      flash = Math.max(flash, clock.flash);
       this.pose(sign, seconds);
-      this.light(sign, seconds);
+      this.light(sign);
       if (sparks === 0) sparks = this.fly(sign);
       if (dust === 0) dust = this.puff(sign);
     }
@@ -166,10 +185,12 @@ export class StrikeView {
     if (sparks > 0) this.sparks.instanceMatrix.needsUpdate = true;
     this.dust.mesh.visible = dust > 0;
     if (dust > 0) this.dust.commit(seconds);
+    this.sky.show(flash);
+    this.roadside?.show(carS, seconds);
     this.frames.setWindow(carS - PASSED_M, carS, carS + 1200);
   }
 
-  private pose({ clock, foot, right, up, ahead, group, ramp, bolt }: Falling, seconds: number): void {
+  private pose({ clock, foot, right, up, ahead, group, ramp }: Falling, seconds: number): void {
     const { down, lean } = clock;
     const shudder = Math.abs(clock.shudder);
     // It rocks a little in the wind while it still can. Then one corner lets go, then all of it.
@@ -179,20 +200,20 @@ export class StrikeView {
     group.quaternion.setFromAxisAngle(ahead, tilt).multiply(this.turn);
     const lift = CLEAR_M * (1 - smoothstep(down * 1.25)) + shudder * 0.1;
     group.position.copy(foot).addScaledVector(up, lift - Math.abs(tilt) * ramp.halfWidth * 0.6);
-    // The second beat comes down another way.
-    bolt.scale.x = clock.struck > 0.13 ? -1 : 1;
   }
 
-  /** Buzzing before, blinding at the stroke, half broken after, and then bright enough to drive on. */
-  private light(sign: Falling, seconds: number): void {
+  /** Fades as if something were drawing the current, blazes once, and then warms up again, slowly. Nothing here may flicker: it can fill the screen. */
+  private light(sign: Falling): void {
     const { clock, face, stations, length } = sign;
     const { struck, count } = clock;
-    const noise = hash2(Math.floor(seconds * 24), Math.round(clock.plan.lip), 6);
-    let power = 0.94 + 0.06 * Math.sin(seconds * 9);
-    if (struck > -CRACKLE_S && struck < 0) power = noise < 0.45 ? 0.25 : 1.35;
-    else if (struck >= 0 && struck < 0.3) power = 3.2 - 6 * struck;
-    else if (struck >= 0.3 && struck < HANG_S + FALL_S + 0.7) power = noise < 0.3 ? 0.35 : 1;
-    face.material.color.setScalar(power);
+    let power = 1;
+    if (clock.plan.kind === 'sign' && struck > -CRACKLE_S && struck < 0) power = 1 - 0.75 * smoothstep(1 + struck / CRACKLE_S);
+    else if (struck >= 0) power = 0.25 + 0.75 * smoothstep((struck - HANG_S - FALL_S * 0.5) / 1.2) + 2.2 * clock.flash;
+    face.material.color.setScalar(power * NEON);
+    // Its middle, on the way down as well.
+    this.at.copy(sign.ahead).multiplyScalar(length / 2).applyQuaternion(sign.group.quaternion).add(sign.group.position);
+    this.at.y = Math.max(this.at.y, sign.foot.y + 2);
+    sign.glow.show(this.at, power, 1 - clock.down);
     if (count === sign.shown) return;
     sign.shown = count;
     const [x, y, w, h] = sign.cells[count]!;
@@ -286,23 +307,46 @@ function addFrame(out: SpanBuilder, course: Course, { ramp, stations, length }: 
   box(0, CLEAR_M - 1, CLEAR_M - 0.7, POST_LATERAL, 0.12, steel);
 }
 
-/** From the sign's top edge up into the cloud: two crossed ribbons, crooked, with forks. */
-function boltShape(rng: Rng): number[] {
-  const out: number[] = [];
-  const strip = (from: THREE.Vector3, up: number, width: number, isFork: boolean): void => {
-    const steps = Math.max(3, Math.round(Math.abs(up) / 13));
-    let a = from;
+/** Where a bolt sends off its branches, as a share of its height from the sign up, and to which side. */
+const BRANCHES = [[0.3, 1], [0.48, -1], [0.72, 1]] as const;
+const BOLT_CORE: Rgb = [3.4, 3.4, 3.9];
+/** Dark enough to stand out against a sky that has gone white. */
+const BOLT_EDGE: Rgb = [0.2, 0.05, 0.62];
+
+/** From the sign's top edge up into the cloud, crooked, with branches: flat, facing whoever comes down the road, and drawn like a comic one, with an edge. */
+function boltShape(rng: Rng): { positions: number[]; colors: number[] } {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  type Path = { p: THREE.Vector2; w: number }[];
+  const paths: Path[] = [];
+  const crooked = (from: THREE.Vector2, rise: number, drift: number, wide: number, tip: number, step: number): Path => {
+    const steps = Math.max(3, Math.round(Math.abs(rise) / step));
+    const path: Path = [{ p: from, w: wide }];
     for (let i = 1; i <= steps; i++) {
-      const b = new THREE.Vector3(a.x + rng.range(-7, 7), from.y + (up * i) / steps, a.z + rng.range(-5, 5));
-      const thick = (k: number): number => width * (1 + (isFork ? -0.8 : 0.9) * (k / steps));
-      for (const [x, z] of [[1, 0], [0, 1]] as const) {
-        const corners = ([[a, -thick(i - 1)], [a, thick(i - 1)], [b, thick(i)], [b, -thick(i)]] as const).map(([p, w]) => [p.x + x * w, p.y, p.z + z * w] as const);
-        for (const k of [0, 1, 2, 0, 2, 3]) out.push(...corners[k]!);
+      const t = i / steps;
+      // To and fro, never twice the same way: that is what makes it a bolt and not a rope.
+      const zig = (i % 2 ? 1 : -1) * rng.range(3, 7.5) * (Math.abs(rise) > 100 ? 1 : 0.55);
+      path.push({ p: new THREE.Vector2(from.x + drift * t + zig * Math.min(1, t * 3), from.y + rise * t), w: lerp(wide, tip, t) });
+    }
+    return path;
+  };
+  const trunk = crooked(new THREE.Vector2(), BOLT_TOP_M, rng.range(-10, 10), 1.1, 3.4, 17);
+  paths.push(trunk);
+  for (const [share, side] of BRANCHES) {
+    const knot = trunk[Math.round(share * (trunk.length - 1))]!;
+    paths.push(crooked(knot.p, -rng.range(38, 62), side * rng.range(30, 52), knot.w * 0.72, 0.12, 11));
+  }
+  const ribbon = (path: Path, extra: number, z: number, color: Rgb): void => {
+    for (let i = 0; i + 1 < path.length; i++) {
+      const [a, b] = [path[i]!, path[i + 1]!];
+      const corners = [[a.p.x - a.w - extra, a.p.y], [a.p.x + a.w + extra, a.p.y], [b.p.x + b.w + extra, b.p.y], [b.p.x - b.w - extra, b.p.y]] as const;
+      for (const k of [0, 1, 2, 0, 2, 3]) {
+        positions.push(corners[k]![0], corners[k]![1], z);
+        colors.push(...color);
       }
-      if (!isFork && i > 3 && rng.chance(0.35)) strip(b, rng.range(-45, -20), width * 0.6, true);
-      a = b;
     }
   };
-  strip(new THREE.Vector3(), BOLT_TOP_M, 0.42, false);
-  return out;
+  for (const path of paths) ribbon(path, 1.15, 0, BOLT_EDGE);
+  for (const path of paths) ribbon(path, 0, 0.6, BOLT_CORE);
+  return { positions, colors };
 }

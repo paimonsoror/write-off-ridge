@@ -1,16 +1,18 @@
 // Pre-deploy gate for the production bundle. Start `npm run preview` first, then:
-//   node scripts/verify-build.mjs [http://localhost:4173] [play|jumps|fps|snow]
+//   node scripts/verify-build.mjs [http://localhost:4173] [play|jumps|fps|courses] [a|b|c|d]
 // `play` checks assets, console, launch by click and keyboard, survival stages, courses and leaks.
 // `jumps` is only the part of `play` with the survival stages and the rides.
-// `fps` measures frame rate and needs a quiet computer, `snow` only that on the snow course.
-// Leave it out for everything, one after the other.
+// `fps` measures frame rate and needs a quiet computer, `courses` only that on the courses after the first.
+// `all`, or nothing, is everything, one after the other. The letter picks a graphics style, as ?look= does.
 import { mkdirSync } from 'node:fs';
 import { LINEUP } from '../src/shared/vehicle-catalog.ts';
+import { COURSES } from '../src/track/courses/index.ts';
 import { launchBrowser } from './browser.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4173';
 const part = process.argv[3] ?? 'all';
-if (!['all', 'play', 'jumps', 'fps', 'snow'].includes(part)) throw new Error(`Unknown part: ${part}`);
+const look = process.argv[4];
+if (!['all', 'play', 'jumps', 'fps', 'courses'].includes(part)) throw new Error(`Unknown part: ${part}`);
 const shots = '.shots/verify';
 mkdirSync(shots, { recursive: true });
 const problems = [];
@@ -40,7 +42,7 @@ async function open(browser, path, size, ready = (page) => page.getByRole('butto
     const type = r.headers()['content-type'] ?? '';
     if (want && !want.test(type)) issues.push(`wrong type for ${url.pathname}: ${type}`);
   });
-  await page.goto(base + path, { waitUntil: 'load' });
+  await page.goto(look ? `${base}${path}${path.includes('?') ? '&' : '?'}look=${look}` : base + path, { waitUntil: 'load' });
   await ready(page).waitFor({ timeout: 40000 });
   return { page, issues, requests: () => requests };
 }
@@ -213,34 +215,43 @@ async function checkRides({ page, issues }) {
   await page.keyboard.press('Escape');
   await phase(page, 'summary');
   note('no console errors on a ride', issues.length === 0, issues.join(' | '));
-}
-
-/** Another way down, picked by clicking: driven, remembered, and gone from memory afterwards. */
-async function checkCourses({ page, issues }) {
-  await goTo(page, 'Cold Shoulder Pass');
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: `${shots}/course-garage.png` });
-  await page.getByRole('button', { name: /^launch/i }).click();
-  await phase(page, 'racing');
-  await page.screenshot({ path: `${shots}/course-start.png` });
-  await fastForward(page, 60 * 240);
-  const run = await page.evaluate(() => {
-    const { summary } = window.__game;
-    const saved = JSON.parse(localStorage.getItem('write-off-ridge:v1')).courseRecords ?? {};
-    return summary && { course: summary.courseId, meters: Math.round(summary.telemetry.distanceMeters), outcome: summary.outcome, saved: Object.keys(saved) };
-  });
-  note('Cold Shoulder Pass is driven and remembered', run?.course === 'cold_shoulder' && run.meters > 100 && run.saved.includes('cold_shoulder'), JSON.stringify(run));
-  await page.waitForTimeout(700);
-  await page.screenshot({ path: `${shots}/course-claim.png` });
   await page.getByRole('button', { name: /tweak/i }).first().click();
   await phase(page, 'garage');
-  // The game keeps the last place visited, so go by turns: whatever is left behind takes its scenery with it.
-  const trips = await page.evaluate(async () => {
+}
+
+/** Every other way down, picked by clicking: driven to some end, and remembered. */
+async function checkCourses({ page, issues }) {
+  for (const { id, name } of COURSES.slice(1)) {
+    await goTo(page, name);
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${shots}/course-${id}-garage.png` });
+    await page.getByRole('button', { name: /^launch/i }).click();
+    await phase(page, 'racing');
+    await page.screenshot({ path: `${shots}/course-${id}-start.png` });
+    await fastForward(page, 60 * 240);
+    const run = await page.evaluate(() => {
+      const { summary } = window.__game;
+      const { courseRecords } = JSON.parse(localStorage.getItem('write-off-ridge:v1'));
+      const best = courseRecords?.[summary?.courseId]?.[window.__game.config.modelId]?.bestMeters;
+      return summary && { course: summary.courseId, meters: Math.round(summary.telemetry.distanceMeters), outcome: summary.outcome, saved: best && Math.round(best) };
+    });
+    note(`${name} is driven and remembered`, run?.course === id && run.meters > 100 && run.saved === run.meters, JSON.stringify(run));
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: `${shots}/course-${id}-claim.png` });
+    await page.getByRole('button', { name: /tweak/i }).first().click();
+    await phase(page, 'garage');
+  }
+  note('no console errors on the other courses', issues.length === 0, issues.join(' | '));
+}
+
+/** Visits every place in turn, three times: whatever is left behind has to take its scenery with it. */
+async function checkCourseLeaks({ page, issues }) {
+  const trips = await page.evaluate(async (places) => {
     const g = window.__game;
     const frame = () => new Promise((r) => requestAnimationFrame(r));
     const seen = [];
     for (let i = 0; i < 3; i++) {
-      for (const id of ['low_tide', 'cold_shoulder']) {
+      for (const id of places) {
         await g.travel(id);
         g.launch();
         for (let k = 0; k < 20; k++) await frame();
@@ -249,11 +260,11 @@ async function checkCourses({ page, issues }) {
       seen.push({ ...g.renderer.info.memory });
     }
     return seen;
-  });
+  }, ['low_tide', ...COURSES.slice(1).map(({ id }) => id)]);
   const [, second, last] = trips;
   note('changing course leaves GPU memory flat', last.geometries <= second.geometries + 2 && last.textures <= second.textures + 1,
     trips.map((m) => `${m.geometries}/${m.textures}`).join(' -> '));
-  note('no console errors on another course', issues.length === 0, issues.join(' | '));
+  note('no console errors while travelling', issues.length === 0, issues.join(' | '));
 }
 
 /** A trailer nothing has touched arrives on the claim with all its walls. */
@@ -405,14 +416,16 @@ try {
     await Promise.all([
       guard('plain load', checkPlainLoad(browser)),
       onOnePage({ 'player input': checkPlayerInput, 'cameras and replay': checkCamerasAndReplay }),
-      onOnePage({ survival: checkSurvival, rides: checkRides }),
-      onOnePage({ courses: checkCourses, trailer: checkTrailer }),
+      onOnePage({ survival: checkSurvival, rides: checkRides, trailer: checkTrailer, travelling: checkCourseLeaks }),
+      onOnePage({ courses: checkCourses }),
       guard('leak check', checkLeaks(browser)),
     ]);
   }
   if (part === 'jumps') await onOnePage({ survival: checkSurvival, rides: checkRides });
   // Alone on the GPU, otherwise the numbers mean nothing.
-  if (['all', 'fps', 'snow'].includes(part)) await guard('frame rate in the snow', checkFrameRate(browser, { width: 1920, height: 1080 }, 14, 'chase', null, 'cold_shoulder'));
+  if (['all', 'fps', 'courses'].includes(part)) {
+    for (const { id, name } of COURSES.slice(1)) await guard(`frame rate at ${name}`, checkFrameRate(browser, { width: 1920, height: 1080 }, 12, 'chase', null, id));
+  }
   if (part === 'all' || part === 'fps') {
     await guard('frame rate 720p', checkFrameRate(browser, { width: 1280, height: 720 }, 14, 'cockpit'));
     await guard('frame rate 1080p', checkFrameRate(browser, { width: 1920, height: 1080 }, 18));

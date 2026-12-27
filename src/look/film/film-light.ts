@@ -11,6 +11,9 @@ uniform sampler2D uGrain;
 uniform sampler2D uRock;
 uniform sampler2D uLeaf;
 uniform vec3 uFillAbove, uFillSun, uFillAway, uFillGround, uFillCliff;
+uniform float uStone;
+/** Light that a sheen on scenery never quite reaches. */
+uniform float uGlare;
 uniform vec3 uFloor;
 /** Where something burns (world), one over the square of its reach; and its colour. */
 uniform vec4 uBlaze;
@@ -55,6 +58,10 @@ float filmShadow(float slant) {
   // A soft tent five texels wide in nine looks. Each look sits between texels so that the chip's own blending does the weighing.
   vec2 size = directionalLightShadows[0].shadowMapSize;
   #define LOOK(x, y) texture(directionalShadowMap[0], vec3(x, y, p.z))
+  #ifdef FILM_LEAF
+    // Leaves are too small and too ragged for anybody to see how soft a shadow on them is.
+    return mix(1.0, LOOK(p.x, p.y), inside);
+  #endif
   if (vViewPosition.z > 10.0) {
     // Farther off, one texel is less than a pixel or two: three wide in four looks will do.
     vec2 at3 = p.xy * size + 0.5;
@@ -84,6 +91,7 @@ float filmShadow(float slant) {
 }
 
 vec3 filmFire(vec3 w) {
+  if (uBlazeColor.r <= 0.0) return vec3(0.0);
   vec3 to = uBlaze.xyz - vFilmAt;
   float d = dot(to, to);
   float near = 1.0 / (1.0 + d * uBlaze.w);
@@ -143,8 +151,13 @@ export const LAMBERT_LIGHT = /* glsl */ `
   vec3 w = toWorld(normal);
   vec3 toSun = directionalLights[0].direction;
   float slant = dot(normal, toSun);
-  float aside;
-  float under = underCar(aside);
+  float aside = 99.0;
+  #ifdef FILM_UPRIGHT
+    // Nothing that stands up can be underneath the car.
+    const float under = 0.0;
+  #else
+    float under = underCar(aside);
+  #endif
   float reached = filmShadow(slant);
   #ifdef FILM_ROAD
     // The car's own shadow tells how high it flies. All others only get in the way of seeing what lies on the road.
@@ -158,17 +171,33 @@ export const LAMBERT_LIGHT = /* glsl */ `
     reflectedLight.directDiffuse += sun * RECIPROCAL_PI * albedo * (0.62 * max(slant, 0.0) + 0.3 * abs(slant) + vec3(0.95, 1.0, 0.35) * (0.14 + 0.8 * glow * glow * glow));
   #else
     reflectedLight.directDiffuse += sun * RECIPROCAL_PI * albedo * max(slant, 0.0);
+    #ifdef DOUBLE_SIDED
+      // The sun shines through cloth.
+      reflectedLight.directDiffuse += sun * RECIPROCAL_PI * albedo * 0.3 * max(-slant, 0.0);
+    #endif
   #endif
   #ifdef FILM_BUSH
     reflectedLight.directDiffuse += sun * RECIPROCAL_PI * albedo * vec3(0.9, 1.0, 0.4) * 0.22 * smoothstep(-0.6, 0.4, slant);
   #endif
   reflectedLight.indirectDiffuse += (filmFill(w) * (1.0 - 0.9 * under) + filmFire(w) * 0.5) * RECIPROCAL_PI * albedo * filmShade;
+  #ifdef FILM_SPARKLE
+    // Snow glitters: here and there a grain mirrors the sun, for as long as you look at it from there.
+    if (filmSparkle > 0.0 && vViewPosition.z < 30.0 && w.y > 0.75) {
+      vec2 g = vFilmAt.xz * 9.0;
+      float pick = fract(sin(dot(mod(floor(g), 512.0), vec2(12.9898, 78.233))) * 43758.5453);
+      vec2 o = fract(g) - 0.25 - 0.5 * vec2(fract(pick * 91.7), fract(pick * 37.1));
+      float flash = sin(pick * 628.0 + dot(normalize(vFilmAt - cameraPosition), vec3(31.0, 47.0, 23.0)));
+      reflectedLight.directSpecular += sun * filmSparkle * step(0.55, fract(pick * 17.3)) * (0.5 + 2.6 * pick * pick) * smoothstep(0.9, 1.0, flash) * (1.0 - smoothstep(0.02, 0.05 + 0.1 * pick, length(o))) * (1.0 - smoothstep(9.0, 30.0, vViewPosition.z));
+    }
+  #endif
   if (filmGloss.x > 0.0) {
     float facing = 1.0 - max(0.0, dot(normal, view));
     float f = facing * facing;
     f = 0.03 + 0.55 * f * f * facing;
     vec3 half0 = normalize(toSun + view);
-    reflectedLight.directSpecular += sun * max(slant, 0.0) * filmLobe(max(0.0, dot(normal, half0)), filmGloss.y) * filmGloss.x;
+    // A low sun or moon ahead may shine off the road, but not so much that paint on it can't be read.
+    vec3 shine = sun * max(slant, 0.0) * filmLobe(max(0.0, dot(normal, half0)), filmGloss.y) * filmGloss.x;
+    reflectedLight.directSpecular += shine * uGlare / (uGlare + max(shine.r, max(shine.g, shine.b)));
     reflectedLight.indirectSpecular += filmMirror(toWorld(reflect(-view, normal)), filmGloss.y) * f * filmGloss.x * (1.0 - under);
   }
 }

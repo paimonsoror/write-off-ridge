@@ -1,5 +1,6 @@
 import type { SurfaceKind } from '../shared/contract.ts';
 import { hash2 } from '../track/rng.ts';
+import type { StruckPlan } from './roadside.ts';
 
 /** Something the weather has left on the road. Distances along the course, laterals + = right. */
 export interface PatchPlan {
@@ -28,6 +29,8 @@ export interface WeatherSpec {
   gust: number;
   /** Seconds between flashes, on average. */
   lightningEvery?: number;
+  /** Who and what beside the road has been hit already. */
+  struck?: readonly StruckPlan[];
 }
 
 /**

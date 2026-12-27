@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { DynamicPropSpec, PropState } from '../shared/contract.ts';
 import { COIN_THICK } from './course-plan.ts';
 import type { PropPlan } from './course-plan.ts';
-import { BARREL_HALF_HEIGHT, BARREL_RADIUS, COIN_RADIUS, CONE_HALF_BASE, CONE_HALF_HEIGHT, CRATE_HALF, DUCK, POLE, POT_SIDE, SNOWBALL_RADIUS, SNOWMAN, SNOWMAN_HALF_HEIGHT } from './hazard-shapes.ts';
+import { BARREL_HALF_HEIGHT, BARREL_RADIUS, COIN_RADIUS, CONE_HALF_BASE, CONE_HALF_HEIGHT, CRATE_HALF, DUCK, POLE, POT, POT_SIDE, SNOWBALL_RADIUS, SNOWMAN, SNOWMAN_HALF_HEIGHT } from './hazard-shapes.ts';
 import { sceneryMaterial } from './materials.ts';
 import { toiletGeometry, trampolineGeometry } from './models/blown.ts';
 import { hash2 } from './rng.ts';
@@ -231,15 +231,16 @@ function potGeometry(): THREE.BufferGeometry {
   const profile = [[0, -0.72], ...POT_SIDE, [0.86, 0.66], [0.78, 0.5], [0, 0.45]].map(([x, y]) => new THREE.Vector2(x, y));
   const parts = [painted(new THREE.LatheGeometry(profile, 20), (p) => (p.y > 0.5 ? 0x4a5068 : 0x2b2f40))];
   // Filled with more than it holds.
-  parts.push(painted(new THREE.SphereGeometry(0.8, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.5, 1).translate(0, 0.5, 0), () => 0xf2a90c));
-  for (let i = 0; i < 16; i++) {
+  parts.push(painted(new THREE.SphereGeometry(0.8, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.72, 1).translate(0, 0.5, 0), () => 0xf2a90c));
+  parts.push(painted(new THREE.TorusGeometry(0.94, 0.05, 6, 20).rotateX(Math.PI / 2).translate(0, 0.63, 0), () => 0xffc93a));
+  for (let i = 0; i < 30; i++) {
     const a = i * 2.4;
-    const k = Math.sqrt((i + 0.5) / 16);
-    const coin = new THREE.CylinderGeometry(0.17, 0.17, 0.05, 10).rotateX(k * 0.9 * Math.sin(a) + 0.2).rotateZ(-k * 0.9 * Math.cos(a));
-    parts.push(painted(coin.translate(Math.cos(a) * k * 0.72, 0.52 + 0.4 * (1 - k * k * 0.8), Math.sin(a) * k * 0.72), () => (i % 3 ? 0xffd84a : 0xffe98a)));
+    const k = Math.sqrt((i + 0.5) / 30);
+    const coin = new THREE.CylinderGeometry(0.15, 0.15, 0.045, 9).rotateX(k * 0.9 * Math.sin(a) + 0.2).rotateZ(-k * 0.9 * Math.cos(a));
+    parts.push(painted(coin.translate(Math.cos(a) * k * 0.8, 0.52 + 0.7 * Math.sqrt(1 - k * k * 0.92), Math.sin(a) * k * 0.8), () => (i % 3 ? 0xffd84a : 0xffe98a)));
   }
   for (const side of [-1, 1]) parts.push(painted(new THREE.TorusGeometry(0.15, 0.035, 6, 12).translate(side * 1.06, 0.3, 0), () => 0x4a5068));
-  return merge(parts);
+  return merge(parts).scale(POT.size, POT.size, POT.size);
 }
 
 export function merge(parts: readonly THREE.BufferGeometry[]): THREE.BufferGeometry {

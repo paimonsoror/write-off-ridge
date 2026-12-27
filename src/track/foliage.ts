@@ -3,6 +3,7 @@ import type { CoursePlan } from './course-plan.ts';
 import { RAIL_LATERAL } from './course-plan.ts';
 import type { PlantSpec } from './course-spec.ts';
 import { sceneryMaterial } from './materials.ts';
+import { cactusGeometry } from './models/cactus.ts';
 import type { Course } from './layout.ts';
 import { createRng, hash2, noise1 } from './rng.ts';
 import type { Rng } from './rng.ts';
@@ -53,18 +54,27 @@ class ModelBuilder {
     this.tri([a, c, b], [ca, cc, cb]);
   }
 
-  /** A lumpy ball of leaves with soft shading: normals run smoothly over it, colours from underneath to the top. */
-  puff(center: THREE.Vector3, size: THREE.Vector3, under: Rgb, top: Rgb, detail: number, key: number): void {
-    const ball = detail > 0 ? new THREE.IcosahedronGeometry(1, detail) : new THREE.SphereGeometry(1, 6, 4).toNonIndexed();
-    const source = ball.getAttribute('position');
-    const p = new THREE.Vector3();
-    for (let i = 0; i < source.count; i++) {
-      p.fromBufferAttribute(source, i);
-      const lump = 1 + 0.13 * Math.sin(p.x * 5 + key) * Math.cos(p.z * 6 + p.y * 4 + key);
-      this.positions.push(center.x + p.x * size.x * lump, center.y + p.y * size.y * lump, center.z + p.z * size.z * lump);
-      const n = new THREE.Vector3(p.x / size.x, p.y / size.y + 0.25 / size.y, p.z / size.z).normalize();
-      this.normals.push(n.x, n.y, n.z);
-      this.colors.push(...mixRgb(under, top, Math.min(1, Math.max(0, 0.5 + 0.62 * p.y + 0.12 * Math.sin(p.x * 9 + p.z * 7 + key)))));
+  /**
+   * Lumpy balls of leaves with soft shading: normals run smoothly over each, colours from underneath
+   * to the top. Whatever would be buried in the next ball is left out.
+   */
+  puffs(balls: readonly { center: THREE.Vector3; size: THREE.Vector3; key: number }[], under: Rgb, top: Rgb, detail: number): void {
+    const source = (detail > 0 ? new THREE.IcosahedronGeometry(1, detail) : new THREE.SphereGeometry(1, 6, 4).toNonIndexed()).getAttribute('position');
+    const q = new THREE.Vector3();
+    for (const ball of balls) {
+      const { center, size, key } = ball;
+      for (let i = 0; i < source.count; i += 3) {
+        const corners = [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(source, i + k));
+        const points = corners.map((p) => p.clone().multiplyScalar(1 + 0.13 * Math.sin(p.x * 5 + key) * Math.cos(p.z * 6 + p.y * 4 + key)).multiply(size).add(center));
+        // A ball's dents go no deeper than this.
+        if (balls.some((other) => other !== ball && points.every((p) => q.copy(p).sub(other.center).divide(other.size).length() < 0.86))) continue;
+        corners.forEach((p, k) => {
+          const n = new THREE.Vector3(p.x / size.x, p.y / size.y + 0.25 / size.y, p.z / size.z).normalize();
+          this.positions.push(points[k].x, points[k].y, points[k].z);
+          this.normals.push(n.x, n.y, n.z);
+          this.colors.push(...mixRgb(under, top, Math.min(1, Math.max(0, 0.5 + 0.62 * p.y + 0.12 * Math.sin(p.x * 9 + p.z * 7 + key)))));
+        });
+      }
     }
   }
 
@@ -227,11 +237,10 @@ function blossomGeometry(detail: 'near' | 'far', [under, top]: readonly [number,
   model.limb(V(0.2, 1.3, 0.05), fork, 0.27, 0.21, sides, bark);
   const clouds: [number, number, number, number][] = [[0.7, 5.5, 0, 2], [2.4, 4.6, 0.7, 1.5], [-1.1, 4.7, 0.6, 1.55], [0.9, 4.5, -1.7, 1.45], [0.3, 4.4, 1.9, 1.35], [1.7, 6.3, -0.6, 1.25], [-0.4, 6.4, 0.5, 1.2]];
   const [dark, light] = [rgb(under), rgb(top)];
-  clouds.slice(0, isNear ? 7 : 4).forEach(([x, y, z, r], i) => {
-    if (isNear && i > 0 && i < 5) model.limb(fork, V(x, y - r * 0.3, z), 0.15, 0.06, 4, bark);
-    const k = isNear ? 1 : 1.12;
-    model.puff(V(x, y, z), V(r * k, r * 0.78 * k, r * k), dark, light, isNear ? 2 : 0, i * 2.1);
-  });
+  const k = isNear ? 1 : 1.12;
+  const shown = clouds.slice(0, isNear ? 7 : 4);
+  if (isNear) for (const [x, y, z, r] of shown.slice(1, 5)) model.limb(fork, V(x, y - r * 0.3, z), 0.15, 0.06, 4, bark);
+  model.puffs(shown.map(([x, y, z, r], i) => ({ center: V(x, y, z), size: V(r * k, r * 0.78 * k, r * k), key: i * 2.1 })), dark, light, isNear ? 2 : 0);
   return model.build();
 }
 
@@ -254,8 +263,9 @@ function jungleGeometry(detail: 'near' | 'far', [under, top]: readonly [number, 
     }
   }
   const clouds: [number, number, number, number][] = [[0.35, 8.3, 0, 2.5], [2.6, 7.6, 0.8, 1.8], [-1.9, 7.7, 0.7, 1.8], [0.8, 7.5, -2.2, 1.7], [-0.2, 7.4, 2.3, 1.7], [0.6, 5.2, 0.9, 1]];
-  clouds.slice(0, isNear ? 6 : 4).forEach(([x, y, z, r], i) => {
-    model.puff(V(x, y, z), V(r, r * 0.42, r), dark, light, isNear ? 2 : 0, i * 1.7);
+  const shown = clouds.slice(0, isNear ? 6 : 4);
+  model.puffs(shown.map(([x, y, z, r], i) => ({ center: V(x, y, z), size: V(r, r * 0.42, r), key: i * 1.7 })), dark, light, isNear ? 2 : 0);
+  shown.forEach(([x, y, z, r], i) => {
     if (!isNear) return;
     for (let n = 0; n < 6; n++) {
       const a = n * 1.1 + i;
@@ -278,6 +288,7 @@ function treeGeometry({ tree, crown: ownCrown }: PlantSpec, detail: 'near' | 'fa
   if (tree === 'pine') return pineGeometry(detail, ownCrown);
   const crown = ownCrown ?? [0x2c7a34, 0x86cc4a];
   if (tree === 'palm') return palmGeometry(detail);
+  if (tree === 'cactus') return cactusGeometry(detail, crown);
   return tree === 'blossom' ? blossomGeometry(detail, crown) : jungleGeometry(detail, crown);
 }
 
