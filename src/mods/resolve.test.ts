@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { MOD_SLOTS } from '../shared/contract.ts';
 import { MAX_LOUDNESS } from './engine-sounds.ts';
 import type { ModLoadout, VehicleConfig } from '../shared/contract.ts';
-import { stockConfig, VEHICLE_CATALOG, VEHICLE_ORDER } from '../shared/vehicle-catalog.ts';
+import { limitsOf, stockConfig, VEHICLE_CATALOG, VEHICLE_ORDER } from '../shared/vehicle-catalog.ts';
 import { BODY_FIT } from './body-fit.ts';
 import { MODS, modsFor } from './catalog.ts';
 import { MIN_RIDE_HEIGHT, resolveAtHeight, resolveVehicle, runningLoads, sanitizeMods } from './resolve.ts';
@@ -28,10 +28,11 @@ test('no mods means exactly the stock numbers', () => {
     for (const mods of [undefined, {}, { tires: 'none', wheels: 'mud' } as unknown as ModLoadout]) {
       const config: VehicleConfig = { ...stockConfig(id), ...(mods ? { mods } : {}) };
       const { spec, config: out, tires, parts, nitrous, camber, rollSupport } = resolveVehicle(config);
+      const added = parts.filter((p) => p.slot !== 'fixture');
       assert.deepEqual(spec, VEHICLE_CATALOG[id]);
       assert.deepEqual({ ...out, mods: undefined }, { ...config, mods: undefined });
       assert.deepEqual(new Set([...Object.values(tires.grip), tires.slipAngle, tires.rolling, tires.softDrag, tires.gearing]), new Set([1]));
-      assert.deepEqual([tires.extraWheelKg, tires.spinMassKg, camber, rollSupport, parts.length, nitrous], [0, 0, 0, 1, 0, null]);
+      assert.deepEqual([tires.extraWheelKg, tires.spinMassKg, camber, rollSupport, added.length, nitrous], [0, 0, 0, 1, 0, null]);
     }
   }
 });
@@ -59,13 +60,14 @@ test('every combination on every car is something physics can run', () => {
   for (const id of VEHICLE_ORDER) {
     const stock = VEHICLE_CATALOG[id];
     const fit = BODY_FIT[id];
-    for (const ride of [stock.stock.rideHeight, 0.12, 0.6]) {
+    for (const ride of [stock.stock.rideHeight, Math.max(0.12, limitsOf(id).rideHeight.min), 0.6]) {
       for (const mods of everyLoadout()) {
         const { spec, config, parts, bare } = resolveVehicle({ ...stockConfig(id), rideHeight: ride, mods });
         const where = `${id} ${ride} ${JSON.stringify(mods)}`;
         const { rideHeight } = config;
         assert.ok(rideHeight >= Math.min(ride, MIN_RIDE_HEIGHT) && rideHeight < 1.8, `${where}: ride ${rideHeight}`);
-        assert.ok(parts.length <= 8, `${where}: ${parts.length} parts`);
+        const added = parts.filter((p) => p.slot !== 'fixture').length;
+        assert.ok(added <= 8 && parts.length <= 16, `${where}: ${added} parts and ${parts.length - added} fixtures`);
         assert.ok(Math.abs(spec.centerOfMass.x) < 1e-3 + 0.32 * (68 / config.massKg), `${where}: lopsided`);
         assert.ok(spec.centerOfMass.y > -spec.halfExtents.y - 0.12 && spec.centerOfMass.y < 0.15, `${where}: com ${spec.centerOfMass.y}`);
         assert.ok(config.massKg > 500 && bare.massKg <= config.massKg, where);

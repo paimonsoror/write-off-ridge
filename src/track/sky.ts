@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import type { SkySpec } from './course-spec.ts';
+import { COAST } from './courses/coast.ts';
 import { createRng, noise1 } from './rng.ts';
 
-/** Direction toward the sun: behind the driver and from the valley side, so hazards face the light. */
-export const SUN_DIRECTION = new THREE.Vector3(0.52, 0.72, 0.46).normalize();
-/** Aerial haze: the colour everything fades to at the horizon. */
-export const HAZE_COLOR = 0xc3e0f0;
+export const sunDirection = (sky: SkySpec): THREE.Vector3 => new THREE.Vector3(...sky.sun).normalize();
+/** The fine-weather sun and haze, for the survival stages and the menus. */
+export const SUN_DIRECTION = sunDirection(COAST.sky);
+export const HAZE_COLOR = COAST.sky.haze;
 
 /**
  * Backdrop meshes are drawn around the camera at infinite depth, after everything else, so they
@@ -48,7 +50,7 @@ const SKY_FRAGMENT = /* glsl */ `
   }
 `;
 
-const TINT_FRAGMENT = /* glsl */ `
+export const TINT_FRAGMENT = /* glsl */ `
   varying vec3 vTint;
   varying vec3 vDirection;
   void main() {
@@ -95,7 +97,7 @@ const SEA_FRAGMENT = /* glsl */ `
   }
 `;
 
-function backdropMaterial(fragmentShader: string, uniforms: Record<string, THREE.IUniform>, tinted: boolean): THREE.ShaderMaterial {
+export function backdropMaterial(fragmentShader: string, uniforms: Record<string, THREE.IUniform>, tinted: boolean): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: BACKDROP_VERTEX,
     fragmentShader,
@@ -107,7 +109,7 @@ function backdropMaterial(fragmentShader: string, uniforms: Record<string, THREE
   });
 }
 
-function backdropMesh(geometry: THREE.BufferGeometry, material: THREE.Material, order: number): THREE.Mesh {
+export function backdropMesh(geometry: THREE.BufferGeometry, material: THREE.Material, order: number): THREE.Mesh {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
   mesh.renderOrder = order;
@@ -124,23 +126,24 @@ export class Sky {
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
 
-  constructor(renderer: THREE.WebGLRenderer, seaLevel: number) {
-    const haze = new THREE.Color(HAZE_COLOR);
+  constructor(renderer: THREE.WebGLRenderer, seaLevel: number, spec: SkySpec = COAST.sky) {
+    const haze = new THREE.Color(spec.haze);
+    const sun = sunDirection(spec);
     const skyMaterial = backdropMaterial(
       SKY_FRAGMENT,
       {
-        zenith: { value: new THREE.Color(0x1560c4) },
-        middle: { value: new THREE.Color(0x4fa9ee) },
+        zenith: { value: new THREE.Color(spec.zenith) },
+        middle: { value: new THREE.Color(spec.middle) },
         haze: { value: haze },
-        ground: { value: new THREE.Color(0xa58a5e) },
-        sunDirection: { value: SUN_DIRECTION },
+        ground: { value: new THREE.Color(spec.ground) },
+        sunDirection: { value: sun },
       },
       false,
     );
     const dome = backdropMesh(new THREE.IcosahedronGeometry(1, 4), skyMaterial, 10);
     const tintMaterial = backdropMaterial(TINT_FRAGMENT, {}, true);
-    const islands = backdropMesh(islandGeometry(haze), tintMaterial, 12);
-    const clouds = backdropMesh(cloudGeometry(haze), tintMaterial, 13);
+    const islands = backdropMesh(islandGeometry(haze, spec), tintMaterial, 12);
+    const clouds = backdropMesh(cloudGeometry(haze, spec, sun), tintMaterial, 13);
 
     // The car reflects sky and clouds above, warm ground below.
     const environmentScene = new THREE.Scene();
@@ -154,10 +157,10 @@ export class Sky {
       vertexShader: SEA_VERTEX,
       fragmentShader: SEA_FRAGMENT,
       uniforms: {
-        deep: { value: new THREE.Color(0x0a6fae) },
-        shallow: { value: new THREE.Color(0x22b8c4) },
+        deep: { value: new THREE.Color(spec.sea.deep) },
+        shallow: { value: new THREE.Color(spec.sea.shallow) },
         haze: { value: haze },
-        sunDirection: { value: SUN_DIRECTION },
+        sunDirection: { value: sun },
         time: this.seaTime,
       },
       depthWrite: false,
@@ -170,6 +173,11 @@ export class Sky {
     this.sea.renderOrder = 11;
 
     this.root.add(dome, this.sea, islands, clouds);
+    if (spec.rainbow) {
+      const rainbow = backdropMesh(rainbowGeometry(spec), tintMaterial, 11.5);
+      this.root.add(rainbow);
+      this.geometries.push(rainbow.geometry);
+    }
     this.geometries.push(dome.geometry, seaGeometry, islands.geometry, clouds.geometry);
     this.materials.push(skyMaterial, tintMaterial, seaMaterial);
   }
@@ -187,8 +195,38 @@ export class Sky {
   }
 }
 
+/** Down the course on the valley side, in flat bands like a child's. */
+function rainbowGeometry(spec: SkySpec): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const tints: number[] = [];
+  const middle = new THREE.Color(spec.middle);
+  const bands = [0xff5a4e, 0xffa53c, 0xffe65a, 0x74e07a, 0x4fb4ff, 0xa884f2].map((hex) => new THREE.Color(hex).lerp(middle, 0.16));
+  const center = new THREE.Vector3(Math.sin(0.32), -0.05, -Math.cos(0.32)).normalize();
+  const right = new THREE.Vector3().crossVectors(center, new THREE.Vector3(0, 1, 0)).normalize();
+  const up = new THREE.Vector3().crossVectors(right, center);
+  const at = (angle: number, radius: number): THREE.Vector3 =>
+    center.clone().multiplyScalar(Math.cos(radius)).addScaledVector(right, Math.cos(angle) * Math.sin(radius)).addScaledVector(up, Math.sin(angle) * Math.sin(radius));
+  const steps = 96;
+  bands.forEach((color, b) => {
+    const [outer, inner] = [0.56 - b * 0.017, 0.56 - (b + 1) * 0.017];
+    for (let i = 0; i < steps; i++) {
+      const [a0, a1] = [(i / steps) * Math.PI, ((i + 1) / steps) * Math.PI];
+      const quad = [at(a0, inner), at(a0, outer), at(a1, outer), at(a1, inner)];
+      if (quad.some((p) => p.y < 0.004)) continue;
+      for (const k of [0, 1, 2, 0, 2, 3]) {
+        positions.push(...quad[k]!.toArray());
+        tints.push(color.r, color.g, color.b);
+      }
+    }
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('tint', new THREE.Float32BufferAttribute(tints, 3));
+  return geometry;
+}
+
 /** Distant headlands on the horizon: faceted ridges in two or three depths of haze. */
-function islandGeometry(haze: THREE.Color): THREE.BufferGeometry {
+function islandGeometry(haze: THREE.Color, spec: SkySpec): THREE.BufferGeometry {
   const positions: number[] = [];
   const tints: number[] = [];
   // azimuth 0 = straight ahead (-Z), positive = right. [centre, half width, height, haze amount]
@@ -197,15 +235,15 @@ function islandGeometry(haze: THREE.Color): THREE.BufferGeometry {
     [-0.22, 0.2, 0.052, 0.55], [0.78, 0.16, 0.04, 0.58], [1.9, 0.5, 0.07, 0.6], [2.9, 0.7, 0.1, 0.7],
     [0.14, 0.075, 0.021, 0.38], [1.42, 0.1, 0.028, 0.4],
   ];
-  const lit = new THREE.Color(0x7fae8c);
-  const shade = new THREE.Color(0x4d7f9c);
+  const lit = new THREE.Color(spec.headlands.lit);
+  const shade = new THREE.Color(spec.headlands.shade);
   ridges.forEach(([center, halfWidth, height, amount], r) => {
     const count = Math.max(8, Math.round(halfWidth * 60));
     const at = (i: number, level: number): [number, number, number] => {
       const u = i / count;
       const azimuth = center + (u * 2 - 1) * halfWidth;
       const envelope = Math.sin(Math.PI * u) ** 0.7;
-      const y = level * envelope * height * (0.66 + 0.34 * noise1(i * 0.62 + r * 17, 5));
+      const y = level * envelope * height * spec.headlands.rise * (0.66 + 0.34 * noise1(i * 0.62 + r * 17, 5));
       return [Math.sin(azimuth), y - (level === 0 ? 0.004 : 0), -Math.cos(azimuth)];
     };
     for (let i = 0; i < count; i++) {
@@ -229,12 +267,12 @@ function islandGeometry(haze: THREE.Color): THREE.BufferGeometry {
 }
 
 /** Flat-bottomed faceted cumulus, shaded once at build time. */
-function cloudGeometry(haze: THREE.Color): THREE.BufferGeometry {
+function cloudGeometry(haze: THREE.Color, spec: SkySpec, sun: THREE.Vector3): THREE.BufferGeometry {
   const rng = createRng(77);
   const positions: number[] = [];
   const tints: number[] = [];
-  const white = new THREE.Color(0xffffff);
-  const shadow = new THREE.Color(0x9fc3e2);
+  const white = new THREE.Color(spec.clouds.lit);
+  const shadow = new THREE.Color(spec.clouds.shade);
   const puff = new THREE.IcosahedronGeometry(1, 2);
   const source = puff.getAttribute('position');
   const a = new THREE.Vector3();
@@ -277,7 +315,7 @@ function cloudGeometry(haze: THREE.Color): THREE.BufferGeometry {
         // Skip what the flat base clipped away and what faces away from the viewer.
         if (normal.lengthSq() < 0.5 || normal.dot(a) > 0) continue;
         const rise = (corners[0].y - center.y) / height;
-        const light = THREE.MathUtils.clamp(0.3 + 0.42 * normal.dot(SUN_DIRECTION) + 0.42 * rise, 0, 1);
+        const light = THREE.MathUtils.clamp(0.3 + 0.42 * normal.dot(sun) + 0.42 * rise, 0, 1);
         const color = shadow.clone().lerp(white, light).lerp(haze, Math.max(0.08, 0.42 - elevation));
         for (const corner of corners) {
           positions.push(corner.x, corner.y, corner.z);

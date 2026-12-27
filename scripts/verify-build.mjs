@@ -152,7 +152,7 @@ async function checkCamerasAndReplay({ page, issues }) {
 /** Two stages, picked by clicking: jump, get marked, watch it again, and home to the mountain. */
 async function checkSurvival({ page, issues }) {
   for (const name of ['Fourteen Buses', 'Low Tide']) {
-    await page.getByRole('button', { name: /all 8 jumps/i }).click();
+    await page.getByRole('button', { name: /^where to/i }).click();
     await page.getByRole('button', { name: new RegExp(`^${name}`) }).click();
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: /^launch/i }).click();
@@ -180,7 +180,9 @@ async function checkSurvival({ page, issues }) {
 
 /** The tricycle, picked by clicking and ridden into the bumps far too fast: somebody has to come off. */
 async function checkRides({ page, issues }) {
-  await page.getByRole('radio', { name: /downhill run/i }).click();
+  await page.getByRole('button', { name: /^where to/i }).click();
+  await page.getByRole('button', { name: /^downhill run/i }).click();
+  await page.keyboard.press('Escape');
   await page.getByRole('radio', { name: /tricycle/i }).click();
   await page.getByRole('button', { name: /^launch/i }).click();
   await phase(page, 'racing');

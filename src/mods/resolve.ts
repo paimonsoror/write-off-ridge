@@ -8,6 +8,7 @@ import { findMod } from './catalog.ts';
 import { ENGINE_SOUNDS, openSound, reshapeSound, RIDE_SOUNDS } from './engine-sounds.ts';
 import { exhaustOutlets, fitParts, FLARE_DEPTH } from './parts.ts';
 import type { PartChoice } from './parts.ts';
+import { fixturesFor } from './fixtures.ts';
 import type { FittedPart, ResolvedVehicle, RunningLoads, SuspensionEffect, TireEffect } from './types.ts';
 
 /** Least ground clearance any combination can end up with, metres. */
@@ -134,28 +135,33 @@ export function resolveVehicle(config: VehicleConfig): ResolvedVehicle {
     trackWidth: stance.track,
     enginePowerKw: stock.enginePowerKw * (exhaust?.power ?? 1),
   };
-  const parts = fitParts(choice, spec, stance.rideHeight, fit);
+  // The factory weight includes what the vehicle came with, whether or not it is still on.
+  const fixtures = fixturesFor(modelId, mods);
+  const parts = [...fitParts(choice, spec, stance.rideHeight, fit), ...fixtures.fitted];
 
   const extraWheelKg = wheelKg(stance.radius, stance.width) * (tire?.density ?? 1) - wheelKg(stock.wheelRadius, stock.wheelWidth);
   const hubY = restHubY(spec, stance.rideHeight);
   const hubMoved = hubY - restHubY(stock, config.rideHeight);
+  const own = without({ massKg: config.massKg, centerOfMass: stock.centerOfMass }, fixtures.all);
   const bare = {
-    massKg: config.massKg + 4 * extraWheelKg + (suspension?.massKg ?? 0),
+    massKg: own.massKg + 4 * extraWheelKg + (suspension?.massKg ?? 0),
     centerOfMass: blend(
-      { ...stock.centerOfMass, y: stock.centerOfMass.y + AXLE_SHARE * hubMoved },
-      config.massKg,
+      { ...own.centerOfMass, y: own.centerOfMass.y + AXLE_SHARE * hubMoved },
+      own.massKg,
       [{ massKg: 4 * extraWheelKg + (suspension?.massKg ?? 0), position: { x: 0, y: hubY, z: 0 } }],
     ),
   };
   const total = addParts(bare, parts, 0);
-  spec.centerOfMass = total.centerOfMass;
+  // Taking the fixtures off and putting them back again must not leave a rounding error behind.
+  const isStock = Object.keys(mods).length === 0;
+  spec.centerOfMass = isStock ? { ...stock.centerOfMass } : total.centerOfMass;
 
   const sound = exhaust ? reshapeSound(ENGINE_SOUNDS[modelId], exhaust.sound) : { ...ENGINE_SOUNDS[modelId] };
   return {
     base,
     config: {
       ...base,
-      massKg: total.massKg,
+      massKg: isStock ? config.massKg : total.massKg,
       suspensionStiffness: config.suspensionStiffness * (tire?.stiffness ?? 1) * (suspension?.stiffness ?? 1),
       suspensionDamping: config.suspensionDamping * (tire?.damping ?? 1) * (suspension?.damping ?? 1),
       rideHeight: stance.rideHeight,
@@ -235,6 +241,15 @@ function addParts(bare: ResolvedVehicle['bare'], parts: readonly FittedPart[], l
     armor,
     hasExhaust: on.some((p) => p.slot === 'exhaust') || !parts.some((p) => p.slot === 'exhaust'),
   };
+}
+
+/** What is left of a weight when some of the pieces that make it up are taken away. */
+function without(whole: ResolvedVehicle['bare'], pieces: readonly FittedPart[]): ResolvedVehicle['bare'] {
+  if (pieces.length === 0) return whole;
+  const massKg = whole.massKg - pieces.reduce((sum, p) => sum + p.massKg, 0);
+  const at = (axis: keyof Vec3): number =>
+    (whole.centerOfMass[axis] * whole.massKg - pieces.reduce((sum, p) => sum + p.massKg * p.position[axis], 0)) / massKg;
+  return { massKg, centerOfMass: { x: at('x'), y: at('y'), z: at('z') } };
 }
 
 function blend(center: Vec3, massKg: number, extras: readonly { massKg: number; position: Vec3 }[]): Vec3 {

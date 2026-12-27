@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BACKDROP_STEP } from './ink-materials.ts';
 
-const VERTEX = /* glsl */ `
+export const VERTEX = /* glsl */ `
 varying vec2 vUv;
 void main() {
   vUv = position.xy * 0.5 + 0.5;
@@ -29,6 +29,8 @@ uniform vec2 uSun;
 uniform vec3 uHaze;
 /** Line width in units of 1080p pixels. */
 uniform float uWide;
+/** 0 = the full weight of ink everywhere. */
+uniform float uCalm;
 
 const float SKY = ${(1 - 3.2 * BACKDROP_STEP).toFixed(8)};
 
@@ -121,6 +123,16 @@ void main() {
   float grey = dot(color, vec3(0.2126, 0.7152, 0.0722));
   color = max(vec3(0.0), mix(vec3(grey), color, 1.0 + uPen.w));
   vec3 ink = mix(vec3(0.02, 0.1, 0.085), uHaze * 0.62, smoothstep(160.0, 1500.0, z) * 0.85);
+  if (uCalm > 0.0) {
+    // Loud colours come down to the others' level. Hazard stripes are close and keep theirs.
+    float far = smoothstep(14.0, 90.0, z) * step(z, 2900.0);
+    float loud = max(color.r, max(color.g, color.b)) - min(color.r, min(color.g, color.b));
+    color = mix(color, mix(vec3(grey), color, 0.72) * vec3(0.98, 1.0, 1.03), uCalm * far * smoothstep(0.25, 0.6, loud));
+    float air = (1.0 - exp(-z / 900.0)) * 0.8 * step(z, 2900.0);
+    color = mix(color, uHaze, air * uCalm);
+    line *= mix(1.0, mix(1.0, 0.3, smoothstep(12.0, 120.0, z)), uCalm);
+    ink = mix(ink, color * 0.26, uCalm * 0.8);
+  }
   color = mix(color, ink, line);
   // Brightness rides along in alpha for the smoothing pass.
   gl_FragColor = vec4(color, dot(color, vec3(0.299, 0.587, 0.114)));
@@ -131,7 +143,7 @@ void main() {
  * brightness runs at a pixel and blur along the edge, never across it. Multisampling would need its
  * depth resolved for the outlines, and on integrated GPUs that alone costs more than the whole look.
  */
-const SMOOTH = /* glsl */ `
+export const SMOOTH = /* glsl */ `
 varying vec2 vUv;
 uniform sampler2D tInked;
 uniform vec2 uTexel;
@@ -193,6 +205,7 @@ export class InkPass {
         uSun: { value: this.sun },
         uHaze: { value: this.haze },
         uWide: { value: 1 },
+        uCalm: { value: 0 },
       },
       depthTest: false,
       depthWrite: false,
@@ -213,6 +226,10 @@ export class InkPass {
     this.quad = new THREE.Mesh(triangle, this.material);
     this.quad.frustumCulled = false;
     this.stage.add(this.quad);
+  }
+
+  set calm(amount: number) {
+    this.material.uniforms['uCalm']!.value = amount;
   }
 
   setSize(width: number, height: number): void {

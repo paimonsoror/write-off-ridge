@@ -18,12 +18,15 @@ export const BONE = {
   hand: 11, foot: 13, thumb: 15,
   /** Cape, tie or coat tails, link by link. */
   tail: 17,
-  /** Things carried, which can all be dropped. */
+  /** Things carried or worn on the head, which can all be dropped. */
   prop: 21,
+  pupil: 32, lid: 34,
+  /** Follows the chest, but gets out of the way of the rider's own view. */
+  collar: 36,
 } as const;
 export const TAIL_LINKS = 4;
-export const PROP_LIMIT = 11;
-export const RIDER_BONES = BONE.prop + PROP_LIMIT;
+export const PROP_LIMIT = BONE.pupil - BONE.prop;
+export const RIDER_BONES = BONE.collar + 1;
 /** Limbs with a rotation of their own: the eleven, hands and feet. */
 export const POSED = 15;
 
@@ -64,6 +67,9 @@ const CHAIN: readonly Attachment[] = [
     ];
   }),
 ];
+/** The attachment of each limb to its parent, and of the first thing that hangs from it. */
+const HUNG = Array.from({ length: POSED }, (_, limb) => CHAIN.find((c) => c.limb === limb));
+const HANGING = Array.from({ length: POSED }, (_, limb) => CHAIN.find((c) => c.parent === limb));
 
 const v1 = new THREE.Vector3();
 const v2 = new THREE.Vector3();
@@ -76,7 +82,7 @@ export class RiderPose {
   readonly turns: THREE.Quaternion[] = Array.from({ length: POSED }, () => new THREE.Quaternion());
   /** Limb centres, filled in by `join`. */
   readonly centers: THREE.Vector3[] = Array.from({ length: POSED }, () => new THREE.Vector3());
-  /** Arms and legs may reach a little further than they really go. */
+  /** Limbs are rubber: longer means thinner. */
   readonly stretch = new Float32Array(POSED).fill(1);
 
   copy(other: RiderPose): this {
@@ -117,7 +123,9 @@ export class RiderPose {
 
   /** Matrix taking the standing limb to its place. */
   matrix(limb: number, out: THREE.Matrix4): THREE.Matrix4 {
-    out.compose(this.centers[limb]!, this.turns[limb]!, v1.set(1, this.stretch[limb]!, 1));
+    const long = this.stretch[limb]!;
+    const wide = 1 / Math.sqrt(long);
+    out.compose(this.centers[limb]!, this.turns[limb]!, v1.set(wide, long, wide));
     return out.multiply(m1.makeTranslation(v2.copy(REST[limb]!).negate()));
   }
 }
@@ -147,10 +155,10 @@ const bend = new THREE.Vector3();
  * to go; `hinge` is +1 where that is the back of the joint (elbows) and -1 where it is the front.
  */
 export function reach(pose: RiderPose, upper: number, target: THREE.Vector3, pole: THREE.Vector3, hinge: 1 | -1): void {
-  const link = CHAIN.find((c) => c.limb === upper)!;
   const lower = upper + 2;
-  const next = CHAIN.find((c) => c.limb === lower)!;
-  const end = CHAIN.find((c) => c.parent === lower)!;
+  const link = HUNG[upper]!;
+  const next = HUNG[lower]!;
+  const end = HANGING[lower]!;
   root.copy(link.onParent).applyQuaternion(pose.turns[link.parent]!).add(pose.centers[link.parent]!);
   const a = link.onLimb.y - next.onParent.y;
   const b = next.onLimb.y - end.onParent.y;

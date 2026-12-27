@@ -41,7 +41,39 @@ export function place(at: V3, rx = 0, ry = 0, rz = 0): Transform {
 }
 
 const CREASE_COS = Math.cos((47 * Math.PI) / 180);
-const color = new Color();
+
+/** Numbers rows of `width` whole numbers by first appearance; equal rows get the same number. */
+function numberEqual(rows: Int32Array, width: number): { ids: Uint32Array; firsts: Uint32Array; count: number } {
+  const n = rows.length / width;
+  const mask = (1 << (32 - Math.clz32(n * 2))) - 1;
+  // One more than the row's number, so that zero means free.
+  const slots = new Int32Array(mask + 1);
+  const ids = new Uint32Array(n);
+  const firsts = new Uint32Array(n);
+  let count = 0;
+  for (let i = 0; i < n; i++) {
+    let h = 0;
+    for (let k = 0; k < width; k++) h = Math.imul(h ^ rows[i * width + k]!, 0x9e3779b1) ^ (h >>> 15);
+    h = (h ^ (h >>> 13)) & mask;
+    for (; ; h = (h + 1) & mask) {
+      const held = slots[h]! - 1;
+      if (held < 0) {
+        firsts[count] = i;
+        ids[i] = count++;
+        slots[h] = count;
+        break;
+      }
+      const f = firsts[held]! * width;
+      let k = 0;
+      while (k < width && rows[f + k] === rows[i * width + k]) k++;
+      if (k === width) {
+        ids[i] = held;
+        break;
+      }
+    }
+  }
+  return { ids, firsts, count };
+}
 
 export class PartBuilder {
   /** While set, every triangle is also emitted mirrored in X into this builder. */
@@ -67,6 +99,9 @@ export class PartBuilder {
   private readonly triTier: number[] = [];
   private readonly surfs: Surf[] = [];
   private readonly surfIds = new Map<string, number>();
+  /** Finishes already looked up, by object: most are shared constants. */
+  private readonly known = new Map<Surf, number>();
+  private readonly twins = new Map<Surf, Surf>();
   private readonly stack: Transform[] = [];
 
   get isEmpty(): boolean {
@@ -88,16 +123,21 @@ export class PartBuilder {
   }
 
   private push(a: V3, b: V3, c: V3, s: Surf, ua: UV, ub: UV, uc: UV): void {
-    if (this.tag !== null && s.light !== this.tag) s = { ...s, light: this.tag };
-    const key = `${s.color},${s.rough},${s.metal},${s.coat},${s.light}`;
-    let id = this.surfIds.get(key);
+    const isTagged = this.tag !== null && s.light !== this.tag;
+    let id = isTagged ? undefined : this.known.get(s);
     if (id === undefined) {
-      id = this.surfs.length;
-      this.surfs.push(s);
-      this.surfIds.set(key, id);
+      if (isTagged) s = { ...s, light: this.tag! };
+      const key = `${s.color},${s.rough},${s.metal},${s.coat},${s.light}`;
+      id = this.surfIds.get(key);
+      if (id === undefined) {
+        id = this.surfs.length;
+        this.surfs.push(s);
+        this.surfIds.set(key, id);
+      }
+      this.known.set(s, id);
     }
-    this.corners.push(...a, ...b, ...c);
-    this.uvs.push(...ua, ...ub, ...uc);
+    this.corners.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    this.uvs.push(ua[0], ua[1], ub[0], ub[1], uc[0], uc[1]);
     this.triSurf.push(id);
     this.triSmooth.push(this.smooth);
     this.triTier.push(this.isStandIn ? 3 : this.isTailpipe ? 2 : this.casts ? 0 : 1);
@@ -147,7 +187,7 @@ export class PartBuilder {
         [-a[0], a[1], a[2]],
         [-c[0], c[1], c[2]],
         [-b[0], b[1], b[2]],
-        m === s.light ? s : { ...s, light: m },
+        m === s.light ? s : this.twinOf(s, m),
         ua,
         uc,
         ub,
@@ -158,6 +198,15 @@ export class PartBuilder {
       twin.isTailpipe = isTailpipe;
       twin.tag = tag;
     }
+  }
+
+  private twinOf(s: Surf, light: number): Surf {
+    let twin = this.twins.get(s);
+    if (twin?.light !== light) {
+      twin = { ...s, light };
+      this.twins.set(s, twin);
+    }
+    return twin;
   }
 
   /** a-b-c-d in order around the quad. Split along the shorter diagonal. */
@@ -323,28 +372,23 @@ export class PartBuilder {
     const c = this.corners;
     const cornerCount = triCount * 3;
 
-    const weld = new Map<string, number>();
-    const cornerWeld = new Uint32Array(cornerCount);
-    for (let i = 0; i < cornerCount; i++) {
-      const key = `${Math.round(c[i * 3]! * 5e3)},${Math.round(c[i * 3 + 1]! * 5e3)},${Math.round(c[i * 3 + 2]! * 5e3)}`;
-      let id = weld.get(key);
-      if (id === undefined) {
-        id = weld.size;
-        weld.set(key, id);
-      }
-      cornerWeld[i] = id;
-    }
+    // Corners within a fifth of a millimetre count as one point.
+    const grid = new Int32Array(cornerCount * 3);
+    for (let i = 0; i < grid.length; i++) grid[i] = Math.round(c[i]! * 5e3);
+    const weld = numberEqual(grid, 3);
 
-    const face = new Float32Array(triCount * 3);
     const unit = new Float32Array(triCount * 3);
     for (let t = 0; t < triCount; t++) {
       const o = t * 9;
-      const n = cross(
-        [c[o + 3]! - c[o]!, c[o + 4]! - c[o + 1]!, c[o + 5]! - c[o + 2]!],
-        [c[o + 6]! - c[o]!, c[o + 7]! - c[o + 1]!, c[o + 8]! - c[o + 2]!],
+      const n = normalize(
+        cross(
+          [c[o + 3]! - c[o]!, c[o + 4]! - c[o + 1]!, c[o + 5]! - c[o + 2]!],
+          [c[o + 6]! - c[o]!, c[o + 7]! - c[o + 1]!, c[o + 8]! - c[o + 2]!],
+        ),
       );
-      face.set(n, t * 3);
-      unit.set(normalize(n), t * 3);
+      unit[t * 3] = n[0];
+      unit[t * 3 + 1] = n[1];
+      unit[t * 3 + 2] = n[2];
     }
 
     // Union corners that meet at a point and are within the crease angle of each other.
@@ -357,55 +401,63 @@ export class PartBuilder {
       }
       return i;
     };
-    const byWeld: number[][] = Array.from({ length: weld.size }, () => []);
-    for (let i = 0; i < cornerCount; i++) byWeld[cornerWeld[i]!]!.push(i);
-    for (const list of byWeld) {
-      for (let i = 0; i < list.length; i++) {
-        for (let j = i + 1; j < list.length; j++) {
-          const a = Math.floor(list[i]! / 3);
-          const b = Math.floor(list[j]! / 3);
+    // Corners sorted by the point they sit on; `starts` says where each point's run begins.
+    const starts = new Uint32Array(weld.count + 1);
+    for (let i = 0; i < cornerCount; i++) starts[weld.ids[i]! + 1]!++;
+    for (let i = 0; i < weld.count; i++) starts[i + 1]! += starts[i]!;
+    const filled = starts.slice();
+    const sorted = new Uint32Array(cornerCount);
+    for (let i = 0; i < cornerCount; i++) sorted[filled[weld.ids[i]!]!++] = i;
+    for (let w = 0; w < weld.count; w++) {
+      const end = starts[w + 1]!;
+      for (let i = starts[w]!; i < end; i++) {
+        const a = (sorted[i]! / 3) | 0;
+        for (let j = i + 1; j < end; j++) {
+          const b = (sorted[j]! / 3) | 0;
           if (this.triSmooth[a] !== this.triSmooth[b]) continue;
           const d = unit[a * 3]! * unit[b * 3]! + unit[a * 3 + 1]! * unit[b * 3 + 1]! + unit[a * 3 + 2]! * unit[b * 3 + 2]!;
-          if (d >= CREASE_COS) parent[find(list[i]!)] = find(list[j]!);
+          if (d >= CREASE_COS) parent[find(sorted[i]!)] = find(sorted[j]!);
         }
       }
     }
 
-    const groupIds = new Map<number, number>();
-    const vertexIds = new Map<string, number>();
-    const position: number[] = [];
-    const colors: number[] = [];
-    const surfs: number[] = [];
-    const uvs: number[] = [];
-    const groups: number[] = [];
-    const index = new Uint32Array(cornerCount);
+    const groupOf = new Int32Array(cornerCount).fill(-1);
+    let groupCount = 0;
+    const corner = new Int32Array(cornerCount * 4);
+    for (let i = 0; i < cornerCount; i++) {
+      const root = find(i);
+      if (groupOf[root] === -1) groupOf[root] = groupCount++;
+      corner[i * 4] = groupOf[root]!;
+      corner[i * 4 + 1] = this.triSurf[(i / 3) | 0]!;
+      corner[i * 4 + 2] = Math.round(this.uvs[i * 2]! * 1e4);
+      corner[i * 4 + 3] = Math.round(this.uvs[i * 2 + 1]! * 1e4);
+    }
+    const { ids: index, firsts, count } = numberEqual(corner, 4);
+    const tints = this.surfs.map((s) => new Color(s.color));
+    const position = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const surfs = new Float32Array(count * 4);
+    const uvs = new Float32Array(count * 2);
+    const groups = new Uint32Array(count);
+    for (let v = 0; v < count; v++) {
+      const i = firsts[v]!;
+      for (let k = 0; k < 3; k++) position[v * 3 + k] = c[i * 3 + k]!;
+      const sid = corner[i * 4 + 1]!;
+      const [s, tint] = [this.surfs[sid]!, tints[sid]!];
+      colors[v * 3] = tint.r;
+      colors[v * 3 + 1] = tint.g;
+      colors[v * 3 + 2] = tint.b;
+      surfs[v * 4] = s.rough;
+      surfs[v * 4 + 1] = s.metal;
+      surfs[v * 4 + 2] = s.coat;
+      surfs[v * 4 + 3] = s.light;
+      uvs[v * 2] = this.uvs[i * 2]!;
+      uvs[v * 2 + 1] = this.uvs[i * 2 + 1]!;
+      groups[v] = corner[i * 4]!;
+    }
     let shadowCount = 0;
     let pipesFrom = 0;
     let coreCount = 0;
-    for (let i = 0; i < cornerCount; i++) {
-      const root = find(i);
-      let group = groupIds.get(root);
-      if (group === undefined) {
-        group = groupIds.size;
-        groupIds.set(root, group);
-      }
-      const sid = this.triSurf[Math.floor(i / 3)]!;
-      const [u, v] = [this.uvs[i * 2]!, this.uvs[i * 2 + 1]!];
-      const key = `${group},${sid},${u.toFixed(4)},${v.toFixed(4)}`;
-      let id = vertexIds.get(key);
-      if (id === undefined) {
-        id = vertexIds.size;
-        vertexIds.set(key, id);
-        position.push(c[i * 3]!, c[i * 3 + 1]!, c[i * 3 + 2]!);
-        const s = this.surfs[sid]!;
-        color.setHex(s.color);
-        colors.push(color.r, color.g, color.b);
-        surfs.push(s.rough, s.metal, s.coat, s.light);
-        uvs.push(u, v);
-        groups.push(group);
-      }
-      index[i] = id;
-    }
 
     // Shadow casters first and the stand-in interior last, so either can be cut off by a draw range.
     const ordered = new Uint32Array(cornerCount);
@@ -421,19 +473,19 @@ export class PartBuilder {
     }
 
     const data: PartData = {
-      position: new Float32Array(position),
+      position,
       normal: new Float32Array(position.length),
-      color: new Float32Array(colors),
-      surf: new Float32Array(surfs),
-      uv: new Float32Array(uvs),
+      color: colors,
+      surf: surfs,
+      uv: uvs,
       index: ordered,
       shadowCount,
       pipesFrom,
       coreCount,
-      normalGroup: new Uint32Array(groups),
-      groupCount: groupIds.size,
+      normalGroup: groups,
+      groupCount,
     };
-    computeGroupNormals(data.position, data.normal, data.index, data.normalGroup, new Float32Array(groupIds.size * 3));
+    computeGroupNormals(data.position, data.normal, data.index, data.normalGroup, new Float32Array(groupCount * 3));
     return data;
   }
 }

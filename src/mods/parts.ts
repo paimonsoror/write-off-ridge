@@ -129,6 +129,11 @@ function bodyParts(style: BodyStyle | null, spec: VehicleSpec, fit: BodyFit, flo
     return [['fender_front', front] as const, ['fender_rear', rear] as const].flatMap(([id, a]) => {
       const reach = a.r + 0.13;
       const out = a.x + FLARE_DEPTH;
+      if (a.bogie) {
+        const long = a.bogie + reach;
+        return pair(id, 'body', [a.x - 0.42, a.y - 0.02, a.z - long], [out, a.y + reach, a.z + long],
+          [[out, a.y + a.r, a.z - a.bogie], [out, a.y + a.r, a.z + a.bogie]], traits);
+      }
       const low = Math.max(a.y - 0.02, sill.y - 0.02);
       return pair(id, 'body', [a.x - (a.isFlared ? 0.2 : 0.09), low, a.z - reach], [out, a.y + reach, a.z + reach],
         [[out, a.y + a.r * 0.75, a.z - a.r * 0.6], [out, a.y + a.r * 0.75, a.z + a.r * 0.6]], traits);
@@ -138,7 +143,8 @@ function bodyParts(style: BodyStyle | null, spec: VehicleSpec, fit: BodyFit, flo
     const face = nose.bar - 0.11;
     const low = nose.y + 0.02;
     const high = nose.top + 0.07;
-    const belly = Math.max(sill.y - 0.06, floor);
+    // A lorry's bumper hangs lower than its sills.
+    const belly = Math.min(Math.max(sill.y - 0.06, floor), nose.y - 0.03);
     const tubeY = Math.max(sill.y - 0.01, floor + 0.04);
     const out = sill.x + 0.13;
     return [

@@ -54,7 +54,7 @@ const WIDTH = 300;
 const HEIGHT = 150;
 
 /** Where the vehicle's damage zones are in its picture: side on, nose to the right, wheels on the bottom edge. */
-function zonesIn(spec: VehicleSpec, frame: Box): Record<'front' | 'rear' | 'sides' | 'roof', Box> & { wheels: Box[] } {
+function zonesIn(spec: VehicleSpec, frame: Box): Record<'front' | 'rear' | 'sides' | 'roof' | 'belly', Box> & { wheels: Box[] } {
   const { halfExtents, wheelbase, axleOffset = 0, wheelRadius, beltline, trailer, stock } = spec;
   const axles = [axleOffset - wheelbase / 2, axleOffset + wheelbase / 2].map((z) => ({ z, r: wheelRadius }));
   let tail = halfExtents.z;
@@ -77,6 +77,7 @@ function zonesIn(spec: VehicleSpec, frame: Box): Record<'front' | 'rear' | 'side
     rear: { ...along(0, 0.24), y0: belt, y1: y(sill) },
     sides: { ...along(0.3, 0.7), y0: belt, y1: y(sill) },
     roof: { ...along(0.26, 0.72), y0: top, y1: belt },
+    belly: { ...along(0.04, 0.96), y0: y(sill + halfExtents.y * 0.35), y1: y(sill * 0.8) },
     wheels: axles.map(({ z, r }) => ({ x0: x(z + r), x1: x(z - r), y0: y(2 * r), y1: y(0) })),
   };
 }
@@ -99,6 +100,7 @@ export function damageDiagram(modelId: VehicleModelId, { zones }: DamageState): 
       penMarks(at.rear, zones.rear, 3),
       penMarks(at.sides, zones.left + zones.right, 5),
       penMarks(at.roof, zones.roof, 7),
+      penMarks(at.belly, zones.wheels / 2, 9, 0.8),
       ...at.wheels.map((wheel, i) => penMarks(wheel, zones.wheels / 2, 20 + i, 0.6)),
     ];
     root.append(

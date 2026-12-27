@@ -1,4 +1,4 @@
-/* Survival mode: the jump dashboard and its claim. */
+/* Survival mode: drawings of a jump, and its dashboard. */
 .wo-ui {
   .picture-frame {
     display: block;
@@ -20,22 +20,9 @@
 
   /* ---------------------------------------------------------------- the jump */
 
-  /* The lip and the landing appear under the top sign, so Totaled moves to the corner the zones left empty. */
-  .is-stage .hud-top {
-    position: static;
-  }
-  .is-stage .hanger {
-    position: absolute;
-    left: 1.3em;
-    bottom: 1.3em;
-    margin: 0;
-    padding: 0;
-    .link {
-      display: none;
-    }
-    .hit {
-      top: 0.3em;
-    }
+  /* No zone sign below it here. */
+  .is-stage .totaled {
+    bottom: 0.9em;
   }
 
   /* Brown like the other attractions; turned inside out while the count is still running. */
@@ -43,21 +30,21 @@
     display: grid;
     grid-template-columns: auto 1fr;
     align-items: center;
-    column-gap: 0.9em;
+    column-gap: 0.7em;
     position: absolute;
     top: 0.9em;
-    left: calc(50% - 10.7em);
-    width: 21.4em;
-    padding: 0.7em 1.1em 0.85em;
+    left: calc(50% - 9.6em);
+    width: 19.2em;
+    padding: 0.5em 0.85em 0.65em;
     color: #fff;
     background: var(--color-scenic);
-    outline: 0.14em solid #fff;
-    outline-offset: -0.32em;
+    outline: 1px solid rgb(255 255 255 / 0.75);
+    outline-offset: -0.25em;
     contain: layout paint style;
   }
   .stage-figure {
     min-width: 1.15em;
-    font-size: 5em;
+    font-size: 3.5em;
     font-weight: 900;
     letter-spacing: -0.04em;
     line-height: 0.84;
@@ -70,8 +57,8 @@
     line-height: 1.12;
     white-space: nowrap;
     b {
-      font-size: 1.4em;
-      font-weight: 900;
+      font-size: 1.1em;
+      font-weight: 800;
     }
     span {
       font-weight: 600;
@@ -80,8 +67,8 @@
   .stage-bar {
     position: relative;
     grid-column: 1 / -1;
-    height: 0.7em;
-    margin-top: 0.4em;
+    height: 0.5em;
+    margin-top: 0.35em;
     background: rgb(0 0 0 / 0.35);
     overflow: hidden;
   }
@@ -125,99 +112,6 @@
     .stage-bar::after {
       --notch: var(--color-warn);
     }
-  }
-
-  /* ---------------------------------------------------------------- the claim */
-
-  .incident-sketch {
-    aspect-ratio: 300 / 54;
-    border: 0.12em solid #000;
-    .pen {
-      stroke-width: 1.3;
-    }
-  }
-  .jump-sheet {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-    gap: 1.4em;
-  }
-  .jump-facts {
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    gap: 0.5em;
-    .plan-box {
-      flex: 1;
-      display: flex;
-      align-items: center;
-      gap: 0.4em;
-      padding-right: 0.8em;
-    }
-    .plan {
-      flex: 1;
-      min-width: 0;
-    }
-    p {
-      display: grid;
-      justify-items: end;
-      font-weight: 700;
-      line-height: 1.05;
-    }
-    p b {
-      font-size: 1.75em;
-      font-weight: 900;
-      color: #000;
-    }
-    .field {
-      grid-template-columns: 8.6em 1fr;
-    }
-  }
-  .claim .score {
-    align-self: start;
-    tfoot th {
-      font-size: 1.3em;
-      font-weight: 900;
-      line-height: 1.05;
-      small {
-        display: block;
-        font-weight: 600;
-      }
-      .pen-note {
-        margin-left: 0.4em;
-        font-size: 1.5em;
-      }
-    }
-    tfoot td {
-      padding-top: 0.12em;
-      font-size: 2.3em;
-      font-weight: 900;
-      letter-spacing: -0.02em;
-      line-height: 1.1;
-    }
-  }
-  .points-total {
-    position: relative;
-    display: inline-block;
-  }
-  .pen-ring {
-    position: absolute;
-    inset: -0.12em -0.3em 0.02em;
-    width: calc(100% + 0.6em);
-    height: calc(100% + 0.1em);
-    overflow: visible;
-  }
-  /* A sweep's seal is a sticker, slapped half over the sketch that earned it. */
-  .is-jump .seal {
-    z-index: 1;
-    width: 9.8em;
-    height: 9.8em;
-    margin: -1em -0.5em -2.9em 0;
-    span {
-      font-size: 1.45em;
-    }
-  }
-  .is-jump .act-primary {
-    font-size: 1.12em;
   }
 
   @media (max-width: 900px) {

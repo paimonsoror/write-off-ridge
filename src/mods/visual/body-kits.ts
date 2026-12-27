@@ -134,8 +134,26 @@ export function diffuser(b: PartBuilder, k: Bench, box: Box): void {
 }
 
 /** Bolted-on arch extension for the right-hand side. */
+/** One sheet bent over both axles of a bogie, on two brackets. */
+function mudguard(b: PartBuilder, k: Bench, box: Box, a: { z: number; y: number; r: number }, apart: number): void {
+  const r = a.r + 0.05;
+  const over: [number, number][] = [
+    ...steps(0.05, Math.PI / 2, 0.24).map((t): [number, number] => [a.z - apart - Math.cos(t) * r, a.y + Math.sin(t) * r]),
+    ...steps(Math.PI / 2, Math.PI - 0.05, 0.24).map((t): [number, number] => [a.z + apart - Math.cos(t) * r, a.y + Math.sin(t) * r]),
+  ];
+  const middle: V3 = [(box.x0 + box.x1) / 2, a.y, a.z];
+  const [inner, outer] = [box.x0 + 0.01, box.x1 - 0.01];
+  const sheet = (y: number): V3[][] => over.map(([z, h]) => [[inner, h + y, z], [outer, h + y, z]]);
+  b.grid(sheet(0), k.paint, { out: middle });
+  b.grid(sheet(-0.012), S.black, { in: middle });
+  // Rolled edges, and arms back to the chassis rail.
+  for (const x of [inner, outer]) b.tube(over.map(([z, h]): V3 => [x, h, z]), 0.014, S.chrome, 5);
+  for (const z of [a.z - apart, a.z + apart]) b.tube([[inner + 0.02, a.y + r - 0.03, z], [inner - 0.02, a.y + r - 0.12, z]], 0.016, S.darkSteel, 5);
+}
+
 export function flare(b: PartBuilder, k: Bench, box: Box, isFront: boolean): void {
   const a = isFront ? k.fit.front : k.fit.rear;
+  if (a.bogie) return mudguard(b, k, box, a, a.bogie);
   const out = box.x1;
   // A factory flare stands off the wing, so the skin to land on is further in.
   const inset = a.isFlared ? 0.19 : 0.075;
@@ -232,8 +250,9 @@ export function skidPlate(b: PartBuilder, k: Bench, box: Box): void {
       b.box([x, (rows[0]![1] + belly) / 2 - 0.002, (box.z0 + knee) / 2], [0.05, 0.012, len * 0.75], S.darkSteel, { bevel: 0.004, rx: slope });
       b.box([x, belly + 0.001, (knee + box.z1) / 2], [0.05, 0.002, (box.z1 - knee) * 0.8], S.darkSteel);
     }
-    // Hangers up to the rails.
-    for (const zz of [knee + 0.05, box.z1 - 0.06]) b.box([wide - 0.05, (belly + k.fit.sill.y) / 2 + 0.03, zz], [0.03, Math.abs(k.fit.sill.y - belly) + 0.06, 0.05], ARMOR);
+    // Hangers up to the rails, wherever those are on something with its sills up in the air.
+    const rail = k.fit.sill.y - belly > 0.2 ? belly + 0.01 : k.fit.sill.y;
+    for (const zz of [knee + 0.05, box.z1 - 0.06]) b.box([wide - 0.05, (belly + rail) / 2 + 0.03, zz], [0.03, Math.abs(rail - belly) + 0.06, 0.05], ARMOR);
     b.casts = true;
   });
 }

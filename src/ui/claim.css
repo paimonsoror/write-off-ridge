@@ -1,0 +1,382 @@
+/*
+ * The damage claim. The wreck, the photographs and the pink note are the show; the rest is paper and ink,
+ * laid out like the garage: a card on the left, one way on at the right, and a quiet row underneath.
+ */
+.wo-ui .claim {
+  --rule: 1px solid rgb(5 26 22 / 0.22);
+  --quiet: #45574f;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  overflow: clip;
+
+  button {
+    color: inherit;
+  }
+  small {
+    font-size: max(12px, 0.86em);
+  }
+  .defs {
+    position: absolute;
+  }
+  .hero {
+    position: relative;
+  }
+
+  /* ---------------------------------------------------------------- how bad it is */
+
+  .toll {
+    position: absolute;
+    left: 0.9em;
+    bottom: 0.9em;
+    min-width: 11em;
+    padding: 0.7em 1em 0.5em;
+    background: var(--paper);
+  }
+  .toll strong {
+    display: block;
+    font-size: 3em;
+    font-weight: 900;
+    line-height: 1;
+    letter-spacing: -0.02em;
+  }
+  .toll p {
+    color: var(--quiet);
+  }
+  .toll b {
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  /* The adjuster's copy: always pink. */
+  .slip {
+    position: absolute;
+    right: 1.2em;
+    top: 1.2em;
+    width: 19em;
+    padding: 0.9em 1.1em 1em;
+    background: #f8d3d9;
+    transform: rotate(1.2deg);
+  }
+  .slip header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1em;
+    padding-bottom: 0.2em;
+    border-bottom: 1px solid rgb(5 26 22 / 0.45);
+  }
+  .slip h1 {
+    font-size: 1.15em;
+    font-weight: 800;
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+  .slip header p {
+    text-align: right;
+  }
+  .verdict {
+    margin-top: 0.6em;
+    font-weight: 600;
+  }
+  .adjuster {
+    display: block;
+    margin-top: 0.4em;
+    font: 400 1.6em / 1.05 var(--font-pen);
+    color: var(--pen);
+    quotes: none;
+  }
+
+  .stamp {
+    width: fit-content;
+    max-width: 9em;
+    margin: 0.5em 0 -0.2em auto;
+    padding: 0.32em 0.55em 0.12em;
+    font-size: 1.35em;
+    font-weight: 900;
+    line-height: 1;
+    text-align: center;
+    text-wrap: balance;
+    text-transform: uppercase;
+    color: var(--red);
+    border: 2px solid;
+    border-radius: 0.2em;
+    transform: rotate(-5deg);
+    animation: slam 200ms 850ms cubic-bezier(0.5, 0, 0.9, 0.6) backwards;
+  }
+  .stamp-good {
+    color: var(--green);
+  }
+  .stamp-fair {
+    color: #66401f;
+  }
+  .seal {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 9em;
+    height: 9em;
+    margin: -0.4em -0.6em -3.6em auto;
+    transform: rotate(-9deg);
+    animation: slam 220ms 850ms cubic-bezier(0.5, 0, 0.9, 0.6) backwards;
+  }
+  .seal svg {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+  }
+  .seal-foil {
+    fill: var(--yellow);
+  }
+  .seal-ring {
+    fill: none;
+    stroke: var(--ink);
+    stroke-width: 2;
+  }
+  .seal span {
+    position: relative;
+    max-width: 4.8em;
+    padding-top: 0.15em;
+    font-size: 1.2em;
+    font-weight: 800;
+    line-height: 1;
+    text-align: center;
+  }
+
+  /* ---------------------------------------------------------------- what now */
+
+  .tweak {
+    position: absolute;
+    right: 1.2em;
+    bottom: 0.7em;
+    display: grid;
+    place-content: center;
+    width: 14em;
+    height: 4.7em;
+    transition: transform 0.14s var(--spring);
+  }
+  .tweak .shout path {
+    fill: var(--yellow);
+    stroke-width: 1.2;
+    filter: none;
+  }
+  .tweak strong {
+    position: relative;
+    padding-top: 0.1em;
+    font-size: 1.4em;
+    font-weight: 900;
+    line-height: 1;
+  }
+  .tweak:hover {
+    transform: scale(1.06);
+  }
+  .tweak:active {
+    transform: scale(0.95);
+  }
+  .tweak:focus-visible {
+    outline: 0;
+    box-shadow: none;
+  }
+  .tweak:focus-visible .shout path {
+    fill: #fff;
+    stroke: var(--pen);
+    stroke-width: 3;
+  }
+
+  .deck {
+    padding: 0.35em 0.9em 0.8em;
+    background: var(--paper);
+    pointer-events: auto;
+  }
+  .claim-acts {
+    display: flex;
+    align-items: center;
+    gap: 0.3em;
+    height: 2.1em;
+    margin: 0 -0.7em 0.45em;
+  }
+  .claim-act {
+    padding: 0.32em 0.7em 0.16em;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .claim-act:hover {
+    background: #e9efe6;
+  }
+  .claim-act kbd {
+    margin-left: 0.5em;
+    font-size: max(12px, 0.86em);
+    font-weight: 700;
+    color: var(--ink);
+    background: #e1e8df;
+  }
+
+  /* ---------------------------------------------------------------- the run, in pictures */
+
+  .claim-strip {
+    --tall: min(11.5em, 20vh);
+    display: flex;
+    gap: 1.2em;
+  }
+  .claim-strip > * {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  figcaption {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.8em;
+    padding-top: 0.4em;
+    line-height: 1.15;
+  }
+  figcaption b {
+    flex: 1;
+    font-weight: 700;
+    text-wrap: balance;
+  }
+  figcaption span {
+    white-space: nowrap;
+    color: var(--quiet);
+  }
+
+  .exhibit > :is(canvas, img),
+  .sketch > .picture-frame {
+    display: block;
+    width: 100%;
+    max-width: none;
+    height: var(--tall);
+    object-fit: cover;
+  }
+  .exhibit > img {
+    object-fit: contain;
+    background: #e6efec;
+  }
+  .claim-strip > .exhibit {
+    flex-grow: 1.35;
+  }
+  .claim-strip > .sketch {
+    flex-grow: 1.5;
+  }
+  .sketch .pen {
+    stroke-width: 1.5;
+  }
+
+  .pen {
+    fill: none;
+    stroke: var(--pen);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 1 1;
+    animation: draw 420ms calc(150ms + var(--order) * 22ms) ease-in-out backwards;
+  }
+
+  .claim-strip > .damage-panel {
+    flex-grow: 1.15;
+  }
+  .damage-panel {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .plan {
+    display: block;
+    width: 100%;
+    min-height: 0;
+    flex: 1 1 0;
+  }
+  .damage-panel dl {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 0 1em;
+    margin-top: 0.4em;
+  }
+  .damage-panel dl > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.4em;
+    line-height: 1.35;
+    white-space: nowrap;
+  }
+  .damage-panel dd {
+    font-weight: 700;
+  }
+  .damage-panel .is-worst {
+    font-weight: 800;
+    color: var(--red);
+  }
+
+  .facts {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  .claim-strip > .facts:has(.is-total) {
+    flex-grow: 1.2;
+  }
+  .facts > div {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: baseline;
+    gap: 0.6em;
+    padding: 0.28em 0 0.12em;
+    line-height: 1.15;
+  }
+  .facts > div + div {
+    border-top: var(--rule);
+  }
+  .facts dd {
+    text-align: right;
+  }
+  .facts b {
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .facts small {
+    display: block;
+    color: var(--quiet);
+  }
+  .facts .pen-note {
+    font: 400 1.3em / 0.8 var(--font-pen);
+    color: var(--pen);
+  }
+  .facts .is-total b {
+    font-size: 1.4em;
+    font-weight: 900;
+    line-height: 1;
+  }
+  .points-total {
+    position: relative;
+    display: inline-block;
+  }
+  .pen-ring {
+    position: absolute;
+    inset: -0.25em -0.4em -0.1em;
+    width: calc(100% + 0.8em);
+    height: calc(100% + 0.35em);
+    overflow: visible;
+  }
+
+  /* Shown again after a replay: no second drawing-in or stamping. */
+  &.is-settled :is(.pen, .stamp, .seal) {
+    animation: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :is(.pen, .stamp, .seal) {
+      animation: none;
+    }
+  }
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes slam {
+  from {
+    opacity: 0;
+    transform: rotate(-3deg) scale(1.6);
+  }
+}

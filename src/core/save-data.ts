@@ -2,6 +2,7 @@ import { CAMERA_MODES, type CameraMode, type StageRecord, type VehicleConfig, ty
 import { sanitizeMods } from '../mods/index.ts';
 import { LINEUP, clampConfig, isVehicle, stockConfig } from '../shared/vehicle-catalog.ts';
 import { STAGES } from '../stages/plans.ts';
+import { COURSES } from '../track/courses/index.ts';
 
 const KEY = 'write-off-ridge:v1';
 
@@ -12,19 +13,24 @@ export interface CarRecord {
   bestStuntPoints: number | null;
 }
 
+type CarRecords = Partial<Record<VehicleModelId, CarRecord>>;
+
 interface SaveShape {
   config: VehicleConfig;
   muted: boolean;
   camera: CameraMode;
-  records: Partial<Record<VehicleModelId, CarRecord>>;
-  /** Where the last launch went: a survival stage, or null for the downhill run. */
+  /** On the first downhill course. */
+  records: CarRecords;
+  /** On the others, by course id. */
+  courseRecords: Partial<Record<string, CarRecords>>;
+  /** Where the last launch went: a survival stage or another course, or null for the first one. */
   stageId: string | null;
   stageRecords: Partial<Record<string, StageRecord>>;
 }
 
 /** Best results and last setup. Falls back to memory when storage is blocked or corrupt. */
 export class SaveData {
-  private data: SaveShape = { config: stockConfig('86_coupe'), muted: false, camera: 'chase', records: {}, stageId: null, stageRecords: {} };
+  private data: SaveShape = { config: stockConfig('86_coupe'), muted: false, camera: 'chase', records: {}, courseRecords: {}, stageId: null, stageRecords: {} };
 
   constructor() {
     try {
@@ -38,6 +44,11 @@ export class SaveData {
       this.data.muted = raw?.muted === true;
       if (CAMERA_MODES.some((c) => c.mode === raw?.camera)) this.data.camera = raw!.camera!;
       if (raw?.records && typeof raw.records === 'object') this.data.records = raw.records;
+      for (const { id } of COURSES.slice(1)) {
+        if (raw?.stageId === id) this.data.stageId = id;
+        const cars = raw?.courseRecords?.[id];
+        if (cars && typeof cars === 'object') this.data.courseRecords[id] = cars;
+      }
       for (const { id, count } of STAGES) {
         if (raw?.stageId === id) this.data.stageId = id;
         const best = raw?.stageRecords?.[id];
@@ -78,8 +89,12 @@ export class SaveData {
     this.persist();
   }
 
-  record(modelId: VehicleModelId): CarRecord {
-    const saved = this.data.records[modelId];
+  private recordsOn(courseId: string | null): CarRecords {
+    return courseId === null ? this.data.records : (this.data.courseRecords[courseId] ??= {});
+  }
+
+  record(modelId: VehicleModelId, courseId: string | null = null): CarRecord {
+    const saved = this.recordsOn(courseId)[modelId];
     const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
     return {
       bestMeters: num(saved?.bestMeters),
@@ -88,9 +103,9 @@ export class SaveData {
     };
   }
 
-  /** Best downhill results over everything in the garage. */
-  get bestOverall(): { bestMeters: number | null; bestTotaled: number | null } {
-    const all = LINEUP.map((id) => this.record(id));
+  /** Best results on a downhill course over everything in the garage. */
+  bestOverall(courseId: string | null = null): { bestMeters: number | null; bestTotaled: number | null } {
+    const all = LINEUP.map((id) => this.record(id, courseId));
     const pick = (values: (number | null)[], best: (...n: number[]) => number) => {
       const known = values.filter((v) => v !== null);
       return known.length ? best(...known) : null;
@@ -98,9 +113,9 @@ export class SaveData {
     return { bestMeters: pick(all.map((r) => r.bestMeters), Math.max), bestTotaled: pick(all.map((r) => r.bestTotaled), Math.min) };
   }
 
-  submit(modelId: VehicleModelId, meters: number, totaledPercent: number, finished: boolean, stuntPoints: number): void {
-    const best = this.record(modelId);
-    this.data.records[modelId] = {
+  submit(modelId: VehicleModelId, meters: number, totaledPercent: number, finished: boolean, stuntPoints: number, courseId: string | null = null): void {
+    const best = this.record(modelId, courseId);
+    this.recordsOn(courseId)[modelId] = {
       bestMeters: Math.max(best.bestMeters ?? 0, meters),
       bestTotaled: finished ? Math.min(best.bestTotaled ?? 100, totaledPercent) : best.bestTotaled,
       bestStuntPoints: Math.max(best.bestStuntPoints ?? 0, stuntPoints),

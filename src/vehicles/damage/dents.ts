@@ -3,6 +3,17 @@ import type { Vec3 } from '../../shared/contract.ts';
 import { computeGroupNormals } from '../mesh/part-builder.ts';
 import type { PartData } from '../mesh/part-builder.ts';
 
+/** Where a long body gives way: most at `z`, not at all `reach` either side of it. */
+export interface Bend {
+  z: number;
+  reach: number;
+}
+
+/** One more notch of folding, metres at the deepest point. */
+export interface Fold extends Bend {
+  sag: number;
+}
+
 /** Vertices per chunk: small enough to skip most of the car, large enough to loop over quickly. */
 const CHUNK = 96;
 
@@ -71,6 +82,9 @@ export class DentableMesh {
   readonly max: Readonly<Corner>;
   /** Skipped by new dents once it has left the car. */
   isAttached = true;
+  /** How far the car had folded, here, by now. Dents count as travel from the folded shape. */
+  sag = 0;
+  bend: Bend = { z: 0, reach: 1 };
   /** Vertices that never dent. */
   readonly frozen: Uint8Array | null;
   /** Vertex ids grouped by where they sit, and each group's current bounds (min xyz, max xyz). */
@@ -139,6 +153,7 @@ export class DentableMesh {
 
   restore(): void {
     this.isAttached = true;
+    this.sag = 0;
     this.dirty = false;
     if (this.pristine) return;
     this.pristine = true;
@@ -154,6 +169,21 @@ export class DentableMesh {
     g.getAttribute('position').needsUpdate = true;
     g.getAttribute('normal').needsUpdate = true;
     g.getAttribute('aWear').needsUpdate = true;
+  }
+}
+
+const tent = (z: number, b: Bend): number => Math.max(0, 1 - Math.abs(z - b.z) / b.reach);
+
+export function applyFold(meshes: readonly DentableMesh[], f: Fold): void {
+  for (const m of meshes) {
+    if (!m.isAttached) continue;
+    const { position: p, order, frozen } = m;
+    const rest = m.data.position;
+    m.sag += f.sag;
+    m.bend = f;
+    for (let i = 0; i < p.length; i += 3) if (!frozen?.[i / 3]) p[i + 1]! -= f.sag * tent(rest[i + 2]!, f);
+    for (let c = 0; c * CHUNK < order.length; c++) m.measure(c);
+    m.markDirty();
   }
 }
 
@@ -209,6 +239,7 @@ export function applyDent(meshes: readonly DentableMesh[], half: Vec3, cell: Cel
     if (!m.isAttached || m.distanceTo(contact) > reach) continue;
     const { position: p, order, frozen, wear } = m;
     const rest = m.data.position;
+    const { sag, bend } = m;
     let isTouched = false;
     for (let c = 0; c * CHUNK < order.length; c++) {
       if (m.chunkDistance2(c, contact) > reach * reach) continue;
@@ -228,8 +259,8 @@ export function applyDent(meshes: readonly DentableMesh[], half: Vec3, cell: Cel
         if (q2 >= 1 || frozen?.[id]) continue;
         hasMoved = true;
         const rx = rest[i]!;
-        const ry = rest[i + 1]!;
         const rz = rest[i + 2]!;
+        const ry = sag ? rest[i + 1]! - sag * tent(rz, bend) : rest[i + 1]!;
         const w = (1 - q2) * (1 - q2);
         const a = rx * push.x + ry * push.y + rz * push.z;
         const u = rx * U.x + ry * U.y + rz * U.z;

@@ -1,4 +1,4 @@
-import type { DamageState, ImpactEvent, StuntEvent, VehicleState } from '../shared/contract.ts';
+import type { DamageState, ImpactEvent, Quat, StuntEvent, TrailerState, Vec3, VehicleState } from '../shared/contract.ts';
 
 const TURN = Math.PI * 2;
 /** Landing this much short of a full turn still counts. */
@@ -11,6 +11,13 @@ const MIN_TUMBLE_TURNS = 0.6;
 const HEAVY_HIT_POINTS = 14;
 /** The road never drops this far under one jump, so anything more means the car went over the edge. */
 export const PLUNGE_M = 20;
+
+/** Cosine of the angle between truck and trailer beyond which it has folded up for good. */
+const JACKKNIFE = Math.cos((70 * Math.PI) / 180);
+const JACKKNIFE_S = 0.3;
+const TRAILER_REST_S = 0.8;
+/** Any less and it only fell off. */
+const TRAILER_ALONE_M = 15;
 
 const COUNT_WORDS = ['', '', 'Double ', 'Triple ', 'Quadruple '];
 
@@ -46,6 +53,11 @@ export class StuntTracker {
   private recentKmh = 0;
   /** Hardest hit taken mid-air or mid-tumble; reported on its own if no real tumble follows. */
   private heavyHit: { label: string; points: number; atS: number } | null = null;
+  private foldedFor = 0;
+  private hasFolded = false;
+  /** Since the trailer left. `last` is where it was a moment ago, `restFor` how long it has stood still. */
+  private runaway: { fromS: number; atM: number; kmh: number; meters: number; last: Vec3; restFor: number } | null = null;
+  private hasLostTrailer = false;
 
   get last(): StuntEvent | null {
     return this.stunts.at(-1) ?? null;
@@ -60,6 +72,9 @@ export class StuntTracker {
     this.stunts.length = 0;
     this.points = 0;
     this.recentKmh = 0;
+    this.foldedFor = 0;
+    this.hasFolded = this.hasLostTrailer = false;
+    this.runaway = null;
     this.toDriving();
   }
 
@@ -92,6 +107,7 @@ export class StuntTracker {
     const grounded = v.wheels.reduce((n, w) => n + (w.isGrounded && !w.isDetached ? 1 : 0), 0);
     // Smoothed, so a head-on reports the speed before the hit rather than after it.
     this.recentKmh += (v.speedKmh - this.recentKmh) * Math.min(1, dt * 6);
+    if (v.trailer) this.watchTrailer(dt, v, v.trailer, nowS, distanceM);
     if (this.phase === 'driving') {
       const isRolling = grounded <= 1 && Math.hypot(v.angularVelocity.x, v.angularVelocity.y, v.angularVelocity.z) > 0.6;
       if (!v.isAirborne && !isRolling && !v.isUpsideDown) return;
@@ -123,6 +139,38 @@ export class StuntTracker {
     else if (this.restFor > SETTLE_REST_S) this.finish(nowS, false, damage);
   }
 
+  private watchTrailer(dt: number, v: VehicleState, trailer: TrailerState, nowS: number, distanceM: number): void {
+    if (trailer.isHitched) {
+      this.foldedFor = headingDot(v.rotation, trailer.rotation) < JACKKNIFE ? this.foldedFor + dt : 0;
+      if (this.foldedFor < JACKKNIFE_S || this.hasFolded) return;
+      this.hasFolded = true;
+      const kmh = Math.round(this.recentKmh / 5) * 5;
+      this.add('crash', kmh >= 10 ? `Jackknifed at ${kmh} km/h` : 'Jackknifed', 300 + kmh * 3, false, Math.max(0, nowS - 1.2), nowS + 0.8, distanceM);
+      return;
+    }
+    const { position: p } = trailer;
+    if (!this.hasLostTrailer) {
+      this.hasLostTrailer = true;
+      this.runaway = { fromS: nowS, atM: distanceM, kmh: Math.round(this.recentKmh / 5) * 5, meters: 0, last: { ...p }, restFor: 0 };
+    }
+    const { runaway } = this;
+    if (!runaway) return;
+    const { last } = runaway;
+    const step = Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z);
+    runaway.meters += step;
+    last.x = p.x; last.y = p.y; last.z = p.z;
+    runaway.restFor = step < dt ? runaway.restFor + dt : 0;
+    if (runaway.restFor > TRAILER_REST_S) this.endRunaway(nowS);
+  }
+
+  private endRunaway(nowS: number): void {
+    if (!this.runaway) return;
+    const { fromS, atM, kmh, meters } = this.runaway;
+    this.runaway = null;
+    const label = meters >= TRAILER_ALONE_M ? `Trailer went on ${Math.round(meters)} m alone` : `Lost the trailer${kmh >= 10 ? ` at ${kmh} km/h` : ''}`;
+    this.add('crash', label, 250 + kmh * 2 + meters * 5, false, Math.max(0, fromS - 0.8), Math.max(fromS + 0.8, nowS - TRAILER_REST_S), atM);
+  }
+
   /** The rider has come to rest, this far from where they let go. */
   onRiderDown(thrownS: number, nowS: number, meters: number, distanceM: number): void {
     const flown = Math.round(meters);
@@ -133,6 +181,7 @@ export class StuntTracker {
   /** Close whatever is in progress; call when the run is over. */
   flush(nowS: number, damage: DamageState): void {
     if (this.phase !== 'driving') this.finish(nowS, false, damage);
+    this.endRunaway(nowS);
   }
 
   private finish(nowS: number, isUpright: boolean, damage: DamageState): void {
@@ -212,6 +261,13 @@ function countTurns(angle: number): number {
 
 function countWord(n: number, noun: string): string {
   return n < COUNT_WORDS.length ? `${COUNT_WORDS[n]}${noun}` : `${n}\u00d7 ${noun}`;
+}
+
+/** 1 when both point the same way along the ground, 0 at a right angle. */
+function headingDot(a: Quat, b: Quat): number {
+  const ax = 2 * (a.x * a.z + a.w * a.y), az = 1 - 2 * (a.x * a.x + a.y * a.y);
+  const bx = 2 * (b.x * b.z + b.w * b.y), bz = 1 - 2 * (b.x * b.x + b.y * b.y);
+  return (ax * bx + az * bz) / Math.max(1e-6, Math.hypot(ax, az) * Math.hypot(bx, bz));
 }
 
 function upY(v: VehicleState): number {

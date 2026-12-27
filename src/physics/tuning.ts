@@ -24,6 +24,21 @@ export const ROLL_INERTIA_SCALE = 1.6;
 export const PITCH_INERTIA_SCALE = 1.05;
 export const YAW_INERTIA_SCALE = 1.0;
 
+/**
+ * Vehicles heavier than this (kg, stock) get springs, dampers and plating in proportion, so a slider
+ * setting feels the same in a bus. "Heft" is how many times this they weigh, never less than 1.
+ */
+export const HEFT_FROM_KG = 2200;
+/** BALANCE. What heft takes away: factors of heft ^ -this. Brake force per kg... */
+export const HEFT_BRAKES = 0.33;
+/** ...and how fast it answers: steering rate, yaw stabiliser, tricks and self-levelling in the air. */
+export const HEFT_AGILITY = 0.3;
+/** What heft adds: factors of heft ^ this. Heat in the brakes, and how long a tumble goes on. */
+export const HEFT_BRAKE_HEAT = 0.25;
+export const HEFT_TUMBLE_SECONDS = 0.25;
+/** Bodies with a larger half-diagonal across than this, m, roll slower in proportion. */
+export const TUMBLE_CAR_RADIUS = 1.25;
+
 // ---------------------------------------------------------------- suspension
 
 /** Wheel rate in N/m = BASE + PER_UNIT * suspensionStiffness. */
@@ -355,6 +370,16 @@ export const TUMBLE_SCALE = 0.9;
 export const TUMBLE_EXPONENT = 1.1;
 /** How much harder tumbling is on the wheels than an ordinary crash. */
 export const TUMBLE_WHEEL_HURT = 3;
+/**
+ * BALANCE. A rolling car mostly meets the ground roof first too softly to cost anything, or on an
+ * edge that another zone pays for, yet it should show. Every m/s of such a knock moves this many
+ * points there from the zones that have paid, until the roof has at most this share of the damage.
+ * Decides where damage shows, never how much.
+ */
+export const ROOF_CLAIM = 1.2;
+export const ROOF_CLAIM_MOST = 0.3;
+/** Share of the blow that must come down through the roof for it to be all the roof's. */
+export const ROOF_FACING = 0.7;
 
 /**
  * BALANCE. points = SCALE * max(0, dv - DEADZONE) ^ EXPONENT, dv = m/s lost along the contact
@@ -465,6 +490,8 @@ export interface CabinShape {
   roofFront: number;
   roofRear: number;
   baseRear: number;
+  /** A bonnet higher than the beltline: how high, as a share of body height, and where it ends. */
+  bonnet?: { top: number; rear: number };
 }
 
 /** z shares run from -1 (nose) to +1 (tail). */
@@ -475,6 +502,14 @@ export const CABIN_SHAPES: Readonly<Record<CarModelId, CabinShape>> = {
   hyper_halo: { baseX: 0.82, roofX: 0.58, baseFront: -0.5, roofFront: -0.08, roofRear: 0.25, baseRear: 0.75 },
   baja_hauler: { baseX: 0.92, roofX: 0.78, baseFront: -0.4, roofFront: -0.2, roofRear: 0.2, baseRear: 0.35 },
   micro_van: { baseX: 0.98, roofX: 0.88, baseFront: -0.92, roofFront: -0.62, roofRear: 0.94, baseRear: 0.99 },
+  family_suv: { baseX: 0.97, roofX: 0.82, baseFront: -0.475, roofFront: -0.2, roofRear: 0.9, baseRear: 0.98, bonnet: { top: 0.63, rear: -0.46 } },
+  crew_cab: { baseX: 0.95, roofX: 0.82, baseFront: -0.48, roofFront: -0.26, roofRear: 0.19, baseRear: 0.22, bonnet: { top: 0.66, rear: -0.47 } },
+  semi: { baseX: 0.95, roofX: 0.9, baseFront: -0.484, roofFront: -0.42, roofRear: 0.08, baseRear: 0.08, bonnet: { top: 0.556, rear: -0.48 } },
+  school_bus: { baseX: 0.98, roofX: 0.86, baseFront: -0.685, roofFront: -0.6, roofRear: 0.97, baseRear: 1, bonnet: { top: 0.6, rear: -0.68 } },
+  motorhome: { baseX: 0.98, roofX: 0.92, baseFront: -1, roofFront: -0.86, roofRear: 0.98, baseRear: 1 },
+  stretch_limo: { baseX: 0.9, roofX: 0.7, baseFront: -0.64, roofFront: -0.47, roofRear: 0.55, baseRear: 0.7 },
+  fire_engine: { baseX: 1, roofX: 0.94, baseFront: -1, roofFront: -0.93, roofRear: 1, baseRear: 1 },
+  ice_cream_truck: { baseX: 0.97, roofX: 0.9, baseFront: -0.74, roofFront: -0.6, roofRear: 0.98, baseRear: 1, bonnet: { top: 0.51, rear: -0.73 } },
 };
 
 // ---------------------------------------------------------------- props
@@ -483,6 +518,8 @@ export const PROP_FRICTION = 0.6;
 export const PROP_RESTITUTION = 0.25;
 export const PROP_LINEAR_DAMPING = 0.15;
 export const PROP_ANGULAR_DAMPING = 0.4;
+/** Of a ball the weather has thrown, 1/s: it should run away down the mountain, not settle like a barrel. */
+export const BALL_DAMPING = 0.02;
 /** Props that fall this far below their start are parked for good. */
 export const PROP_MAX_FALL = 120;
 

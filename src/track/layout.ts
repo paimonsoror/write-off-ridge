@@ -10,20 +10,18 @@ import type {
   Vec3,
 } from '../shared/contract.ts';
 import { Centerline, frameRotation } from './centerline.ts';
-import {
-  BARRIER_HALF_THICKNESS,
-  LEAD_IN_M,
-  LENGTH_M,
-  RAIL_LATERAL,
-  ROAD_HALF,
-  ROAD_WIDTH,
-  RUN_OUT_M,
-  createCoursePlan,
-} from './course-plan.ts';
-import type { CoursePlan } from './course-plan.ts';
+import { BARRIER_HALF_THICKNESS, LEAD_IN_M, RAIL_LATERAL, ROAD_HALF, ROAD_WIDTH, RUN_OUT_M } from './course-plan.ts';
+import type { CoursePlan, PropPlan } from './course-plan.ts';
+import type { CourseSpec } from './course-spec.ts';
+import { COAST } from './courses/coast.ts';
 import {
   BARREL_RADIUS,
+  PLOUGH,
+  POLE,
   PROP_SHAPES,
+  SNOWBALL_RADIUS,
+  SNOWMAN,
+  SNOWED_CAR,
   barrierHull,
   bumpHull,
   hull,
@@ -33,9 +31,11 @@ import {
   washboardMesh,
 } from './hazard-shapes.ts';
 import type { PlacedShape } from './hazard-shapes.ts';
+import { createConditions } from '../weather/conditions.ts';
+import type { WeatherConditions } from '../weather/conditions.ts';
 import { clamp, createRng, hash2 } from './rng.ts';
 import { FlankGrid } from './flank-grid.ts';
-import { COLUMN_COUNT, COL_CLIFF_BASE, COL_LEDGE_EDGE, ROAD_END, TERRAIN_START, TerrainGrid } from './terrain-grid.ts';
+import { COLUMN_COUNT, COL_CLIFF_BASE, COL_LEDGE_EDGE, TERRAIN_START, TerrainGrid } from './terrain-grid.ts';
 
 export const RAIL_THICKNESS = 0.3;
 export const RAIL_BOTTOM = 0.12;
@@ -46,9 +46,8 @@ export const GANTRY_BEAM_BOTTOM = 7;
 export const GANTRY_BEAM_TOP = 9;
 export const GANTRY = { right: RAIL_LATERAL + 0.75, postHalf: 0.2, beamHalfDepth: 0.35 } as const;
 
-/** The tunnel mouth behind the start and the barrier that closes the road after the run-out. */
+/** The tunnel mouth behind the start. */
 export const START_WALL_S = -56;
-export const END_WALL_S = ROAD_END - 2;
 
 export interface RailRun {
   /** Inner-face stations along the course. */
@@ -104,6 +103,7 @@ export interface ArchSpec {
 
 /** What the view needs beyond the public layout. Built once, shared by colliders and meshes. */
 export interface Course {
+  spec: CourseSpec;
   plan: CoursePlan;
   line: Centerline;
   terrain: TerrainGrid;
@@ -113,10 +113,13 @@ export interface Course {
   palms: readonly PalmSpec[];
   billboards: readonly BillboardSpec[];
   arches: readonly ArchSpec[];
+  /** The barrier that closes the road after the run-out. */
+  endWallS: number;
 }
 
 export interface CourseLayout extends TrackLayout {
   readonly course: Course;
+  readonly conditions?: WeatherConditions;
 }
 
 const IDENTITY: Quat = { x: 0, y: 0, z: 0, w: 1 };
@@ -131,30 +134,34 @@ const FRICTION: Readonly<Record<SurfaceKind, number>> = {
   prop: 0.5,
 };
 
-export function createTrackLayout(seed = 1): CourseLayout {
-  const plan = createCoursePlan(seed);
+export function createTrackLayout(seed = 1, spec: CourseSpec = COAST): CourseLayout {
+  const plan = spec.plan(seed);
+  const { lengthM } = plan;
   const line = new Centerline({
     startS: -80,
-    endS: LENGTH_M + RUN_OUT_M + 60,
+    endS: lengthM + RUN_OUT_M + 60,
     heading: plan.heading,
     grade: plan.grade,
     steps: [...plan.gaps, ...plan.drops].sort((a, b) => a.s0 - b.s0),
   });
-  const terrain = new TerrainGrid(line, plan);
+  const terrain = new TerrainGrid(line, plan, spec.land);
+  const endWallS = terrain.roadEndS - 2;
   const course: Course = {
+    spec,
     plan,
     line,
     terrain,
-    flank: new FlankGrid(line, plan, terrain),
-    rails: buildRails(plan, terrain),
+    flank: new FlankGrid(line, plan, terrain, spec.land),
+    rails: buildRails(plan, terrain, endWallS),
     gantries: buildGantries(plan, terrain),
-    palms: buildPalms(plan, line, terrain),
-    billboards: buildBillboards(line),
-    arches: ARCHES.map((s, i) => ({ s, halfDepth: 4.5, seed: seed * 7 + i })),
+    palms: buildPalms(spec, plan, line, terrain),
+    billboards: buildBillboards(spec, line),
+    arches: spec.land.arches.map((s, i) => ({ s, halfDepth: spec.land.archHalfDepth, seed: seed * 7 + i })),
+    endWallS,
   };
 
   const minS = -LEAD_IN_M;
-  const maxS = LENGTH_M + RUN_OUT_M;
+  const maxS = lengthM + RUN_OUT_M;
   const zones = plan.zones;
 
   const frameAt = (distance: number): TrackFrame => line.frame(clamp(distance, minS, maxS));
@@ -173,12 +180,13 @@ export function createTrackLayout(seed = 1): CourseLayout {
   };
 
   return {
-    lengthMeters: LENGTH_M,
+    lengthMeters: lengthM,
     roadWidth: ROAD_WIDTH,
     spawn: { position: line.point(0, 0), rotation: frameRotation(line.frame(0)) },
     zones,
     colliders: buildColliders(course),
-    props: buildProps(plan, line),
+    ...(spec.weather && { conditions: createConditions(spec.weather, plan, line) }),
+    props: buildProps(plan, line, terrain),
     obstacles: buildObstacles(plan),
     frameAt,
     locate,
@@ -204,7 +212,7 @@ export function createTrackLayout(seed = 1): CourseLayout {
 
 // ------------------------------------------------------------------ roadside furniture
 
-function buildRails(plan: CoursePlan, terrain: TerrainGrid): RailRun[] {
+function buildRails(plan: CoursePlan, terrain: TerrainGrid, endWallS: number): RailRun[] {
   // Rails stop at breaks and hop over drops, where the ground itself steps down.
   const cuts: [number, number][] = [
     ...plan.railBreaks.map(([a, b]): [number, number] => [a, b]),
@@ -214,7 +222,7 @@ function buildRails(plan: CoursePlan, terrain: TerrainGrid): RailRun[] {
   const runs: RailRun[] = [];
   let from = START_WALL_S;
   let isFlared = false;
-  for (const [cutStart, cutEnd] of [...cuts, [END_WALL_S, END_WALL_S] as [number, number]]) {
+  for (const [cutStart, cutEnd] of [...cuts, [endWallS, endWallS] as [number, number]]) {
     const start = from;
     const bend = isFlared ? [1.5, 3, 5, 7.5, RAIL_FLARE_LENGTH].map((d) => start + d) : [];
     const inner = [...rowS, ...bend].filter((s) => s > start + 0.5 && s < cutStart - 0.5).sort((a, b) => a - b);
@@ -231,9 +239,6 @@ function buildGantries(plan: CoursePlan, terrain: TerrainGrid): GantrySpec[] {
     return { s, zone, kind: i === 0 ? 'start' : zone.id === 'run_out' ? 'finish' : 'zone', left: terrain.cliffFoot(s) - 0.35 };
   });
 }
-
-/** Where the road runs under rock: over the long washboard, and as the way in to the last zone. */
-const ARCHES = [664, 2204];
 
 /** Opening and outside of an arch as [lateral, height], from the cliff side round to the valley side. */
 const ARCH_INNER = [[-10.9, -3], [-10.9, 7], [-8.8, 10.4], [-4.5, 12.6], [0.6, 13.2], [5.6, 12.4], [9.6, 10], [11.6, 6.6], [11.9, -8]] as const;
@@ -266,33 +271,32 @@ export function archRing(line: Centerline, arch: ArchSpec): { front: ArchFace; b
   return { front: face(-arch.halfDepth, 0), back: face(arch.halfDepth, 1) };
 }
 
-function nearFurniture(plan: CoursePlan, s: number, margin: number): boolean {
+function nearFurniture(spec: CourseSpec, plan: CoursePlan, s: number, margin: number): boolean {
   return (
     plan.zones.some((zone) => Math.abs(s - zone.startM) < margin) ||
-    ARCHES.some((arch) => Math.abs(s - arch) < 9) ||
+    spec.land.arches.some((arch) => Math.abs(s - arch) < spec.land.archHalfDepth + 4.5) ||
     plan.gaps.some((gap) => s > gap.s0 - margin - 6 && s < gap.s1 + margin + 6)
   );
 }
 
-function buildBillboards(line: Centerline): BillboardSpec[] {
-  const stations = [96, 452, 712, 1140, 1366, 1592, 1905, 2296, 2580, 2990, 3176];
-  return stations.map((s, art) => {
+function buildBillboards(spec: CourseSpec, line: Centerline): BillboardSpec[] {
+  return spec.signs.billboards.map(({ s }, art) => {
     const position = line.point(s, RAIL_LATERAL + 5.2);
     // Turned a little toward the road so it reads from the driver's seat.
     return { s, position, rotation: frameRotation(line.frame(s), -0.3), art };
   });
 }
 
-function buildPalms(plan: CoursePlan, line: Centerline, terrain: TerrainGrid): PalmSpec[] {
+function buildPalms(spec: CourseSpec, plan: CoursePlan, line: Centerline, terrain: TerrainGrid): PalmSpec[] {
   const rng = createRng(plan.seed + 500);
   const palms: PalmSpec[] = [];
-  const boards = buildBillboards(line);
+  const boards = buildBillboards(spec, line);
   let s = -40;
-  while (s < LENGTH_M + RUN_OUT_M + 24) {
+  while (s < plan.lengthM + RUN_OUT_M + 24) {
     const cluster = rng.pick([1, 1, 2, 2, 3]);
     for (let i = 0; i < cluster; i++) {
       const at = s + rng.range(-3.5, 3.5);
-      if (nearFurniture(plan, at, 7) || boards.some((b) => at > b.s - 26 && at < b.s + 4)) continue;
+      if (nearFurniture(spec, plan, at, 7) || boards.some((b) => at > b.s - 26 && at < b.s + 4)) continue;
       const edge = terrain.ledgeEdge(at);
       if (edge - RAIL_LATERAL < 3) continue;
       const lateral = rng.range(RAIL_LATERAL + 1.8, edge - 0.5);
@@ -348,6 +352,19 @@ function buildColliders(course: Course): ColliderSpec[] {
   for (const bump of plan.bumps) place(bumpHull(line, bump), 'bump');
   for (const board of plan.washboards) place(washboardMesh(line, board), 'bump');
   for (const barrier of plan.barriers) place(barrierHull(line, barrier), 'concrete');
+
+  for (const { kind, s, lateral } of plan.parked) {
+    if (kind === 'car') {
+      const { halfWidth, halfHeight, halfLength } = SNOWED_CAR;
+      add({ type: 'box', halfExtents: { x: halfWidth, y: halfHeight, z: halfLength } }, line.point(s, lateral, halfHeight), 'metal', frameRotation(line.frame(s)));
+      continue;
+    }
+    const rotation = uprightRotation(line.frame(s));
+    const at = (ahead: number, height: number): Vec3 => ({ ...line.point(s + ahead, lateral), y: line.point(s + ahead, lateral).y + height });
+    const { halfWidth, halfHeight, halfLength, blade, bladeHalfWidth } = PLOUGH;
+    add({ type: 'box', halfExtents: { x: halfWidth, y: halfHeight, z: halfLength } }, at(0, halfHeight), 'metal', rotation);
+    add({ type: 'box', halfExtents: { x: bladeHalfWidth, y: 0.6, z: blade / 2 } }, at(halfLength + blade / 2, 0.6), 'metal', rotation);
+  }
 
   for (const pillar of plan.pillars) {
     const base = line.point(pillar.s, pillar.lateral);
@@ -416,7 +433,7 @@ function buildColliders(course: Course): ColliderSpec[] {
     }
   }
 
-  addEndWalls(line, add);
+  addEndWalls(line, course.endWallS, add);
   return colliders;
 }
 
@@ -444,7 +461,7 @@ type AddCollider = (shape: ColliderSpec['shape'], position: Vec3, surface: Surfa
 export const START_WALL = { halfWidth: 26, halfHeight: 11, halfDepth: 1.5 } as const;
 export const END_WALL = { halfHeight: 0.75, halfDepth: 0.45 } as const;
 
-function addEndWalls(line: Centerline, add: AddCollider): void {
+function addEndWalls(line: Centerline, endWallS: number, add: AddCollider): void {
   const start = line.frame(START_WALL_S);
   const back = line.point(START_WALL_S - START_WALL.halfDepth, 0);
   add(
@@ -453,8 +470,8 @@ function addEndWalls(line: Centerline, add: AddCollider): void {
     'rock',
     uprightRotation(start),
   );
-  const end = line.frame(END_WALL_S);
-  const p = line.point(END_WALL_S, (RAIL_LATERAL - ROAD_HALF - 2) / 2);
+  const end = line.frame(endWallS);
+  const p = line.point(endWallS, (RAIL_LATERAL - ROAD_HALF - 2) / 2);
   add(
     {
       type: 'box',
@@ -608,15 +625,25 @@ function railMesh(line: Centerline, run: RailRun): ColliderSpec['shape'] {
 
 // ------------------------------------------------------------------ props and obstacle list
 
-function buildProps(plan: CoursePlan, line: Centerline): DynamicPropSpec[] {
+/** The public layout has no names for what only one course has. The view goes by the plan. */
+const PUBLIC_KIND: Readonly<Record<PropPlan['kind'], DynamicPropSpec['kind']>> = {
+  barrel: 'barrel', cone: 'cone', crate: 'crate', snowman: 'barrel', snowball: 'barrel', gate_pole: 'cone',
+};
+/** Room each takes up on the road, as half a side. */
+const PROP_SIZE: Readonly<Record<PropPlan['kind'], number>> = {
+  barrel: BARREL_RADIUS, cone: BARREL_RADIUS, crate: 0.6, snowman: SNOWMAN[0][1], snowball: SNOWBALL_RADIUS, gate_pole: POLE.half * 2,
+};
+
+function buildProps(plan: CoursePlan, line: Centerline, terrain: TerrainGrid): DynamicPropSpec[] {
   return plan.props.map((prop, id) => {
     const { shape, massKg, standHeight } = PROP_SHAPES[prop.kind];
+    const ledge = prop.ledge === undefined ? null : terrain.ledge(prop.s, prop.ledge);
     return {
       id,
-      kind: prop.kind,
+      kind: PUBLIC_KIND[prop.kind],
       shape,
       massKg,
-      position: line.point(prop.s, prop.lateral, standHeight + 0.004),
+      position: ledge ? { ...ledge, y: ledge.y + standHeight } : line.point(prop.s, prop.lateral, standHeight + 0.004),
       rotation: frameRotation(line.frame(prop.s), prop.yaw),
     };
   });
@@ -643,8 +670,14 @@ function buildObstacles(plan: CoursePlan): ObstacleInfo[] {
   for (const n of plan.narrows) add('narrows', n.s, n.length, n.lateral, n.halfWidth);
   for (const p of plan.pillars) add('pillar', p.s - p.size, p.size * 2, p.lateral, p.size, true);
   for (const p of plan.props) {
-    const size = p.kind === 'crate' ? 0.6 : BARREL_RADIUS;
+    if (p.ledge !== undefined) continue;
+    const size = PROP_SIZE[p.kind];
     add('prop', p.s - size, size * 2, p.lateral, size);
+  }
+  for (const p of plan.patches) add(p.kind, p.s - p.halfLength, p.halfLength * 2, p.lateral, p.halfWidth);
+  for (const p of plan.parked) {
+    if (p.kind === 'car') add('barrier', p.s - SNOWED_CAR.halfLength, SNOWED_CAR.halfLength * 2, p.lateral, SNOWED_CAR.halfWidth, true);
+    else add('barrier', p.s - PLOUGH.halfLength, PLOUGH.halfLength * 2 + PLOUGH.blade, p.lateral, PLOUGH.bladeHalfWidth, true);
   }
   // Angled walls become a run of short slices, so their footprint in (distance, lateral) is tight.
   for (const b of plan.barriers) {

@@ -182,6 +182,16 @@ export class Centerline {
     };
   }
 
+  /** Metres to the right of the centreline at distance `s`, in plan view. Allocates nothing. */
+  across(p: Vec3, s: number): number {
+    const i = this.index(s);
+    const t = (s - this.startS) / STEP - i;
+    const h = this.heading(s);
+    const dx = p.x - (this.x[i] + (this.x[i + 1] - this.x[i]) * t);
+    const dz = p.z - (this.z[i] + (this.z[i + 1] - this.z[i]) * t);
+    return dx * Math.cos(h) + dz * Math.sin(h);
+  }
+
   /**
    * Distance of the closest centreline point in plan view. The heading stays well inside
    * +/-90 degrees of -Z, so z is monotonic and a bad or missing hint costs one binary search.

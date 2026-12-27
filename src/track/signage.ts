@@ -5,7 +5,6 @@ import { RAIL_LATERAL, ROAD_HALF } from './course-plan.ts';
 import {
   BILLBOARD,
   END_WALL,
-  END_WALL_S,
   GANTRY,
   GANTRY_BEAM_BOTTOM,
   GANTRY_BEAM_TOP,
@@ -100,10 +99,10 @@ class Furniture {
 }
 
 export function buildSignage(course: Course, anisotropy: number): Signage {
-  const { line, plan } = course;
+  const { line, plan, spec } = course;
   const out = new Furniture();
 
-  for (const gantry of course.gantries) addGantry(out, line, gantry);
+  course.gantries.forEach((gantry, i) => addGantry(out, line, gantry, `gantry-${i}`));
 
   course.billboards.forEach((board) => {
     out.span(board.s);
@@ -126,13 +125,10 @@ export function buildSignage(course: Course, anisotropy: number): Signage {
     for (const side of aspect > 1.5 ? [-0.6, 0.6] : [0]) out.block(b, side * size * aspect, height / 2 - 0.3, -0.05, 0.05, height / 2 + 0.3 + size * 0.5, 0.05, STEEL_DARK);
   };
 
-  for (let d = 200; d < 3200; d += 200) roadside(`distance-${d}`, d + 26, 0.52, 2, 2.3);
+  for (let d = 200; d < plan.lengthM; d += 200) roadside(`distance-${d}`, d + 26, 0.52, 2, 2.3);
 
   const warn = (key: SignKey, s: number): void => roadside(key, s, 0.78, 1, 2.6);
-  warn('warn-bump', 238);
-  warn('warn-bump', 470);
-  warn('warn-bump', 700);
-  for (const lip of [878, 1092, 1322, 2482]) warn('warn-ramp', lip - 62);
+  for (const [key, s] of spec.signs.warnings) warn(key, s);
   for (const g of plan.gaps) {
     warn('warn-gap', g.s0 - 95);
     warn('warn-gap', g.s0 - 48);
@@ -141,12 +137,10 @@ export function buildSignage(course: Course, anisotropy: number): Signage {
     warn('warn-drop', d.s0 - 92);
     warn('warn-drop', d.s0 - 44);
   }
-  warn('warn-pillar', 1586);
-  warn('warn-pillar', 1880);
   for (const n of plan.narrows) if (n.length > 5) warn('warn-narrow', n.s - 62);
 
   // Chevron boards round the outside of each bend.
-  for (let s = 20; s < 3360; s += 15) {
+  for (let s = 20; s < plan.lengthM + 160; s += 15) {
     const curvature = line.curvature(s);
     if (Math.abs(curvature) < 1 / 620) continue;
     if (plan.gaps.some((g) => Math.abs(g.s0 - s) < 24) || plan.zones.some((z) => Math.abs(z.startM - s) < 8)) continue;
@@ -172,7 +166,7 @@ export function buildSignage(course: Course, anisotropy: number): Signage {
 
   // Feather flags down to the finish and around the start.
   const flagColors = [rgb(0xffc91a), rgb(0xe2251f), rgb(0x1c7ed6), rgb(0x2f9e44)];
-  const flagStations = [-36, -24, -12, 0, 24, 3170, 3178, 3186, 3194, 3206, 3214, 3222, 3230, 3238, 3246];
+  const flagStations = [-36, -24, -12, 0, 24, ...[-30, -22, -14, -6, 6, 14, 22, 30, 38, 46].map((d) => plan.lengthM + d)];
   flagStations.forEach((s, i) => {
     out.span(s);
     const b = basisFrom(line.point(s, RAIL_LATERAL + 1.15), uprightRotation(line.frame(s)));
@@ -190,11 +184,11 @@ export function buildSignage(course: Course, anisotropy: number): Signage {
   });
 
   addStartDoor(out, line);
-  addEndWall(out, line);
+  addEndWall(out, line, course.endWallS);
 
-  const texture = signTexture(anisotropy);
-  const signMaterial = sceneryMaterial({ map: texture, emissive: 0xffffff, emissiveMap: texture, emissiveIntensity: 0.12 });
-  const steelMaterial = sceneryMaterial({ vertexColors: true });
+  const texture = signTexture(anisotropy, spec.name, spec.signs);
+  const signMaterial = sceneryMaterial({ name: 'sign', map: texture, emissive: 0xffffff, emissiveMap: texture, emissiveIntensity: 0.12 });
+  const steelMaterial = sceneryMaterial({ name: 'steel', vertexColors: true });
   return {
     spans: [out.signs.build(signMaterial), out.steel.build(steelMaterial, { shadowRange: 110 })],
     dispose: () => {
@@ -205,16 +199,7 @@ export function buildSignage(course: Course, anisotropy: number): Signage {
   };
 }
 
-const GANTRY_SIGNS: Readonly<Record<string, SignKey>> = {
-  run_in: 'gantry-start',
-  bumps: 'gantry-bumps',
-  launch_ramps: 'gantry-launch_ramps',
-  pillar_gauntlet: 'gantry-pillar_gauntlet',
-  meat_grinder: 'gantry-meat_grinder',
-  run_out: 'gantry-finish',
-};
-
-function addGantry(out: Furniture, line: Centerline, gantry: GantrySpec): void {
+function addGantry(out: Furniture, line: Centerline, gantry: GantrySpec, board: SignKey): void {
   const { s } = gantry;
   const f = line.frame(s);
   const b = basisFrom(line.point(s, 0), uprightRotation(f));
@@ -246,7 +231,6 @@ function addGantry(out: Furniture, line: Centerline, gantry: GantrySpec): void {
     out.strut(b, [a, y0, -depth + 0.07], [c, y1, -depth + 0.07], 0.04, STEEL_DARK);
     if (Math.abs((a + c) / 2) > 5.9) out.strut(b, [a, y0, depth - 0.07], [c, y1, depth - 0.07], 0.04, STEEL_DARK);
   }
-  const board = GANTRY_SIGNS[gantry.zone.id];
   out.board(b, board, 0, (GANTRY_BEAM_BOTTOM + GANTRY_BEAM_TOP) / 2, depth + 0.03, 5.7, 0.98);
 }
 
@@ -264,11 +248,11 @@ function addStartDoor(out: Furniture, line: Centerline): void {
 }
 
 /** Water-filled blocks across the end of the road. */
-function addEndWall(out: Furniture, line: Centerline): void {
+function addEndWall(out: Furniture, line: Centerline, endWallS: number): void {
   const center = (RAIL_LATERAL - ROAD_HALF - 2) / 2;
   const half = (RAIL_LATERAL + ROAD_HALF + 2) / 2;
-  const b = basisFrom(line.point(END_WALL_S, center), uprightRotation(line.frame(END_WALL_S)));
-  out.span(END_WALL_S);
+  const b = basisFrom(line.point(endWallS, center), uprightRotation(line.frame(endWallS)));
+  out.span(endWallS);
   const blocks = 10;
   for (let i = 0; i < blocks; i++) {
     const x = -half + ((i + 0.5) * 2 * half) / blocks;

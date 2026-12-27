@@ -9,6 +9,8 @@ export class LooseBody {
   readonly velocity = new THREE.Vector3();
   readonly spin = new THREE.Vector3();
   readonly half = new THREE.Vector3(0.05, 0.02, 0.05);
+  /** Share of its falling speed that it comes back up with. */
+  bounce = 0.32;
   readonly planePoint = new THREE.Vector3();
   readonly planeNormal = new THREE.Vector3(0, 1, 0);
   /** At rest on the road for good: no more stepping. */
@@ -73,7 +75,7 @@ export function stepLooseBody(b: LooseBody, dt: number): void {
   b.position.addScaledVector(n, -gap);
   const vn = b.velocity.dot(n);
   slide.copy(b.velocity).addScaledVector(n, -vn);
-  const bounce = vn < -0.9 ? (b.isWheel ? 0.55 : 0.32) : 0;
+  const bounce = vn < -0.9 ? (b.isWheel ? 0.55 : b.bounce) : 0;
   if (vn < -1.5) b.hit = Math.min(1, -vn / 8);
   const v = slide.length();
 

@@ -13,21 +13,24 @@ export interface LiveryBrush {
   Y(v: number): number;
   text(str: string, z: number, v: number, size: number, color: string, font?: string, width?: number): void;
   poly(points: readonly (readonly [number, number])[], color: string): void;
+  /** On the top view: a line of text to read from behind the vehicle. */
+  across(str: string, z: number, size: number, color: string, width?: number): void;
 }
 
 export interface Livery {
   /** Vertical range covered by the flank art. */
   y0: number;
   y1: number;
+  /** Twice the pixels, for vehicles long enough to need them. */
+  isLarge?: boolean;
   flank?: (b: LiveryBrush) => void;
   top?: (b: LiveryBrush) => void;
 }
 
-const ATLAS = 1024;
-const FLANK_PX = 256;
-const TOP_PX = 512;
-
 function liveryTexture(livery: Livery, hx: number, hz: number): THREE.CanvasTexture {
+  const ATLAS = livery.isLarge ? 2048 : 1024;
+  const FLANK_PX = ATLAS / 4;
+  const TOP_PX = ATLAS / 2;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = ATLAS;
   const ctx = canvas.getContext('2d')!;
@@ -49,6 +52,18 @@ function liveryTexture(livery: Livery, hx: number, hz: number): THREE.CanvasText
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(str, 0, 0, width === undefined ? undefined : (width * h) / (v1 - v0));
+        ctx.restore();
+      },
+      across(str, z, size, color, width) {
+        ctx.save();
+        ctx.setTransform(0, -h / (v1 - v0), ATLAS / (2 * hz), 0, X(z), Y(0));
+        // Fonts below a pixel come out ragged, so draw big and shrink.
+        ctx.scale(size / 100, size / 100);
+        ctx.fillStyle = color;
+        ctx.font = '900 100px "Arial Black", Impact, "DejaVu Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(str, 0, 0, width === undefined ? undefined : (width * 100) / size);
         ctx.restore();
       },
       poly(points, color) {

@@ -28,12 +28,24 @@ export class CarKit {
   readonly glassFixed = new PartBuilder();
   readonly glassDoorR = new PartBuilder();
   readonly glassDoorL = new PartBuilder();
+  /** Things the vehicle came with that can be knocked off, by the ids in src/mods/fixtures.ts. */
+  readonly fixtures: Record<string, PartBuilder> = {};
   /** Filled in by `buildBody`: what the cabin looks like from inside. */
   frame: CabinFrame | null = null;
 
   constructor() {
     this.parts = Object.fromEntries(PART_NAMES.map((n) => [n, new PartBuilder()])) as Record<PartName, PartBuilder>;
     for (const g of [this.glassFixed, this.glassDoorR, this.glassDoorL]) g.mapMirrored = mirrorPane;
+  }
+
+  fixture(id: string, fn: (b: PartBuilder) => void): void {
+    fn((this.fixtures[id] ??= new PartBuilder()));
+  }
+
+  /** The same thing on both sides, modelled on the right: `${id}_r` and `${id}_l`. */
+  fixturePair(id: string, fn: (b: PartBuilder) => void): void {
+    const right = (this.fixtures[`${id}_r`] ??= new PartBuilder());
+    right.mirrored(() => fn(right), (this.fixtures[`${id}_l`] ??= new PartBuilder()));
   }
 
   both(fn: () => void): void {
@@ -74,6 +86,8 @@ export interface BodyPlan {
   paint: Surf;
   /** Colour of each skin cell; default paint. */
   skin?: (c: Cell) => Surf;
+  /** Cells to leave out of the lower body. */
+  hole?: (c: Cell) => boolean;
   /** Extra stations for lamps and trims that must line up with the skin. */
   cuts?: ColumnCut[];
   /** Ids of shell lines used as shut-lines. */
@@ -81,6 +95,8 @@ export interface BodyPlan {
   bumperLineF: string;
   bumperLineR: string;
   door: { z0: number; z1: number };
+  /** More shut-lines above the sill (side z), for doors that stay on. */
+  seams?: readonly number[];
   /** Side z where each bumper ends. */
   bumperFEnd: number;
   bumperREnd: number;
@@ -116,6 +132,7 @@ export function buildBody(kit: CarKit, plan: BodyPlan): BuiltBody {
     { id: 'door-rear', z: door.z1, ...g },
     { id: 'bumper-front-end', z: plan.bumperFEnd, ...g },
     { id: 'bumper-rear-end', z: plan.bumperREnd, ...g },
+    ...(plan.seams ?? []).map((z): ColumnCut => ({ id: 'seam', z, ...g })),
     ...cabinCuts(cabin),
     ...(plan.cuts ?? []),
   ];
@@ -135,6 +152,7 @@ export function buildBody(kit: CarKit, plan: BodyPlan): BuiltBody {
     for (const p of [hood, trunk, bumperF, bumperR]) p.lining = S.under;
     doorR.lining = S.cabin;
     shell.skin(body, (c) => {
+      if (plan.hole?.(c)) return null;
       const low = !c.above(plan.bumperLineF);
       const lowR = !c.above(plan.bumperLineR);
       if (c.s < sFrontEnd) {
@@ -159,6 +177,7 @@ export function buildBody(kit: CarKit, plan: BodyPlan): BuiltBody {
           if (above) return { part: doorR, surf: skin(c) };
         }
       }
+      if (c.gapCol === 'seam' && c.above(plan.sillLine)) return 'groove';
       return { part: body, surf: skin(c) };
     });
 
@@ -345,10 +364,10 @@ export function addPlate(part: PartBuilder, at: V3, facingRear: boolean, tilt = 
 export function addExhaust(part: PartBuilder, at: V3, radius: number, len = 0.16, tip: Surf = S.chrome): void {
   part.isTailpipe = true;
   part.within(place(at), () => {
-    part.lathe([[-len, radius * 0.9], [0, radius]], 10, tip);
-    part.lathe([[0, radius], [0, radius * 0.78]], 10, tip);
-    part.lathe([[0, radius * 0.78], [-len * 0.6, radius * 0.75]], 10, S.well);
-    part.lathe([[-len * 0.6, radius * 0.75], [-len * 0.6, 0]], 10, S.well);
+    part.lathe([[-len, radius * 0.9], [0, radius]], 16, tip);
+    part.lathe([[0, radius], [0, radius * 0.78]], 16, tip);
+    part.lathe([[0, radius * 0.78], [-len * 0.6, radius * 0.75]], 16, S.well);
+    part.lathe([[-len * 0.6, radius * 0.75], [-len * 0.6, 0]], 16, S.well);
   });
   part.isTailpipe = false;
 }

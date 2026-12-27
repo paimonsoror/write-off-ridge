@@ -45,6 +45,8 @@ export interface ShellDef {
   edge: number;
   arches: readonly Arch[];
   gapWidth: number;
+  /** Tallest skin cell, metres. */
+  rowStep?: number;
 }
 
 export interface ColumnCut {
@@ -355,7 +357,7 @@ export class Shell {
     for (let i = 0; i <= this.lines.length; i++) {
       let tallest = 0;
       for (const z of zs) tallest = Math.max(tallest, yAt(i, z) - yAt(i - 1, z));
-      const n = Math.max(1, Math.round(tallest / 0.095));
+      const n = Math.max(1, Math.round(tallest / (this.def.rowStep ?? 0.095)));
       for (let k = 0; k < n; k++) this.rows.push({ frac: k / n, line: i });
     }
     this.rows.push({ frac: 1, line: this.lines.length });

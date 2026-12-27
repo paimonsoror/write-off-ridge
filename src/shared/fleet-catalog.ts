@@ -1,14 +1,9 @@
-import type { FleetModelId, VehicleConfig } from './contract.ts';
 import type { VehicleSpec } from './vehicle-catalog.ts';
 
-/** Goes away once these ids are `CarModelId`s. */
-interface FleetSpec extends Omit<VehicleSpec, 'modelId' | 'stock'> {
-  modelId: FleetModelId;
-  stock: Omit<VehicleConfig, 'modelId'> & { modelId: FleetModelId };
-}
+type FleetId = 'family_suv' | 'crew_cab' | 'semi' | 'school_bus' | 'motorhome' | 'stretch_limo' | 'fire_engine' | 'ice_cream_truck';
 
 /** The big ones, and two cars that got out of hand. Part of the car catalog; field notes are in vehicle-catalog.ts. */
-export const FLEET_CATALOG: Readonly<Record<FleetModelId, FleetSpec>> = {
+export const FLEET_CATALOG: Readonly<Record<FleetId, VehicleSpec>> = {
   family_suv: {
     modelId: 'family_suv',
     group: 'cars',
@@ -60,6 +55,7 @@ export const FLEET_CATALOG: Readonly<Record<FleetModelId, FleetSpec>> = {
     topSpeedKmh: 175,
     gearCount: 6,
     frontDriveShare: 0,
+    rearGrip: 0.93,
     paint: 0xb8432f,
     limits: { massKg: [2200, 4500] },
     stock: {

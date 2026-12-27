@@ -37,15 +37,18 @@ export type CarModelId =
   | 'muscle_gt'
   | 'hyper_halo'
   | 'baja_hauler'
-  | 'micro_van';
+  | 'micro_van'
+  | 'family_suv'
+  | 'crew_cab'
+  | 'semi'
+  | 'school_bus'
+  | 'motorhome'
+  | 'stretch_limo'
+  | 'fire_engine'
+  | 'ice_cream_truck';
 
 /** Machines with somebody on top. */
 export type RideModelId = 'sport_bike' | 'dirt_bike' | 'quad' | 'moped' | 'kick_scooter' | 'tricycle';
-
-/** Big ones. They become `CarModelId`s once every table that lists cars has an entry for them. */
-export type FleetModelId =
-  | 'family_suv' | 'crew_cab' | 'semi' | 'school_bus'
-  | 'motorhome' | 'stretch_limo' | 'fire_engine' | 'ice_cream_truck';
 
 export type VehicleModelId = CarModelId | RideModelId;
 
@@ -478,6 +481,15 @@ export interface RoadConditions {
   reset?(): void;
   /** How hard it is blowing right now, 0 between gusts to 1 at the height of one. */
   readonly gust01?: number;
+  /** Water deep enough to float a car: a flood, or a river at the bottom of a pit. */
+  readonly water?: DeepWater;
+}
+
+export interface DeepWater {
+  /** World height of the surface here, or -Infinity where there is none. Moves with `advance`. */
+  surfaceAt(position: Vec3): number;
+  /** Which way and how fast it is running here, m/s, written into `out`. */
+  currentAt(position: Vec3, out: Vec3): void;
 }
 
 /** What the weather on a course sounds like. All 0 - 1. */
@@ -589,12 +601,20 @@ export interface StageRecord {
 }
 
 export interface StageChoice {
-  /** The stage picked last, or null for the downhill run. */
+  /** The stage or course picked last, or null for the first downhill run. */
   selected: string | null;
   /** By stage id. Missing means never attempted. */
   records: Readonly<Partial<Record<string, StageRecord>>>;
   /** The downhill run, with its bests over all vehicles. */
-  downhill: { lengthMeters: number; bestMeters: number | null; bestTotaled: number | null };
+  downhill: DownhillBest;
+  /** The other downhill courses, by id. */
+  courses?: Readonly<Partial<Record<string, DownhillBest>>>;
+}
+
+export interface DownhillBest {
+  lengthMeters: number;
+  bestMeters: number | null;
+  bestTotaled: number | null;
 }
 
 // ---------------------------------------------------------------- run outcome + UI
@@ -725,6 +745,8 @@ export interface Headline {
   color: string;
   /** Where on the screen. The letters fill it. */
   area: ScreenArea;
+  /** Sun rays behind the letters, in this colour. For results worth it. */
+  rays?: string;
 }
 
 /** The part of the screen left for the car, and where to look at it from. */

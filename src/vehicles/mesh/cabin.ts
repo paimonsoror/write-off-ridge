@@ -11,7 +11,8 @@ export interface CabinNode {
   zt: number;
 }
 
-export type CabinSpan = 'paint' | 'black' | { pane: number; part: 'fixed' | 'door' };
+/** `open` leaves a hole in the wall, for whatever is meant to be behind it. */
+export type CabinSpan = 'paint' | 'black' | 'open' | { pane: number; part: 'fixed' | 'door' };
 
 export interface CabinDef {
   /** Windscreen base / roof front / roof rear / backlight base on the centreline. */
@@ -295,6 +296,7 @@ export function buildCabin(
           if (i + 1 === b && face === 'side') reveal(i + 1, j, i + 1, j + 1);
           if (!opensAtCentre && i - 1 === a && loop[i]!.key > 1) reveal(i, j, i, j + 1);
         }
+        if (span === 'open') continue;
         if (typeof span !== 'object') {
           const [p0, p1, p2, p3] = quad(rows);
           body.quad(p0, p1, p2, p3, span === 'black' ? S.satin : (def.pillar ?? out.paint), { dir: outward });

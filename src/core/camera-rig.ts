@@ -43,6 +43,8 @@ export interface OrbitOptions {
   sway?: number;
   /** Starting angle; omit to carry on from the current view. */
   angle?: number;
+  /** Metres behind the middle of the vehicle to look at: something long is more than its cab. */
+  behind?: number;
   /** Shift the subject right by this fraction of the screen width, clear of a side panel. */
   screenShift?: number;
   /** Shift the subject up by this fraction of the screen height, clear of a bottom bar. */
@@ -69,7 +71,7 @@ export class CameraRig {
   private tripodFov = 50;
   private readonly cursor: () => number;
   private view: RigView = 'orbit';
-  private orbit: Required<OrbitOptions> = { radius: 7, height: 2, spin: 0.15, sway: 0, angle: 0.7, screenShift: 0, screenLift: 0 };
+  private orbit: Required<OrbitOptions> = { radius: 7, height: 2, spin: 0.15, sway: 0, angle: 0.7, behind: 0, screenShift: 0, screenLift: 0 };
 
   private readonly anchor = new THREE.Vector3();
   private readonly direction = new THREE.Vector3(0, 0, -1);
@@ -89,6 +91,7 @@ export class CameraRig {
   private dragX: number | null = null;
   private idleSpin = 1;
   private swayFor = 0;
+  private readonly focus = new THREE.Vector3();
   /** The player has asked their computer for less motion. */
   private readonly isCalm: boolean;
   private readonly shakeScale: number;
@@ -135,7 +138,7 @@ export class CameraRig {
 
   startOrbit(options: OrbitOptions): void {
     const current = Math.atan2(this.camera.position.x - this.anchor.x, this.camera.position.z - this.anchor.z);
-    this.orbit = { screenShift: 0, screenLift: 0, sway: 0, angle: current, ...options };
+    this.orbit = { screenShift: 0, screenLift: 0, sway: 0, behind: 0, angle: current, ...options };
     if (this.isCalm) this.orbit.spin = this.orbit.sway = 0;
     this.swayFor = 0;
     this.idleSpin = 1;
@@ -215,9 +218,14 @@ export class CameraRig {
     this.swayFor += dt;
     const angle = o.angle + o.sway * Math.sin(this.swayFor / SWAY_S);
     // From somewhere else on the mountain, cut. From the same car, glide.
-    const isCut = this.anchor.distanceToSquared(state.position as THREE.Vector3) > 900;
-    if (isCut) this.anchor.copy(state.position as THREE.Vector3);
-    else this.anchor.lerp(state.position as THREE.Vector3, ease(8, dt));
+    this.focus.set(0, 0, o.behind).applyQuaternion(state.rotation as THREE.Quaternion).add(state.position as THREE.Vector3);
+    // Something still falling takes the view along, or it would leave the frame.
+    const { linearVelocity } = state;
+    this.anchor.addScaledVector(linearVelocity as THREE.Vector3, dt);
+    this.camera.position.addScaledVector(linearVelocity as THREE.Vector3, dt);
+    const isCut = this.anchor.distanceToSquared(this.focus) > 900;
+    if (isCut) this.anchor.copy(this.focus);
+    else this.anchor.lerp(this.focus, ease(8, dt));
     this.goal.set(
       this.anchor.x + Math.sin(angle) * o.radius,
       this.anchor.y + o.height,

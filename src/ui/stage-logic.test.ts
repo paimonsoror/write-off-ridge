@@ -5,11 +5,12 @@ import { stockConfig } from '../shared/vehicle-catalog.ts';
 import { createStageLayout } from '../stages/index.ts';
 import { STAGES } from '../stages/plans.ts';
 import { jumpLength } from './format.ts';
+import { partyOf } from './grade.ts';
 import { comparePoints, gradeJump, jumpHeadline } from './stage-grade.ts';
 import { jumpEnding, jumpNote } from './stage-notes.ts';
 import type { JumpEnding } from './stage-notes.ts';
 import { describeProgress } from './stage-progress.ts';
-import { sketchStage, stageGap } from './stage-sketch.ts';
+import { sketchStage, speedNeeded, stageGap, targetRow } from './stage-sketch.ts';
 import type { Point } from './stage-sketch.ts';
 
 const FORTY = STAGES.find((stage) => stage.id === 'forty_cars')!;
@@ -90,9 +91,9 @@ test('headlines and verdicts count in the right number', () => {
 });
 
 test('a jump that lost its rider says so', () => {
-  const quad = { noun: 'quad', isThrown: true };
+  const quad = { ...partyOf('quad'), isThrown: true };
   const swept = report({ hasSurvived: false });
-  assert.match(gradeJump(swept, jumpEnding(swept, 'thrown'), 20, false, quad).verdict, /rider went on without the quad/);
+  assert.match(gradeJump(swept, jumpEnding(swept, 'thrown'), 20, false, quad).verdict, /Old Marrow went on without the quad/);
   const short = report({ cleared: 20, hasSurvived: false });
   assert.equal(gradeJump(short, jumpEnding(short, 'thrown'), 20, false, quad).stamp, 'Personal injury');
   assert.equal(gradeJump(short, jumpEnding(short, 'wrecked'), 100, true, quad).stamp, 'Write-off');
@@ -176,6 +177,24 @@ test('drawn jumps go over everything that was cleared', () => {
       for (const { x, y, h } of targets) {
         for (const path of [plan, flight!.path]) assert.ok(heightAt(path, x) < y - h, `${id} +${further} at ${x.toFixed(0)}`);
       }
+    }
+  }
+});
+
+test('the speed on each poster is one a vehicle can do, and the longest jump needs the most', () => {
+  const needed = STAGES.map(({ id }) => ({ gap: stageGap(id), kmh: speedNeeded(id) }));
+  for (const { kmh } of needed) assert.ok(kmh > 60 && kmh < 300, `${kmh}`);
+  const [longest] = [...needed].sort((a, b) => b.gap - a.gap);
+  assert.equal(longest!.kmh, Math.max(...needed.map(({ kmh }) => kmh)));
+});
+
+test('every poster shows all there is to clear, none of it overlapping or cut off', () => {
+  for (const { id, count } of STAGES) {
+    const { targets, height } = targetRow(id, count, 200, 13);
+    assert.equal(targets.length, count);
+    for (const { x, y, w, h } of targets) {
+      assert.ok(x - w / 2 >= 0 && x + w / 2 <= 200 && y <= height && y - h >= 0, id);
+      assert.ok(targets.every((other) => other.y !== y || other.x === x || Math.abs(other.x - x) > w * 0.99), id);
     }
   }
 });

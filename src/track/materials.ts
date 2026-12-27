@@ -4,6 +4,7 @@ import * as THREE from 'three';
  * Lambert surface lit only by the sun and the hemisphere light. three applies
  * `scene.environment` to Lambert materials too; that would wash the course in blue and cost a
  * cube lookup per pixel, so it is compiled out here. The car still gets the environment.
+ * Give each a `name` (road, ground, cliff...): the look goes by it.
  */
 export function sceneryMaterial(
   parameters: THREE.MeshLambertMaterialParameters,
@@ -16,6 +17,6 @@ export function sceneryMaterial(
       .replace('#include <envmap_fragment>', '');
     extend?.(shader);
   };
-  material.customProgramCacheKey = () => `scenery${extend ? extend.toString().length : ''}`;
+  material.customProgramCacheKey = () => `scenery${extend?.toString() ?? ''}`;
   return material;
 }

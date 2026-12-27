@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type {
   CameraMode,
+  DamageState,
   DriverInput,
   HudFrame,
   LostPartEvent,
@@ -17,14 +18,15 @@ import type {
 import { CAMERA_MODES, MOD_SLOTS } from '../shared/contract.ts';
 import type { TrackView, VehicleView } from '../shared/view-contract.ts';
 import { createGameUi } from '../ui/index.ts';
-import { LINEUP, clampConfig, isRide, specOf } from '../shared/vehicle-catalog.ts';
+import { clampConfig, isRide, LINEUP, reachOf, specOf } from '../shared/vehicle-catalog.ts';
 import { resolveVehicle, type ResolvedVehicle } from '../mods/index.ts';
+import { COURSES } from '../track/index.ts';
 import { createVehicleView } from '../vehicles/index.ts';
 import { AdaptiveQuality } from './adaptive-quality.ts';
 import { createAutopilot, type Autopilot } from './autopilot.ts';
 import { GameAudio } from './audio.ts';
 import { CameraRig } from './camera-rig.ts';
-import { createHighway, createStage, disposeCourse, resetCourse, type Course, type StageRun } from './course.ts';
+import { createDestination, createHighway, disposeCourse, resetCourse, type Course, type StageRun } from './course.ts';
 import { KeyboardInput } from './input.ts';
 import { frameWreck, takeEvidence } from '../look/evidence.ts';
 import { createLook } from '../look/index.ts';
@@ -79,6 +81,8 @@ const IDLE_INPUT: DriverInput = { throttle: 0, brake: 0, steer: 0, handbrake: fa
 const HOLD_INPUT: DriverInput = { throttle: 0, brake: 1, steer: 0, handbrake: true };
 const STOP_INPUT: DriverInput = { throttle: 0, brake: 0.7, steer: 0, handbrake: false };
 
+const copyDamage = (damage: DamageState): DamageState => ({ ...damage, zones: { ...damage.zones } });
+
 export class Game {
   phase: Phase = 'title';
   /** Replaces the keyboard when set. Used by the debug autopilot. */
@@ -102,13 +106,19 @@ export class Game {
   private readonly warmCars: VehicleView[] = [];
   /** The downhill run, which is also where the garage stands. */
   private readonly highway: Course;
-  /** The survival stage visited last, kept for another go. */
-  private stageCourse: Course | null = null;
+  /** The stage or other course visited last, kept for another go. */
+  private visited: Course | null = null;
   /** Where the car is now. */
   private course: Course;
   /** Where the next launch goes. */
   private stageId: string | null;
   private slowFor = 0;
+  /** How fast time runs, for the scenery to keep up with the car in slow motion. */
+  private pace = 1;
+  /** Seconds the scenery has been through since the last reset. */
+  private sceneryS = 0;
+  /** What the weather did during the run that just ended, and how long it had been going when the clock started. */
+  private pastWeather: { lead: number; history: readonly number[] } | null = null;
   private readonly rig: CameraRig;
   private readonly input: KeyboardInput;
   private readonly audio: GameAudio;
@@ -123,6 +133,8 @@ export class Game {
   private countdown = 0;
   private countdownShown = 0;
   private endingFor = 0;
+  /** The damage that counts, once a good run is over: what it hits while rolling to a stop is free. */
+  private banked: DamageState | null = null;
   private restFor = 0;
   /** Seconds since the start, still running while a wreck tumbles. The replay's time base. */
   private clock = 0;
@@ -355,16 +367,19 @@ export class Game {
     return this.course.stage;
   }
 
-  /** Go to a survival stage, building it if need be, or to the downhill run. Call it with the screen covered. */
+  /** Go to a stage or another course, building it if need be, or to the first one. Call it with the screen covered. */
   private async travel(id: string | null): Promise<void> {
     if (id === null) return this.setCourse(this.highway);
-    if (this.stageCourse?.stage!.layout.stage.id !== id) {
+    if (this.visited?.id !== id) {
       this.setCourse(this.highway);
-      if (this.stageCourse) disposeCourse(this.stageCourse);
-      this.stageCourse = null;
-      this.stageCourse = await createStage(id, this.renderer);
+      if (this.visited) disposeCourse(this.visited);
+      this.visited = null;
+      this.visited = await createDestination(id, this.renderer);
+      this.visited.view.onLightning = (meters) => {
+        if (this.phase !== 'summary') this.audio.thunder(meters);
+      };
     }
-    this.setCourse(this.stageCourse);
+    this.setCourse(this.visited);
     this.ensureView(this.config);
     await this.compileShaders();
   }
@@ -374,11 +389,13 @@ export class Game {
     this.scene.remove(this.course.view.root);
     this.course = course;
     this.rig.setCourse(course.track, course.stage?.cameras ?? null);
+    this.audio.setWeather(course.spec?.sound ?? null);
     this.showCourse();
   }
 
   private showCourse(): void {
-    const { root, environment, fog } = this.course.view;
+    const { root, environment, fog, toSun } = this.course.view;
+    this.look?.setSun(toSun);
     this.scene.add(root);
     this.scene.environment = environment;
     this.scene.fog = new THREE.Fog(fog.color, fog.near, fog.far);
@@ -408,7 +425,8 @@ export class Game {
     this.ui.showGarage({ ...this.config }, {
       selected: this.stageId,
       records: this.save.stageRecords,
-      downhill: { lengthMeters: this.highway.track.lengthMeters, ...this.save.bestOverall },
+      downhill: { lengthMeters: this.highway.track.lengthMeters, ...this.save.bestOverall() },
+      courses: Object.fromEntries(COURSES.slice(1).map(({ id, lengthM }) => [id, { lengthMeters: lengthM, ...this.save.bestOverall(id) }])),
     });
     this.rig.startOrbit({ radius: 9.4 * this.orbitScale, height: 1.7, spin: 0.16, angle: GARAGE_ANGLE });
     this.frameGarage();
@@ -416,7 +434,7 @@ export class Game {
 
   private get orbitScale(): number {
     const { modelId } = this.config;
-    return isRide(modelId) ? RIDE_ORBIT : Math.max(1, (specOf(modelId).halfExtents.z * 2) / LONGEST_CAR);
+    return isRide(modelId) ? RIDE_ORBIT : Math.max(1, reachOf(specOf(modelId)).length / LONGEST_CAR);
   }
 
   private locateOnCar([x, y, z]: readonly [number, number, number]): { x: number; y: number } {
@@ -431,6 +449,7 @@ export class Game {
     this.rig.frameOrbit({
       radius: distance * this.orbitScale,
       height,
+      behind: reachOf(specOf(this.config.modelId)).middle,
       screenShift: (left + right) / 2 - 0.5,
       screenLift: 0.5 - (top + bottom) / 2,
     });
@@ -441,9 +460,19 @@ export class Game {
     this.config = clampConfig(config);
     this.save.config = this.config;
     this.fitted = resolveVehicle(this.config);
-    this.ensureView(this.config).showStatic(this.track.spawn, this.fitted.config);
-    // Big tires and tall loads need more room too.
-    if (this.phase === 'garage') this.frameGarage();
+    const { root } = this.ensureView(this.config);
+    this.view!.showStatic(this.track.spawn, this.fitted.config);
+    if (this.phase === 'garage') {
+      // The camera and the lettering follow what is on show, not where the last run left its body.
+      const { vehicle } = this.revState;
+      const { x, y, z } = root.position;
+      Object.assign(vehicle.position, { x, y, z });
+      const { x: qx, y: qy, z: qz, w } = root.quaternion;
+      Object.assign(vehicle.rotation, { x: qx, y: qy, z: qz, w });
+      this.seen = vehicle;
+      // Big tires and tall loads need more room too.
+      this.frameGarage();
+    }
     if (before.modelId !== this.config.modelId || before.mods?.exhaust !== this.config.mods?.exhaust) this.blipThrottle();
   }
 
@@ -494,6 +523,9 @@ export class Game {
     this.ensureView(config).repair();
     resetCourse(this.course);
     this.slowFor = 0;
+    this.pace = 1;
+    this.sceneryS = 0;
+    this.pastWeather = null;
     this.rig.isSoaring = false;
     if (start) this.judge.cursor = start.distanceMeters;
     this.stunts.reset();
@@ -505,6 +537,7 @@ export class Game {
     this.recorder.reset();
     this.replay = null;
     this.summary = null;
+    this.banked = null;
     this.clock = 0;
     this.hasShownRightingHint = this.isRightingHintUp = false;
     this.ensureView().setCockpitView(false);
@@ -519,6 +552,7 @@ export class Game {
     this.outcome = outcome;
     this.endingFor = 0;
     this.restFor = 0;
+    if (outcome === 'finished' || this.stageRun?.judge.result().hasSurvived) this.banked = copyDamage(this.physics.damage);
     if (this.stageRun) {
       if (outcome !== 'retired') this.flashResult(this.stageRun);
     } else if (outcome === 'finished') this.ui.flash('Finish', 1800);
@@ -538,13 +572,13 @@ export class Game {
     this.input.isDriving = false;
     this.audio.silence();
     const { modelId } = this.config;
-    const best = this.save.record(modelId);
+    const best = this.save.record(modelId, this.stageRun ? null : this.course.id);
     this.stunts.flush(this.clock, this.physics.damage);
     this.summary = {
       outcome: this.outcome,
       config: { ...this.config },
       telemetry: { ...this.telemetry },
-      damage: { ...this.physics.damage, zones: { ...this.physics.damage.zones } },
+      damage: this.banked ?? copyDamage(this.physics.damage),
       elapsedSeconds: this.judge.elapsed,
       topSpeedKmh: this.judge.topSpeedKmh,
       longestAirSeconds: this.judge.longestAirSeconds,
@@ -567,8 +601,11 @@ export class Game {
         this.telemetry.totaledPercent,
         this.outcome === 'finished',
         this.stunts.points,
+        this.course.id,
       );
     }
+    const { moments } = this.trackView;
+    this.pastWeather = moments ? { lead: this.sceneryS - this.clock, history: moments.history() } : null;
     this.summary.evidence = this.photographRun(this.summary);
     this.presentSummary(this.summary);
   }
@@ -588,8 +625,14 @@ export class Game {
       scenery: this.trackView.root,
       jump: this.stageRun,
       resetProps: () => this.trackView.resetProps(),
+      seek: (runSeconds) => this.seekWeather(runSeconds),
       sink: this.quietSink(view),
     }, summary);
+  }
+
+  /** Puts an avalanche and the like where it was at some moment of the last run. */
+  private seekWeather(runSeconds: number): void {
+    if (this.pastWeather) this.trackView.moments?.seek(runSeconds + this.pastWeather.lead, this.pastWeather.history);
   }
 
   private presentSummary(summary: RunSummary): void {
@@ -718,6 +761,7 @@ export class Game {
     const view = this.ensureView();
     this.replay.finish(this.quietSink(view));
     this.replay = null;
+    this.seekWeather(this.clock);
     this.audio.silence();
     this.phase = 'summary';
     this.presentSummary(this.summary);
@@ -742,7 +786,8 @@ export class Game {
     this.replayCursor = this.track.locate(seen.position, this.replayCursor).distance;
     view.update(dt * replay.rate, vehicle, damage);
     this.audio.update(vehicle, !damage.isWrecked, damage.totaledPercent / 100);
-    this.trackView.update(dt, seen.position, this.replayCursor);
+    this.trackView.update(dt * replay.rate, seen.position, this.replayCursor, vehicle);
+    this.seekWeather(replay.time);
     this.rig.update(dt, seen);
     if (replay.isOver) this.exitReplay();
   }
@@ -760,7 +805,8 @@ export class Game {
       if (this.phase === 'title') this.playTitle(dt);
       else if (this.phase === 'garage') this.playRev(dt);
       else this.simulate(dt);
-      this.trackView.update(dt, this.seen.position, this.judge.cursor);
+      this.sceneryS += dt * this.pace;
+      this.trackView.update(dt * this.pace, this.seen.position, this.judge.cursor, this.physics.vehicle);
       this.rig.update(dt, this.seen);
     }
     (this.look ?? this.renderer).render(this.scene, this.rig.camera);
@@ -770,7 +816,8 @@ export class Game {
     // A short slow-motion beat sells the final hit.
     const slowed = !this.stageRun && this.phase === 'ending' && this.outcome === 'wrecked' && this.endingFor < WRECK_SLOW_MOTION_S;
     this.slowFor = Math.max(0, this.slowFor - frameDt);
-    const dt = slowed ? frameDt * 0.35 : this.slowFor > 0 ? frameDt * TOUCHDOWN_RATE : frameDt;
+    this.pace = slowed ? 0.35 : this.slowFor > 0 ? TOUCHDOWN_RATE : 1;
+    const dt = frameDt * this.pace;
 
     this.physics.step(dt, this.chooseInput(frameDt));
 
@@ -902,7 +949,8 @@ export class Game {
   }
 
   private updateTelemetry(): void {
-    const { vehicle, damage } = this.physics;
+    const { vehicle } = this.physics;
+    const damage = this.banked ?? this.physics.damage;
     const { judge, telemetry: t, hud } = this;
     t.speedKmh = vehicle.speedKmh;
     t.gear = vehicle.gear;
@@ -940,7 +988,7 @@ export class Game {
     this.view = createVehicleView(modelId, mods);
     this.scene.add(this.view.root, this.view.effects);
     this.rig.mounts = this.view.mounts;
-    this.rig.closeness = isRide(modelId) ? RIDE_CHASE : Math.max(1, (specOf(modelId).halfExtents.z * 2) / LONGEST_CAR);
+    this.rig.closeness = isRide(modelId) ? RIDE_CHASE : Math.max(1, reachOf(specOf(modelId)).length / LONGEST_CAR);
     Marquee.lift(this.view.root);
     return this.view;
   }
@@ -981,7 +1029,7 @@ export class Game {
     this.look?.dispose();
     this.marquee.dispose();
     disposeCourse(this.highway);
-    if (this.stageCourse) disposeCourse(this.stageCourse);
+    if (this.visited) disposeCourse(this.visited);
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

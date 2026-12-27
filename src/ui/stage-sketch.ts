@@ -92,6 +92,34 @@ export function stageGap(id: string): number {
   return Math.round(landing - lip.s);
 }
 
+/** Kilometres an hour at the lip that just reach the landing. Nobody has asked the air what it thinks. */
+export function speedNeeded(id: string): number {
+  const { landing, landingDeck, ground, lip } = planOf(id);
+  const reach = landing - lip.s;
+  const rise = (landingDeck ?? { line: ground }).line.y(landing) - lip.y;
+  const metresPerSecond = Math.sqrt((9.81 * reach ** 2 * (1 + lip.slope ** 2)) / (2 * (lip.slope * reach - rise)));
+  return metresPerSecond * 3.6;
+}
+
+/** All there is to clear, parked side by side on one line per row, each as big as fits. */
+export function targetRow(id: string, count: number, width: number, rowHeight: number): { height: number; targets: SketchTarget[] } {
+  const { props, solids } = planOf(id);
+  const kinds = [...new Set([...props, ...solids].map(({ kind }) => kind))].filter((kind) => kind !== 'garage');
+  const fit = (pitch: number, { w, h }: { w: number; h: number }) => Math.min((pitch * 0.86) / w, (rowHeight * 0.84) / (h || w * 1.5));
+  // Two rows when one would leave them half the size they could be.
+  const [first] = kinds;
+  const rows = fit(width / count, DRAWN[first!]) < fit((width / count) * 2, DRAWN[first!]) * 0.6 ? 2 : 1;
+  const perRow = Math.ceil(count / rows);
+  const pitch = width / perRow;
+  const targets = Array.from({ length: count }, (_, index): SketchTarget => {
+    const kind = kinds[index % kinds.length]!;
+    const { w, h } = DRAWN[kind];
+    const size = fit(pitch, { w, h });
+    return { kind, index, x: ((index % perRow) + 0.5) * pitch, y: (Math.floor(index / perRow) + 0.96) * rowHeight, w: w * size, h: (h || w * 1.5) * size };
+  });
+  return { height: rows * rowHeight, targets };
+}
+
 /**
  * A thrown object from the lip, at the ramp's own angle, that comes down at `reach` metres and height
  * `end`. `early` and `late` bulge its first and last halves upward, which physics doesn't do but drawings may.

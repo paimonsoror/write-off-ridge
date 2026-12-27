@@ -1,6 +1,7 @@
 import type { RunSummary, VehicleConfig } from '../shared/contract.ts';
 import { isRide } from '../shared/vehicle-catalog.ts';
 import type { Breakdown, SectionId } from './breakdown.ts';
+import { partyOf } from './grade.ts';
 import { sliderShare } from './tuning.ts';
 
 interface Lever {
@@ -64,7 +65,7 @@ export function pickTip(summary: RunSummary, breakdown: Breakdown): string {
   }
   if (outcome === 'thrown') {
     return sliderShare(config, 'suspensionDamping') < 0.35
-      ? 'The springs threw the rider off. More damping makes for a gentler landing.'
+      ? `The springs threw ${partyOf(config.modelId).rider} off. More damping makes for a gentler landing.`
       : 'Land straight and level. There is no slider for holding on.';
   }
   if (breakdown.total < 3) {

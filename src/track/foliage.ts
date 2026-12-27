@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CoursePlan } from './course-plan.ts';
 import { RAIL_LATERAL } from './course-plan.ts';
+import type { PlantSpec } from './course-spec.ts';
 import { sceneryMaterial } from './materials.ts';
 import type { Course } from './layout.ts';
 import { createRng, hash2, noise1 } from './rng.ts';
@@ -135,6 +136,51 @@ function palmGeometry(detail: 'near' | 'far'): THREE.BufferGeometry {
   return model.build();
 }
 
+/**
+ * A fir under fresh snow: skirts of needles with ragged hems, white wherever the sky can see.
+ * As tall as a palm when it stands by the road; `wood` is the small one the mountainside is full of.
+ */
+function pineGeometry(detail: 'near' | 'far' | 'wood'): THREE.BufferGeometry {
+  const model = new ModelBuilder();
+  const [tiers, points] = detail === 'near' ? [6, 9] : detail === 'far' ? [4, 6] : [3, 4];
+  const height = detail === 'wood' ? 2.3 : PALM_HEIGHT;
+  const width = detail === 'wood' ? 0.72 : 2;
+  const bark = rgb(0x5e3f2c);
+  const needle = rgb(0x1f6f5c);
+  const under = rgb(0x123f46);
+  const snow = rgb(0xffffff);
+  if (detail !== 'wood') {
+    for (let k = 0; k < 5; k++) {
+      const at = (n: number, y: number, r: number): THREE.Vector3 => new THREE.Vector3(Math.cos(n * 1.257) * r, y, -Math.sin(n * 1.257) * r);
+      model.quad(at(k, -0.3, 0.26), at(k + 1, -0.3, 0.26), at(k + 1, 2.4, 0.2), at(k, 2.4, 0.2), bark);
+    }
+  }
+  const first = detail === 'wood' ? 0.02 : 0.15;
+  for (let i = 0; i < tiers; i++) {
+    const t = i / tiers;
+    const [hem, top] = [height * (first + (1 - first) * t), height * Math.min(1, first + (1 - first) * (t + 1.75 / tiers))];
+    const reach = width * (1 - t) ** 0.85 + width * 0.08;
+    const peak = new THREE.Vector3(0, top, 0);
+    const middle = new THREE.Vector3(0, hem + (top - hem) * 0.16, 0);
+    const rim = (n: number, k: number): THREE.Vector3 => {
+      const isTip = n % 2 === 0;
+      const a = ((n % (points * 2)) / (points * 2)) * Math.PI * 2 + i * 0.7;
+      const r = reach * k * (isTip ? 1 : 0.68) * (0.9 + 0.2 * hash2(n % (points * 2), i, 45));
+      const drop = (top - hem) * (1 - k) + (isTip ? -0.05 : 0.08) * height * 0.4 * k;
+      return new THREE.Vector3(Math.cos(a) * r, hem + drop, -Math.sin(a) * r);
+    };
+    for (let n = 0; n < points * 2; n++) {
+      // Snow to three quarters of the way out, needles showing at the hem.
+      const [a, b, c, d] = [rim(n, 1), rim(n + 1, 1), rim(n + 1, 0.74), rim(n, 0.74)];
+      model.tri([a, b, c], [needle, needle, needle], 0.3);
+      model.tri([a, c, d], [needle, needle, needle], 0.3);
+      model.tri([d, c, peak], [snow, snow, snow], 0.3);
+      if (detail === 'near') model.tri([b, a, middle], [under, under, under]);
+    }
+  }
+  return model.build();
+}
+
 /** A few squashed blobs, dark underneath and bright on top. */
 function bushGeometry(detail: 'near' | 'far' | 'tree'): THREE.BufferGeometry {
   const model = new ModelBuilder();
@@ -177,11 +223,11 @@ function rockGeometry(): THREE.BufferGeometry {
   return model.build();
 }
 
-function tuftGeometry(): THREE.BufferGeometry {
+function tuftGeometry(rootColor: number, tipColor: number): THREE.BufferGeometry {
   const model = new ModelBuilder();
   const rng = createRng(34);
-  const root = rgb(0x4b8a2a);
-  const tip = rgb(0xd8f07a);
+  const root = rgb(rootColor);
+  const tip = rgb(tipColor);
   for (let i = 0; i < 9; i++) {
     const a = rng.range(0, Math.PI * 2);
     const r = rng.range(0.02, 0.24);
@@ -230,7 +276,8 @@ export class Foliage {
 
   constructor(course: Course, trees: readonly InstanceItem[]) {
     const { terrain, plan } = course;
-    const leaf = sceneryMaterial({ vertexColors: true, side: THREE.DoubleSide }, (shader) => {
+    const { plants } = course.spec;
+    const leaf = sceneryMaterial({ name: 'leaf', vertexColors: true, side: THREE.DoubleSide }, (shader) => {
       shader.uniforms.windTime = this.time;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nuniform float windTime;')
@@ -245,18 +292,19 @@ export class Foliage {
           #endif`,
         );
     });
-    const solid = sceneryMaterial({ vertexColors: true });
+    const solid = sceneryMaterial({ name: 'plant', vertexColors: true });
     this.materials = [leaf, solid];
 
     const palms = palmItems(course);
-    this.nearPalms = new InstanceField(palmGeometry('near'), leaf, palms, { cast: true, receive: false });
-    this.farPalms = new InstanceField(palmGeometry('far'), leaf, palms);
-    const bushes = bushItems(terrain, plan);
+    const isPine = plants.tree === 'pine';
+    this.nearPalms = new InstanceField(isPine ? pineGeometry('near') : palmGeometry('near'), leaf, palms, { cast: true, receive: false });
+    this.farPalms = new InstanceField(isPine ? pineGeometry('far') : palmGeometry('far'), leaf, palms);
+    const bushes = bushItems(terrain, plan, plants);
     this.nearBushes = new InstanceField(bushGeometry('near'), solid, bushes, { receive: true });
     this.farBushes = new InstanceField(bushGeometry('far'), solid, bushes);
-    this.trees = new InstanceField(bushGeometry('tree'), solid, trees);
-    this.rocks = new InstanceField(rockGeometry(), solid, rockItems(terrain, plan), { receive: true });
-    this.tufts = new InstanceField(tuftGeometry(), leaf, tuftItems(terrain, plan), { receive: true });
+    this.trees = new InstanceField(plants.woods === 'pine' ? pineGeometry('wood') : bushGeometry('tree'), solid, trees);
+    this.rocks = new InstanceField(rockGeometry(), solid, rockItems(terrain, plan, plants), { receive: true });
+    this.tufts = new InstanceField(tuftGeometry(...plants.tufts), leaf, tuftItems(terrain, plan), { receive: true });
     for (const field of this.fields()) this.root.add(field.mesh);
   }
 
@@ -286,10 +334,12 @@ export class Foliage {
 
 function palmItems(course: Course): InstanceItem[] {
   const rng = createRng(course.plan.seed + 600);
+  // Palms bend over the drop. Firs stand up straight.
+  const isPine = course.spec.plants.tree === 'pine';
   const items: InstanceItem[] = course.palms.map((palm) => {
     const scale = palm.height / PALM_HEIGHT;
     const yaw = new THREE.Quaternion().setFromAxisAngle(up, palm.leanYaw);
-    const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -Math.max(0, palm.lean - PALM_BEND) / palm.height);
+    const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), isPine ? 0 : -Math.max(0, palm.lean - PALM_BEND) / palm.height);
     return {
       s: palm.s,
       matrix: new THREE.Matrix4().compose(new THREE.Vector3(palm.position.x, palm.position.y, palm.position.z), yaw.multiply(tilt), new THREE.Vector3(scale, scale, scale)),
@@ -309,23 +359,20 @@ function palmItems(course: Course): InstanceItem[] {
     p.y -= 0.3;
     const lean = -course.line.heading(s) + rng.range(-1, 1) + (onSlope ? 0 : Math.PI * rng.range(-0.4, 0.4));
     const scale = rng.range(0.85, 1.35);
-    const rotation = new THREE.Quaternion().setFromAxisAngle(up, lean).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -rng.range(0, 0.22)));
+    const rotation = new THREE.Quaternion().setFromAxisAngle(up, lean).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -rng.range(0, isPine ? 0.05 : 0.22)));
     items.push({ s, matrix: new THREE.Matrix4().compose(p.clone(), rotation, new THREE.Vector3(scale, scale, scale)), color: scaleRgb([1, 1, 0.94], rng.range(0.78, 1.05)) });
   }
   return items;
 }
 
-const BUSH_GREENS = [0x3f9a34, 0x57b03a, 0x2f8240, 0x74bf3f];
-const BUSH_FLOWERS = [0xe2388f, 0xf06a2c, 0xf2c230];
-
-function bushItems(terrain: TerrainGrid, plan: CoursePlan): InstanceItem[] {
+function bushItems(terrain: TerrainGrid, plan: CoursePlan, plants: PlantSpec): InstanceItem[] {
   const rng = createRng(plan.seed + 700);
   const items: InstanceItem[] = [];
   const p = new THREE.Vector3();
   const add = (row: number, column: number, u: number, minScale: number, maxScale: number): void => {
     cellPoint(terrain, row, column, u, rng.next(), p);
     const isFlowering = rng.chance(0.13);
-    const color = rgb(isFlowering ? rng.pick(BUSH_FLOWERS) : rng.pick(BUSH_GREENS), rng.range(0.85, 1.1));
+    const color = rgb(isFlowering ? rng.pick(plants.flowers) : rng.pick(plants.bushes), rng.range(0.85, 1.1));
     const size = isFlowering ? rng.range(0.45, 0.8) : rng.range(minScale, maxScale);
     items.push({ s: terrain.rows[row].s, matrix: placed(p, rng, size, 0.15), color });
   };
@@ -344,9 +391,7 @@ function bushItems(terrain: TerrainGrid, plan: CoursePlan): InstanceItem[] {
   return items;
 }
 
-const ROCK_COLORS = [0xc98f5a, 0xa8623f, 0xdcb482, 0x8f5a42];
-
-function rockItems(terrain: TerrainGrid, plan: CoursePlan): InstanceItem[] {
+function rockItems(terrain: TerrainGrid, plan: CoursePlan, plants: PlantSpec): InstanceItem[] {
   const rng = createRng(plan.seed + 800);
   const items: InstanceItem[] = [];
   const p = new THREE.Vector3();
@@ -356,11 +401,11 @@ function rockItems(terrain: TerrainGrid, plan: CoursePlan): InstanceItem[] {
     // Small stones at the foot of the cliff: too low to matter to a car.
     if (rng.next() < 0.5) {
       cellPoint(terrain, row, COL_CLIFF_BASE, rng.range(0, 0.35), rng.next(), p);
-      items.push({ s, matrix: placed(p, rng, rng.range(0.12, 0.3), 0.6), color: rgb(rng.pick(ROCK_COLORS), rng.range(0.8, 1.1)) });
+      items.push({ s, matrix: placed(p, rng, rng.range(0.12, 0.3), 0.6), color: rgb(rng.pick(plants.rocks), rng.range(0.8, 1.1)) });
     }
     if (rng.next() < 0.22) {
       cellPoint(terrain, row, COL_LEDGE_MID, rng.next(), rng.next(), p);
-      items.push({ s, matrix: placed(p, rng, rng.range(0.3, 0.9), 0.6), color: rgb(rng.pick(ROCK_COLORS), rng.range(0.8, 1.1)) });
+      items.push({ s, matrix: placed(p, rng, rng.range(0.3, 0.9), 0.6), color: rgb(rng.pick(plants.rocks), rng.range(0.8, 1.1)) });
     }
   }
   return items;

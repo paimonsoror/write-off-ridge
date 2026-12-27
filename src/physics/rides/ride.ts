@@ -83,8 +83,10 @@ export class Ride {
 
   /** Most sideways acceleration to ask of the machine, m/s^2. */
   private cornering(speed: number): number {
-    const { params, wheels } = this.sim!;
-    const grip = params.mu * T.SURFACE_GRIP[wheels[2].surface] * R.LEAN_GRIP_SHARE;
+    const { params, wheels, conditions } = this.sim!;
+    const rear = wheels[2];
+    const weather = conditions?.gripAt(rear.surface, rear.contact, speed) ?? 1;
+    const grip = params.mu * T.SURFACE_GRIP[rear.surface] * weather * R.LEAN_GRIP_SHARE;
     const most = this.plan.maxLean > 0 ? Math.min(Math.tan(this.plan.maxLean), grip) : Math.min(this.plan.corner, grip);
     return Math.min(most * T.GRAVITY, (speed * speed * Math.tan(T.STEER_MAX)) / params.spec.wheelbase);
   }
@@ -205,7 +207,7 @@ export class Ride {
       if (this.strain() >= 1) this.throwRider();
       return;
     }
-    this.doll.update(dt, this.isNear);
+    this.doll.update(dt, sim.conditions, this.isNear);
     const speed = Math.hypot(v.x, v.y, v.z);
     this.slowFor = speed < R.SETTLED_SPEED && this.doll.speed < R.SETTLED_SPEED ? this.slowFor + dt : 0;
     const { stillFor, time } = this.doll;

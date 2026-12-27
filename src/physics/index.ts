@@ -9,6 +9,7 @@ import type {
   PropState,
   Quat,
   RollingStart,
+  SurfaceKind,
   TrackLayout,
   Vec3,
   VehicleConfig,
@@ -18,15 +19,16 @@ import type {
 import { clampConfig, isRide, stockConfig } from '../shared/vehicle-catalog.ts';
 import { BoltOns } from './bolt-ons.ts';
 import { DamageModel } from './damage.ts';
-import type { ShellHit } from './damage.ts';
 import { clamp, lerp } from './math.ts';
 import { Smash } from './smash.ts';
-import { shellFriction, Tumble } from './tumble.ts';
+import { dropLostGuards, ShellContacts, updateShellFriction } from './shell.ts';
+import { Trailer } from './towing/trailer.ts';
+import { Tumble } from './tumble.ts';
 import { createRideBody, deriveRideParams } from './rides/machine.ts';
 import { Ride } from './rides/ride.ts';
 import * as T from './tuning.ts';
 import { deriveParams, Vehicle } from './vehicle.ts';
-import { buildCourse, createCarBody, mix, mixRotation, OBSTACLES_ONLY } from './world.ts';
+import { buildCourse, createCarBody, isNearObstacle, mix, mixRotation } from './world.ts';
 import type { CarBody, Course, Prop } from './world.ts';
 
 /** Extra read-outs for tests and balance tools; the game only needs `PhysicsEngine`. */
@@ -59,10 +61,6 @@ export async function createPhysics(track: TrackLayout): Promise<PhysicsEngine &
   return new Simulation(track);
 }
 
-const MAX_HITS = 12;
-/** Contact points still this far apart after the step's motion are not touching. */
-const TOUCH_SLOP = T.CONTACT_SKIN + 0.004;
-
 interface WheelSnapshot {
   travel: number;
   steer: number;
@@ -78,22 +76,22 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
   private readonly snapshot: Uint8Array;
   private readonly surfaces: Course['surfaces'];
   private readonly props: Prop[];
-  private readonly propByCollider: Course['propByCollider'];
+  private readonly propById: ReadonlyMap<number, Prop>;
   private world: RAPIER.World | null = null;
   private readonly sim: Vehicle;
   private readonly damageModel = new DamageModel();
   private readonly smash = new Smash();
   private readonly tumble = new Tumble();
   private readonly ride = new Ride();
+  private readonly trailer: Trailer;
+  private readonly contacts: ShellContacts;
   private readonly boltOns = new BoltOns((handle) => this.surfaces.get(handle) ?? 'asphalt');
   /** Something solid was close enough for this step to look out for it. */
   private isNearSolid = false;
-  private friction = T.CHASSIS_FRICTION;
   private car: CarBody | null = null;
   private accumulator = 0;
   private isDisposed = false;
   private hasFastProp = false;
-  private readonly ccdProbe = new RAPIER.Cuboid(1, 1, 1);
 
   private readonly prevPosition: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly prevRotation: Quat = { x: 0, y: 0, z: 0, w: 1 };
@@ -101,18 +99,10 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
   private readonly rotation: Quat = { x: 0, y: 0, z: 0, w: 1 };
   private readonly prevWheels: WheelSnapshot[] = [0, 1, 2, 3].map(() => ({ travel: 0, steer: 0, spin: 0 }));
 
-  // Scratch for the contact pass, filled by the bound callbacks below.
-  private readonly hits: ShellHit[] = Array.from({ length: MAX_HITS }, createHit);
-  private readonly hitWeights = new Float64Array(MAX_HITS);
-  private hitCount = 0;
   private readonly velocityBefore: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly spinBefore: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly velocityAfter: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly spinAfter: Vec3 = { x: 0, y: 0, z: 0 };
-  private readonly normal: Vec3 = { x: 0, y: 0, z: 0 };
-  private readonly point: Vec3 = { x: 0, y: 0, z: 0 };
-  private carColliderIndex = 0;
-  private otherCollider: RAPIER.Collider | null = null;
 
   constructor(track: TrackLayout) {
     this.track = track;
@@ -120,8 +110,19 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
     this.snapshot = snapshot;
     this.surfaces = surfaces;
     this.props = props;
-    this.propByCollider = propByCollider;
-    this.sim = new Vehicle((collider) => surfaces.get(collider.handle) ?? 'asphalt');
+    this.propById = new Map(props.map((prop) => [prop.spec.id, prop]));
+    this.sim = new Vehicle((collider) => surfaces.get(collider.handle) ?? 'asphalt', track.conditions);
+    const surfaceOf = (handle: number): SurfaceKind => surfaces.get(handle) ?? 'asphalt';
+    this.contacts = new ShellContacts({
+      surfaceOf,
+      velocityOf: (other) => propByCollider.get(other.handle)?.velocity ?? this.trailer.velocityOf(other),
+      ignores: (other) => this.ride.doll.owns(other),
+    });
+    this.trailer = new Trailer(track, {
+      surfaceOf,
+      velocityOf: (other) => propByCollider.get(other.handle)?.velocity ?? this.ownVelocity(other),
+      ignores: () => false,
+    });
     this.damage = this.damageModel.state;
     this.vehicle = {
       position: { x: 0, y: 0, z: 0 },
@@ -174,11 +175,13 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
     else this.ride.detach();
     this.vehicle.rider = hasRider ? this.ride.state : undefined;
     if (start) this.sim.rollAt(clamp(start.speedKmh, 0, 500) / 3.6);
+    this.trailer.attach(world, this.sim, this.car.body);
+    this.vehicle.trailer = this.trailer.published;
+    this.track.conditions?.reset?.();
     this.damageModel.reset(params);
     this.smash.reset();
     this.tumble.reset();
     this.boltOns.reset(world, this.sim);
-    this.friction = T.CHASSIS_FRICTION;
     this.accumulator = 0;
     this.hasFastProp = false;
     copy(this.sim.position, this.position);
@@ -242,6 +245,7 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
     body.translation(this.position);
     body.rotation(this.rotation);
     sim.readBody();
+    this.trailer.follow();
     this.savePrevious();
     this.publish(1);
   }
@@ -249,35 +253,40 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
   // -------------------------------------------------------------- stepping
 
   private fixedStep(input: DriverInput): void {
-    const { sim, ride } = this;
-    const body = this.car!.body;
+    const { sim, ride, trailer, contacts } = this;
+    const { hits } = contacts;
+    const car = this.car!;
+    const { body } = car;
     this.savePrevious();
+    this.track.conditions?.advance?.(T.FIXED_DT, sim.position, this.throwProp);
     sim.update(T.FIXED_DT, ride.filter(input), this.damage);
     if (ride.isActive) ride.balance(T.FIXED_DT);
+    if (trailer.isActive) trailer.drive(T.FIXED_DT);
     body.linvel(this.velocityBefore);
     body.angvel(this.spinBefore);
     this.stepWorld();
     body.translation(this.position);
     body.rotation(this.rotation);
-    this.readContacts(body);
-    const isThrown = this.smash.update(T.FIXED_DT, sim, this.world!, body, this.velocityBefore, this.spinBefore, this.hits, this.hitCount);
+    contacts.read(this.world!, car, sim, this.velocityBefore, this.spinBefore);
+    const isThrown = this.smash.update(T.FIXED_DT, sim, this.world!, body, this.velocityBefore, this.spinBefore, hits, contacts.count);
     // A tumble already under way keeps its clock, so hitting more things can't prolong it.
     if (isThrown && !this.tumble.isActive) {
       this.tumble.start(sim, body.linvel(this.velocityAfter), body.angvel(this.spinAfter));
     }
-    this.tumble.update(T.FIXED_DT, sim, body, this.velocityBefore, this.spinBefore, this.hits, this.hitCount);
+    this.tumble.update(T.FIXED_DT, sim, body, this.velocityBefore, this.spinBefore, hits, contacts.count);
     sim.isTumbling = this.tumble.isActive;
-    this.updateFriction();
-    this.damageModel.update(T.FIXED_DT, sim, this.hits, this.hitCount);
+    updateShellFriction(car, this.tumble, sim, sim.conditions);
+    this.damageModel.update(T.FIXED_DT, sim, hits, contacts.count);
+    if (trailer.isActive) trailer.settle(T.FIXED_DT, this.damageModel);
     this.boltOns.update(
       T.FIXED_DT, sim, body,
       {
         prevPosition: this.prevPosition, prevRotation: this.prevRotation, position: this.position, rotation: this.rotation,
         velocity: this.velocityBefore, spin: this.spinBefore,
       },
-      this.hits, this.hitCount, this.isNearSolid, this.damageModel, this.tumble,
+      hits, contacts.count, this.isNearSolid, this.damageModel, this.tumble,
     );
-    this.dropLostGuards();
+    dropLostGuards(car, sim);
     if (ride.isActive) ride.update(T.FIXED_DT);
     this.hasFastProp = false;
     for (const prop of this.props) {
@@ -287,6 +296,15 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
     }
   }
 
+  private readonly throwProp = (id: number, velocity: Vec3): void => {
+    this.propById.get(id)?.throwAt(velocity);
+  };
+
+  /** Seen from a trailer that has come loose, the truck is one more thing to run into. */
+  private ownVelocity(other: RAPIER.Collider): Vec3 | null {
+    return this.car!.colliders.some((own) => own.handle === other.handle) ? this.velocityBefore : null;
+  }
+
   /**
    * `World.step` also re-scans every body and collider for new soft bodies, which on the real
    * course costs ten times as much as the physics. There are none here, so drive the pipeline
@@ -294,7 +312,7 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
    */
   private stepWorld(): void {
     const w = this.world!;
-    w.maxCcdSubsteps = this.needsCcd() ? 1 : 0;
+    w.maxCcdSubsteps = this.needsCcd() || this.trailer.needsCcd() ? 1 : 0;
     w.physicsPipeline.step(
       w.gravity, w.integrationParameters, w.islands, w.broadPhase, w.narrowPhase, w.bodies, w.colliders,
       w.softBodies, w.impulseJoints, w.multibodyJoints, w.ccdSolver,
@@ -314,35 +332,8 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
     if (this.hasFastProp) return true;
     if (speed < T.CCD_MIN_SPEED) return false;
     if (sim.groundedCount < 3 || sim.isShellTouching) return true;
-    const margin = speed * T.FIXED_DT * 1.5 + 0.3;
-    const h = sim.params.spec.halfExtents;
-    const reach = this.ccdProbe.halfExtents;
-    reach.x = h.x + margin;
-    reach.y = h.y + margin + sim.params.config.rideHeight * 0.5;
-    reach.z = h.z + margin;
-    this.isNearSolid =
-      this.world!.intersectionWithShape(
-        sim.position, sim.rotation, this.ccdProbe, undefined, OBSTACLES_ONLY, undefined, this.car!.body,
-      ) !== null;
+    this.isNearSolid = isNearObstacle(this.world!, sim, speed, this.car!.body);
     return this.isNearSolid;
-  }
-
-  private updateFriction(): void {
-    const friction = shellFriction(this.tumble, this.sim);
-    if (friction === this.friction) return;
-    this.friction = friction;
-    for (const collider of this.car!.colliders) collider.setFriction(friction);
-  }
-
-  /** A lost wheel must stop shielding its corner. */
-  private dropLostGuards(): void {
-    const { colliders, wheelOf } = this.car!;
-    for (let i = 0; i < colliders.length; i++) {
-      const wheel = wheelOf[i]!;
-      if (wheel === null || !this.sim.wheels[wheel]!.isDetached) continue;
-      colliders[i]!.setEnabled(false);
-      wheelOf[i] = null;
-    }
   }
 
   private savePrevious(): void {
@@ -355,147 +346,6 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
       snap.steer = wheel.steerAngle;
       snap.spin = wheel.spin;
     }
-  }
-
-  // -------------------------------------------------------------- contacts
-
-  /**
-   * What the solver did to the car this step is measured from its velocity, then split over the
-   * surfaces it touched. Rapier's own per-contact impulses can't be used: they read zero against
-   * trimeshes and go stale on hulls (0.21).
-   */
-  private readContacts(body: RAPIER.RigidBody): void {
-    this.hitCount = 0;
-    this.sim.isShellTouching = false;
-    const after = body.linvel(this.velocityAfter);
-    const before = this.velocityBefore;
-    let rx = after.x - before.x;
-    let ry = after.y - before.y;
-    let rz = after.z - before.z;
-    if (rx * rx + ry * ry + rz * rz < 1e-5) return;
-
-    const car = this.car!;
-    for (let i = 0; i < car.colliders.length; i++) {
-      this.carColliderIndex = i;
-      this.world!.contactPairsWith(car.colliders[i]!, this.onPair);
-    }
-    // Hand the velocity change to the most violently struck surface first.
-    for (let done = 0; done < this.hitCount; done++) {
-      let best = done;
-      for (let i = done + 1; i < this.hitCount; i++) if (this.hitWeights[i]! > this.hitWeights[best]!) best = i;
-      this.swapHits(done, best);
-      const hit = this.hits[done]!;
-      const n = hit.normal;
-      hit.dv = Math.max(0, rx * n.x + ry * n.y + rz * n.z);
-      rx -= n.x * hit.dv; ry -= n.y * hit.dv; rz -= n.z * hit.dv;
-      this.finishHit(hit, 1 / this.hitWeights[done]!);
-      if (!hit.isProp && hit.dv > 0) this.sim.isShellTouching = true;
-    }
-  }
-
-  private readonly onPair = (other: RAPIER.Collider): void => {
-    if (this.ride.doll.owns(other)) return;
-    this.otherCollider = other;
-    this.world!.contactPair(this.car!.colliders[this.carColliderIndex]!, other, this.onManifold);
-  };
-
-  private readonly onManifold = (manifold: RAPIER.TempContactManifold, flipped: boolean): void => {
-    const count = manifold.numContacts();
-    if (count === 0) return;
-    const { sim, normal: n, point } = this;
-    const other = this.otherCollider!;
-    const offset = this.car!.offsets[this.carColliderIndex]!;
-    const wheelIndex = this.car!.wheelOf[this.carColliderIndex]!;
-    // Manifold normals point from shape 1 to shape 2; we want obstacle to car.
-    manifold.normal(n);
-    if (!flipped) {
-      n.x = -n.x; n.y = -n.y; n.z = -n.z;
-    }
-    const prop = this.propByCollider.get(other.handle);
-    const push = prop ? prop.velocity : null;
-    const v = this.velocityBefore, w = this.spinBefore;
-    const { right: r, up: u, back: b, com, position: p } = sim;
-
-    let hit: ShellHit | null = null;
-    let index = -1;
-    for (let i = 0; i < count; i++) {
-      const local = flipped ? manifold.localContactPoint2(i, point) : manifold.localContactPoint1(i, point);
-      if (!local) continue;
-      const lx = local.x + offset.x, ly = local.y + offset.y, lz = local.z + offset.z;
-      const px = p.x + r.x * lx + u.x * ly + b.x * lz;
-      const py = p.y + r.y * lx + u.y * ly + b.y * lz;
-      const pz = p.z + r.z * lx + u.z * ly + b.z * lz;
-      const ax = px - com.x, ay = py - com.y, az = pz - com.z;
-      const vx = v.x + w.y * az - w.z * ay - (push ? push.x : 0);
-      const vy = v.y + w.z * ax - w.x * az - (push ? push.y : 0);
-      const vz = v.z + w.x * ay - w.y * ax - (push ? push.z : 0);
-      const closing = -(vx * n.x + vy * n.y + vz * n.z);
-      if (manifold.contactDist(i) - closing * T.FIXED_DT > TOUCH_SLOP) continue;
-
-      if (!hit) {
-        index = this.findHit(n, prop !== undefined, wheelIndex);
-        if (index < 0) return;
-        hit = this.hits[index]!;
-        if (this.hitWeights[index] === 0) {
-          copy(n, hit.normal);
-          hit.isProp = prop !== undefined;
-          hit.other = other.handle;
-          hit.damageShare = 1;
-          hit.wheelIndex = wheelIndex;
-          hit.surface = prop ? 'prop' : (this.surfaces.get(other.handle) ?? 'asphalt');
-        }
-      }
-      const weight = Math.max(0, closing) + 0.05;
-      this.hitWeights[index]! += weight;
-      hit.min.x = Math.min(hit.min.x, lx); hit.min.z = Math.min(hit.min.z, lz);
-      hit.max.x = Math.max(hit.max.x, lx); hit.max.z = Math.max(hit.max.z, lz);
-      hit.localPoint.x += lx * weight; hit.localPoint.y += ly * weight; hit.localPoint.z += lz * weight;
-      hit.worldPoint.x += px * weight; hit.worldPoint.y += py * weight; hit.worldPoint.z += pz * weight;
-      const sx = vx + n.x * closing, sy = vy + n.y * closing, sz = vz + n.z * closing;
-      hit.slideSpeed += Math.sqrt(sx * sx + sy * sy + sz * sz) * weight;
-    }
-  };
-
-  /** Existing hit with nearly this normal, or a fresh one. Mesh triangles would otherwise split a hit. */
-  private findHit(n: Vec3, isProp: boolean, wheelIndex: number | null): number {
-    for (let i = 0; i < this.hitCount; i++) {
-      const hit = this.hits[i]!;
-      if (hit.isProp !== isProp || hit.wheelIndex !== wheelIndex) continue;
-      if (hit.normal.x * n.x + hit.normal.y * n.y + hit.normal.z * n.z > 0.96) return i;
-    }
-    if (this.hitCount === MAX_HITS) return -1;
-    const index = this.hitCount++;
-    const hit = this.hits[index]!;
-    this.hitWeights[index] = 0;
-    hit.slideSpeed = 0;
-    hit.dv = 0;
-    hit.min.x = hit.min.z = Infinity;
-    hit.max.x = hit.max.z = -Infinity;
-    hit.localPoint.x = hit.localPoint.y = hit.localPoint.z = 0;
-    hit.worldPoint.x = hit.worldPoint.y = hit.worldPoint.z = 0;
-    return index;
-  }
-
-  private swapHits(a: number, b: number): void {
-    if (a === b) return;
-    const hit = this.hits[a]!;
-    this.hits[a] = this.hits[b]!;
-    this.hits[b] = hit;
-    const weight = this.hitWeights[a]!;
-    this.hitWeights[a] = this.hitWeights[b]!;
-    this.hitWeights[b] = weight;
-  }
-
-  /** Turn weighted sums into averages and fill in the chassis-space normal. */
-  private finishHit(hit: ShellHit, k: number): void {
-    const { right: r, up: u, back: b } = this.sim;
-    const n = hit.normal;
-    hit.localPoint.x *= k; hit.localPoint.y *= k; hit.localPoint.z *= k;
-    hit.worldPoint.x *= k; hit.worldPoint.y *= k; hit.worldPoint.z *= k;
-    hit.slideSpeed *= k;
-    hit.localNormal.x = n.x * r.x + n.y * r.y + n.z * r.z;
-    hit.localNormal.y = n.x * u.x + n.y * u.y + n.z * u.z;
-    hit.localNormal.z = n.x * b.x + n.y * b.y + n.z * b.z;
   }
 
   // -------------------------------------------------------------- publishing
@@ -529,6 +379,7 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
     out.isUpsideDown = 1 - 2 * (q.x * q.x + q.z * q.z) < 0;
 
     this.ride.publish(alpha);
+    this.trailer.publish(alpha);
 
     const { restY, bumpTravel } = sim.params;
     for (let i = 0; i < 4; i++) {
@@ -550,24 +401,6 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
       state.surface = wheel.surface;
     }
   }
-}
-
-function createHit(): ShellHit {
-  return {
-    normal: { x: 0, y: 1, z: 0 },
-    localNormal: { x: 0, y: 1, z: 0 },
-    worldPoint: { x: 0, y: 0, z: 0 },
-    localPoint: { x: 0, y: 0, z: 0 },
-    min: { x: 0, z: 0 },
-    max: { x: 0, z: 0 },
-    dv: 0,
-    slideSpeed: 0,
-    surface: 'asphalt',
-    isProp: false,
-    other: 0,
-    damageShare: 1,
-    wheelIndex: null,
-  };
 }
 
 function createWheelState(): WheelState {

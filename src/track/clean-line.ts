@@ -8,6 +8,8 @@ export interface CleanLineOptions {
   /** Full width of the car plus whatever margin should be kept. */
   carWidth: number;
   carLength: number;
+  /** How hard the car may be asked to turn, m/s^2. Steps get longer as this gets smaller. */
+  lateralAccel?: number;
 }
 
 export interface CleanLine {
@@ -22,8 +24,9 @@ export interface CleanLine {
 /**
  * Searches for a line that touches nothing solid, takes every gap on a ramp, never climbs a
  * ramp's side and never steers in the air. Lateral velocity changes by at most one grid step per
- * station, which caps lateral acceleration at about 4.6 m/s^2. Returns null and the distance
- * reached when no such line exists, so it doubles as the "is this course fair?" check.
+ * station, which caps lateral acceleration at `lateralAccel`, or about 4.6 m/s^2. Nor does it turn
+ * on ice or on water deep enough to float. Returns null and the distance reached when no such line
+ * exists, so it doubles as the "is this course fair?" check.
  */
 export function findCleanLine(
   plan: CoursePlan,
@@ -31,10 +34,10 @@ export function findCleanLine(
   endM: number,
   options: CleanLineOptions,
 ): { line: CleanLine | null; reachedM: number } {
-  const stepM = 3;
   const speed = options.speedKmh / 3.6;
-  const dt = stepM / speed;
   const dv = 0.5;
+  const stepM = options.lateralAccel ? Math.max(3, (dv * speed) / options.lateralAccel) : 3;
+  const dt = stepM / speed;
   const speeds = 21;
   const middle = 10;
   const cell = dv * dt;
@@ -55,6 +58,8 @@ export function findCleanLine(
     ...plan.drops.map((d) => ({ s0: d.s0, s1: d.s0 + speed * Math.sqrt(d.drop / 4.9) + 4 })),
   ];
   const penalty = new Float32Array(cells);
+  /** Cells where the wheels have nothing to turn with. */
+  const slick = new Uint8Array(cells);
 
   for (let k = 1; k <= stations; k++) {
     const s = k * stepM;
@@ -102,6 +107,19 @@ export function findCleanLine(
       }
       for (let i = 0; i < cells; i++) if (!onRamp[i]) penalty[i] = Infinity;
     }
+    slick.fill(0);
+    for (const patch of plan.patches) {
+      const u = Math.abs(s - patch.s) - nose * 0.6;
+      if (u > patch.halfLength) continue;
+      const reach = patch.halfWidth * Math.sqrt(1 - (Math.max(0, u) / patch.halfLength) ** 2);
+      const a = Math.max(0, Math.ceil((patch.lateral - reach - half * 0.4 - minLateral) / cell));
+      const b = Math.min(cells - 1, Math.floor((patch.lateral + reach + half * 0.4 - minLateral) / cell));
+      const isSlick = patch.kind === 'ice' || (patch.kind === 'water' && patch.depth > 0.03);
+      for (let i = a; i <= b; i++) {
+        penalty[i]! += patch.kind === 'drift' ? 2.5 * patch.depth : isSlick ? 0.5 : 0.1;
+        if (isSlick) slick[i] = 1;
+      }
+    }
     const isFlying = flights.some((f) => s > f.s0 && s < f.s1);
 
     next.fill(Infinity);
@@ -110,7 +128,8 @@ export function findCleanLine(
       for (let v = 0; v < speeds; v++) {
         const base = cost[i * speeds + v];
         if (base === Infinity) continue;
-        for (let turn = isFlying ? 0 : -1; turn <= (isFlying ? 0 : 1); turn++) {
+        const canTurn = !isFlying && !slick[i];
+        for (let turn = canTurn ? -1 : 0; turn <= (canTurn ? 1 : 0); turn++) {
           const nv = v + turn;
           const ni = i + nv - middle;
           if (nv < 0 || nv >= speeds || ni < 0 || ni >= cells) continue;

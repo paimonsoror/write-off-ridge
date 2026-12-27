@@ -3,21 +3,23 @@ import * as THREE from 'three';
 import { ReplayPlayer } from '../core/replay.ts';
 import type { ReplayRecorder, ReplaySink } from '../core/replay.ts';
 import type { DamageState, RunSummary, VehicleState } from '../shared/contract.ts';
-import { isRide, specOf } from '../shared/vehicle-catalog.ts';
+import { isRide, reachOf, specOf } from '../shared/vehicle-catalog.ts';
 import { SUN_DIRECTION } from '../track/sky.ts';
 
 /** What there was to see at one moment of a run. */
 export interface Evidence {
   /** Seconds into the run. */
   at: number;
-  /** `stunt`: one of the run's stunts. `hit`: a costly one. `flight` and `landing`: of the jump. `moment`: nothing special. */
-  kind: 'stunt' | 'hit' | 'flight' | 'landing' | 'moment';
+  /** `stunt`: one of the run's stunts. `hit`: a costly one. `flight` and `landing`: of the jump. `air`: longest off the ground. `fast`: at top speed. `start`: before any of it. */
+  kind: 'stunt' | 'hit' | 'flight' | 'landing' | 'air' | 'fast' | 'start';
   /** Totaled % when it was taken. */
   totaledPercent: number;
   /** Its place in `summary.stunts`. */
   stunt?: number;
   /** Totaled-% points of a hit. */
   points?: number;
+  /** Seconds off the ground, or km/h. */
+  amount?: number;
   picture: HTMLCanvasElement;
 }
 
@@ -38,6 +40,8 @@ export interface Darkroom {
   jump: { lipS: number | null; touchS: number | null } | null;
   /** Puts everything knocked over back up. */
   resetProps(): void;
+  /** Puts moving weather where it was this far into the run. */
+  seek(runSeconds: number): void;
   /** Brings car and course up to date with the recording, silently. */
   sink: ReplaySink;
 }
@@ -58,6 +62,26 @@ const SETUPS = [
 
 type Moment = Omit<Evidence, 'picture' | 'totaledPercent'>;
 
+const SILENT: ReplaySink = { onImpact() {}, onLostPart() {}, onProps() {} };
+
+/** The longest time off the ground and the fastest moment. */
+function quietMoments(recorder: ReplayRecorder): Moment[] {
+  const air = { at: 0, amount: 0.5 };
+  const fast = { at: 0, amount: 60 };
+  for (let at = 0.4; at < recorder.duration; at += 0.25) {
+    const player = new ReplayPlayer(recorder, at, at);
+    player.catchUp(SILENT);
+    const { airTimeSeconds, speedKmh } = player.state.vehicle;
+    if (airTimeSeconds > air.amount) Object.assign(air, { at, amount: airTimeSeconds });
+    if (speedKmh > fast.amount) Object.assign(fast, { at, amount: speedKmh });
+  }
+  const moments: Moment[] = [
+    { kind: 'air', at: air.at - air.amount * 0.4, amount: air.amount },
+    { kind: 'fast', ...fast },
+  ];
+  return moments.filter(({ at }) => at > 0);
+}
+
 function pickMoments({ recorder, jump }: Darkroom, summary: RunSummary): Moment[] {
   const picked: Moment[] = [];
   const add = (moment: Moment, apart = 0.7): void => {
@@ -75,8 +99,9 @@ function pickMoments({ recorder, jump }: Darkroom, summary: RunSummary): Moment[
   });
   const hits = recorder.impacts.toSorted((a, b) => b.event.damagePoints - a.event.damagePoints).slice(0, 12);
   for (const { time, event } of hits) if (event.damagePoints >= 0.5) add({ at: time + 0.1, kind: 'hit', points: event.damagePoints });
-  add({ at: recorder.duration * 0.4, kind: 'moment' }, 0.3);
-  add({ at: 0.3, kind: 'moment' }, 0.3);
+  // A run that went well still has its moments.
+  if (picked.length < PHOTOS) for (const moment of quietMoments(recorder)) add(moment, 0.5);
+  add({ at: 0.3, kind: 'start' }, 0.3);
   return picked.toSorted((a, b) => a.at - b.at);
 }
 
@@ -119,6 +144,8 @@ function surroundings(scenery: THREE.Object3D, center: THREE.Vector3, reach: num
     if (!(o instanceof THREE.InstancedMesh)) return scan(geometry, o.matrixWorld);
     for (let i = 0; i < o.count; i++) {
       o.getMatrixAt(i, world);
+      // Grass, cones and spectators hide nothing.
+      if (geometry.boundingSphere!.radius * world.getMaxScaleOnAxis() < 0.8) continue;
       scan(geometry, world.premultiply(o.matrixWorld));
     }
   });
@@ -135,29 +162,73 @@ function clearance(near: readonly number[], start: THREE.Vector3, direction: THR
   return free;
 }
 
+/** What is being looked at, and how far it reaches to either side of the middle. */
+interface Subject {
+  at: THREE.Vector3;
+  reach: THREE.Vector3;
+  /** Metres of air under the middle of it, at most 1. */
+  under: number;
+}
+
+interface Viewpoint {
+  angle: number;
+  radius: number;
+  height: number;
+}
+
+/** Air between the lens and whatever is behind it. */
+const MARGIN = 0.6;
+const from = new THREE.Vector3();
+const lens = new THREE.Vector3();
+const sight = new THREE.Vector3();
+
 /** Metres of clear view from one side: once past the roof and once past the wheels, where the guard rails are. */
-function room(near: readonly number[], subject: THREE.Vector3, angle: number, radius: number, height: number): number {
-  const start = new THREE.Vector3();
-  return Math.min(...[0, -0.45].map((low) => {
-    start.copy(subject).setY(subject.y + low);
+function room(near: readonly number[], { at, under }: Subject, { angle, radius, height }: Viewpoint): number {
+  // Never from under the road, which is where the wheels of a flat wreck would be.
+  const wheels = -Math.min(0.45, under - 0.2);
+  return Math.min(...[Math.max(0, wheels), wheels].map((low) => {
+    from.copy(at).setY(at.y + low);
     to.set(Math.sin(angle) * radius, height - low, Math.cos(angle) * radius).normalize();
-    return clearance(near, start, to, radius + 1.5);
+    return clearance(near, from, to, radius + MARGIN);
   }));
 }
 
-/** The best of some directions to look at something from: nothing in the way, and in the sun if there is a choice. */
-function clearest(near: readonly number[], subject: THREE.Vector3, angles: readonly number[], radius: number, height: number, bonus: (index: number) => number, spread: readonly number[]): number {
-  let best = 0;
-  let bestScore = -Infinity;
-  angles.forEach((angle, i) => {
-    const free = Math.min(...spread.map((aside) => room(near, subject, angle + aside, radius, height)));
-    const score = free * 2 + (Math.sin(angle) * SUN_DIRECTION.x + Math.cos(angle) * SUN_DIRECTION.z) * 2 + bonus(i);
-    if (score > bestScore) [best, bestScore] = [i, score];
-  });
-  return angles[best]!;
+const airUnder = (near: readonly number[], at: THREE.Vector3): number => clearance(near, at, to.set(0, -1, 0), 1);
+
+/** How much of it shows from there: both ends and the middle. */
+function shown(near: readonly number[], { at, reach }: Subject, { angle, radius, height }: Viewpoint): number {
+  lens.set(at.x + Math.sin(angle) * radius, at.y + height, at.z + Math.cos(angle) * radius);
+  let count = 0;
+  for (const end of [-1, 0, 1]) {
+    from.copy(at).addScaledVector(reach, end).setY(at.y + 0.25);
+    const far = sight.subVectors(lens, from).length();
+    if (clearance(near, from, sight.normalize(), far) >= far - 0.05) count++;
+  }
+  return count / 3;
 }
 
-const lengthOf = ({ config: { modelId } }: RunSummary): number => (isRide(modelId) ? 2.4 : specOf(modelId).halfExtents.z * 2);
+/**
+ * The best of some places to look from. A clear view beats any other, whatever the light; if there is
+ * none, the longest one, from closer by. `spread`: how far the camera will wander to the sides.
+ */
+function clearest(near: readonly number[], subject: Subject, places: readonly Viewpoint[], bonus: (index: number) => number, spread: readonly number[]): Viewpoint {
+  let best = places[0]!;
+  let bestScore = -Infinity;
+  places.forEach((place, i) => {
+    const around = spread.map((aside) => ({ ...place, angle: place.angle + aside }));
+    const free = Math.min(...around.map((view) => room(near, subject, view)));
+    const isClear = free >= place.radius + MARGIN - 0.01;
+    const seen = Math.min(...around.map((view) => shown(near, subject, view)));
+    const light = (Math.sin(place.angle) * SUN_DIRECTION.x + Math.cos(place.angle) * SUN_DIRECTION.z) * 2;
+    const score = isClear ? 100 + seen * 30 + light + bonus(i) : (free / place.radius) * 60 + seen * 10 + bonus(i);
+    if (score <= bestScore) return;
+    bestScore = score;
+    best = isClear ? place : { ...place, radius: Math.max(place.radius * 0.6, free - MARGIN) };
+  });
+  return best;
+}
+
+const lengthOf = ({ config: { modelId } }: RunSummary): number => (isRide(modelId) ? 2.4 : reachOf(specOf(modelId)).length);
 
 /**
  * Takes up to three pictures of a run, in the order things happened, and leaves the scene as the run
@@ -182,23 +253,26 @@ export function takeEvidence(darkroom: Darkroom, summary: RunSummary): Evidence[
       player.advance(STEP_S, sink);
       view.update(player.rate * STEP_S, vehicle, damage);
     }
+    darkroom.seek(moment.at);
     car.copy((vehicle.rider?.isThrown ? vehicle.rider.parts[1]!.position : vehicle.position) as THREE.Vector3);
     heading.copy(vehicle.linearVelocity as THREE.Vector3).setY(0);
     if (heading.lengthSq() < 1) heading.set(0, 0, -1).applyQuaternion(vehicle.rotation as THREE.Quaternion);
     const ahead = Math.atan2(heading.x, heading.z);
     const setup = SETUPS[i % SETUPS.length]!;
     const radius = setup.radius * length;
-    const angles = SIDES.map((side) => ahead + side);
     const near = surroundings(darkroom.scenery, car, radius + 3);
-    const angle = clearest(near, car, angles, radius, setup.height, (side) => (side === lastSide ? -3 : 0) - side * 0.2, [0]);
-    lastSide = angles.indexOf(angle);
-    camera.position.set(car.x + Math.sin(angle) * radius, car.y + setup.height, car.z + Math.cos(angle) * radius);
+    const subject = { at: car, reach: heading.clone().setLength(length * 0.4), under: airUnder(near, car) };
+    const places = SIDES.map((side) => ({ angle: ahead + side, radius, height: setup.height }));
+    const { angle, radius: back } = clearest(near, subject, places, (side) => (side === lastSide ? -3 : 0) - side * 0.2, [0]);
+    lastSide = places.findIndex((place) => place.angle === angle);
+    camera.position.set(car.x + Math.sin(angle) * back, car.y + setup.height, car.z + Math.cos(angle) * back);
     // Not from under the road.
     const above = 3;
     const drop = clearance(near, camera.position.clone().setY(camera.position.y + above), to.set(0, -1, 0), above + 0.45);
     camera.position.y += above + 0.45 - drop;
     camera.up.set(Math.cos(angle) * setup.tilt, 1, -Math.sin(angle) * setup.tilt).normalize();
-    camera.lookAt(car);
+    // A rider counts for more than what he is sitting on.
+    camera.lookAt(car.x, car.y + (vehicle.rider && !vehicle.rider.isThrown ? 0.4 : 0), car.z);
     camera.updateMatrixWorld();
     darkroom.draw(scene, camera);
     // Copied in the same breath, before the browser can show it or throw it away.
@@ -212,26 +286,34 @@ export function takeEvidence(darkroom: Darkroom, summary: RunSummary): Evidence[
   view.repair();
   darkroom.resetProps();
   new ReplayPlayer(recorder, 0, 0).finish(sink);
+  darkroom.seek(recorder.duration);
   view.update(0, darkroom.vehicle, darkroom.damage);
   return evidence;
 }
 
 /** How the orbit camera should look at what is left. `subject`: the car, or the rider once thrown. */
-export function frameWreck(scenery: THREE.Object3D, summary: RunSummary, subject: VehicleState, vehicle: VehicleState): { radius: number; height: number; angle: number } {
+export function frameWreck(scenery: THREE.Object3D, summary: RunSummary, subject: VehicleState, vehicle: VehicleState): Viewpoint & { behind: number } {
   const isThrown = vehicle.rider?.isThrown ?? false;
-  const radius = isThrown ? 4.4 : lengthOf(summary) * 1.35;
-  const height = isThrown ? 0.6 : 1.5;
-  const facing = new THREE.Vector3(0, 0, -1).applyQuaternion((isThrown ? vehicle.rider!.parts[1]!.rotation : vehicle.rotation) as THREE.Quaternion);
+  const length = lengthOf(summary);
+  const radius = isThrown ? 4.4 : Math.max(5.4, length * 1.35);
+  const turn = (isThrown ? vehicle.rider!.parts[1]!.rotation : vehicle.rotation) as THREE.Quaternion;
+  const facing = new THREE.Vector3(0, 0, -1).applyQuaternion(turn);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(turn);
   const front = Math.atan2(facing.x, facing.z);
-  const angles = [0.5, -0.5, 0.9, -0.9, 1.5, -1.5, 2.3, -2.3].map((side) => front + side);
-  const at = new THREE.Vector3().copy(subject.position as THREE.Vector3);
+  const behind = vehicle.trailer?.isHitched ? reachOf(specOf(summary.config.modelId)).middle : 0;
+  const at = new THREE.Vector3().copy(subject.position as THREE.Vector3).addScaledVector(facing, -behind);
   const near = surroundings(scenery, at, radius + 3);
-  // Somebody sitting up is seen from the front. A wreck is seen from wherever there is room.
-  const views = [height, height + 1.7].map((up, i) => {
-    const angle = clearest(near, at, angles, radius, up, (side) => -side * (isThrown ? 0.8 : 0.35), [-0.25, 0, 0.25]);
-    // From higher up only if something is in the way down here.
-    return { radius, height: up, angle, room: room(near, at, angle, radius, up) - i * 1.5 };
-  });
-  const { room: _, ...best } = views[0]!.room >= views[1]!.room ? views[0]! : views[1]!;
-  return best;
+  // Low for a wreck on its roof, or there is nothing to see but its underside.
+  const low = isThrown ? 0.6 : up.y < -0.3 ? 0.7 : 1.5;
+  const sides = [0.5, -0.5, 0.9, -0.9, 1.5, -1.5, 2.3, -2.3];
+  const places = [low, 3.2, 5].flatMap((height) => sides.map((side) => ({ angle: front + side, radius, height })));
+  // Somebody sitting up is seen from the front. A wreck is seen from wherever there is room, roof side first,
+  // and from higher up only if something is in the way down here.
+  const bonus = (i: number): number => {
+    const angle = places[i]!.angle;
+    const roof = isThrown ? 0 : (Math.sin(angle) * up.x + Math.cos(angle) * up.z) * 5;
+    return roof - (i % sides.length) * (isThrown ? 0.8 : 0.35) - Math.floor(i / sides.length) * 12;
+  };
+  const reach = facing.setY(0).setLength(isThrown ? 0.4 : length * 0.4);
+  return { ...clearest(near, { at, reach, under: airUnder(near, at) }, places, bonus, [-0.3, 0, 0.3]), behind };
 }

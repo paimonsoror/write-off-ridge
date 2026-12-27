@@ -6,6 +6,7 @@ import { restHubY } from '../../shared/vehicle-catalog.ts';
 import type { VehicleSpec } from '../../shared/vehicle-catalog.ts';
 import { clamp, lerp, smoothstep } from '../math.ts';
 import * as T from '../tuning.ts';
+import { burdenOf } from '../vehicle.ts';
 import type { VehicleParams } from '../vehicle.ts';
 import type { CarBody } from '../world.ts';
 import { MACHINE_BIT } from './ragdoll.ts';
@@ -59,6 +60,7 @@ export function deriveRideParams(config: VehicleConfig): VehicleParams {
     pitchCenter: Math.max(rollCenter, comHeight - (plan.pitchShift * nearAxle) / mu),
     mu,
     peakSlip: lerp(T.PEAK_SLIP_ANGLE_LOW_GRIP, T.PEAK_SLIP_ANGLE_HIGH_GRIP, grip01),
+    rearGrip: T.REAR_GRIP_BONUS,
     rolling: rollingOf(config.tireGrip),
     downforce: T.DOWNFORCE_COEFF * config.downforce,
     drag,
@@ -69,6 +71,7 @@ export function deriveRideParams(config: VehicleConfig): VehicleParams {
     loads,
     partDownforce: 0,
     wheelShare: 1,
+    ...burdenOf(1, spec.halfExtents),
   };
 }
 
@@ -85,7 +88,7 @@ export function createRideBody(world: RAPIER.World, params: VehicleParams, posit
       // As with cars, `Vehicle` applies gravity.
       .setGravityScale(0),
   );
-  const car: CarBody = { body, colliders: [], offsets: [], wheelOf: [] };
+  const car: CarBody = { body, colliders: [], offsets: [], wheelOf: [], friction: T.CHASSIS_FRICTION };
   const add = (desc: RAPIER.ColliderDesc, offset: Vec3, wheel: number | null): void => {
     desc
       .setTranslation(offset.x, offset.y, offset.z)

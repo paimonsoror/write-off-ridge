@@ -79,7 +79,7 @@ export class Tumble {
     let tx = v.x - n.x * rise, ty = v.y - n.y * rise, tz = v.z - n.z * rise;
     const slide = Math.hypot(tx, ty, tz);
     // Fades with speed and with time, so every tumble comes to an end.
-    const age = this.time / scaled(T.TUMBLE_SECONDS);
+    const age = this.time / (scaled(T.TUMBLE_SECONDS) * sim.params.tumbleSpan);
     const life = smoothstep(T.TUMBLE_END_SPEED, T.TUMBLE_END_SPEED * 2.5, slide) * (1 - smoothstep(0.65, 1, age));
     if (life <= 0) return;
 
@@ -97,7 +97,7 @@ export class Tumble {
     // What is still in the slide pays for everything, at a loss.
     let budget = 0.5 * slide * slide * T.TUMBLE_EFFICIENCY;
     const spin = w.x * ax + w.y * ay + w.z * az;
-    const wantSpin = Math.min(T.TUMBLE_MAX_SPIN, scaled(T.TUMBLE_SPIN) * slide) * life;
+    const wantSpin = (Math.min(T.TUMBLE_MAX_SPIN, scaled(T.TUMBLE_SPIN) * slide) / params.tumbleSize) * life;
     if (spin < wantSpin) {
       const cost = (0.5 * rollInertia(sim, ax, ay, az) * (wantSpin * wantSpin - Math.max(0, spin) ** 2)) / params.mass;
       const share = Math.min(1, (budget * 0.5) / cost);

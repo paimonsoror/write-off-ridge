@@ -37,6 +37,8 @@ export interface VehicleSpec {
   gearCount: number;
   /** Share of drive torque at the front axle: 0 = RWD, 1 = FWD. */
   frontDriveShare: number;
+  /** Grip of the rear tires beside the usual. Below 1 the tail steps out, above it pushes on. Missing means 1. */
+  rearGrip?: number;
   /** Default paint, sRGB hex. */
   paint: number;
   trailer?: TrailerSpec;
@@ -250,6 +252,14 @@ export const VEHICLE_CATALOG: Readonly<Record<CarModelId, VehicleSpec>> = {
       airControl: 'assist',
     },
   },
+  family_suv: FLEET_CATALOG.family_suv,
+  crew_cab: FLEET_CATALOG.crew_cab,
+  semi: FLEET_CATALOG.semi,
+  school_bus: FLEET_CATALOG.school_bus,
+  motorhome: FLEET_CATALOG.motorhome,
+  stretch_limo: FLEET_CATALOG.stretch_limo,
+  fire_engine: FLEET_CATALOG.fire_engine,
+  ice_cream_truck: FLEET_CATALOG.ice_cream_truck,
 };
 
 export const VEHICLE_ORDER: readonly CarModelId[] = [
@@ -259,6 +269,14 @@ export const VEHICLE_ORDER: readonly CarModelId[] = [
   'hyper_halo',
   'baja_hauler',
   'micro_van',
+  'family_suv',
+  'crew_cab',
+  'semi',
+  'school_bus',
+  'motorhome',
+  'stretch_limo',
+  'fire_engine',
+  'ice_cream_truck',
 ];
 
 /** Everything in the garage, in the order it is shown. */
@@ -315,6 +333,12 @@ export function clampConfig(config: VehicleConfig): VehicleConfig {
   }
   if (!AIR_CONTROLS.includes(out.airControl)) out.airControl = 'assist';
   return out;
+}
+
+/** Metres from end to end with any trailer straight behind, and how far the middle of that is behind the chassis centre. */
+export function reachOf({ halfExtents, trailer }: VehicleSpec): { length: number; middle: number } {
+  const tail = trailer ? trailer.hitch.z - trailer.pin.z + trailer.halfExtents.z : halfExtents.z;
+  return { length: halfExtents.z + tail, middle: (tail - halfExtents.z) / 2 };
 }
 
 /**

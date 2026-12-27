@@ -120,11 +120,17 @@ const COILS: Readonly<Record<string, readonly [color: number, turns: number]>> =
   stilts: [0xf2b51d, 12],
 };
 
+function fixtureOf(bp: CarBlueprint, { id }: FittedPart): PartData {
+  const data = bp.fixtures?.[id];
+  if (!data) throw new Error(`No mesh for fixture ${id}`);
+  return data;
+}
+
 export function buildModVisuals(vehicle: ResolvedVehicle, bp: CarBlueprint): ModVisuals {
   const { spec, base, config } = vehicle;
   const mods = base.mods ?? {};
   if (Object.keys(mods).length === 0) {
-    return { parts: new Map(), wheel: null, strut: null, frame: null, suspension: bp.suspension, hides: [], hasPipes: true };
+    return { parts: new Map(vehicle.parts.map((part) => [part.id, fixtureOf(bp, part)])), wheel: null, strut: null, frame: null, suspension: bp.suspension, hides: [], hasPipes: true };
   }
   const shelf = shelfOf(bp);
   const k = benchFor(vehicle, bp);
@@ -132,7 +138,7 @@ export function buildModVisuals(vehicle: ResolvedVehicle, bp: CarBlueprint): Mod
   const suspension = movedAnchors(k, bp.suspension, hubDrop);
   const coil = COILS[mods.suspension ?? ''];
   return {
-    parts: new Map(vehicle.parts.map((part) => [part.id, makePart(shelf, k, part)])),
+    parts: new Map(vehicle.parts.map((part) => [part.id, part.slot === 'fixture' ? fixtureOf(bp, part) : makePart(shelf, k, part)])),
     wheel: makeWheel(shelf, vehicle, bp.wheel),
     strut: coil ? take(shelf, `strut,${mods.suspension}`, () => coilStrut(...coil)) : null,
     frame: hubDrop >= 0.1 ? take(shelf, `frame,${suspension.armY.toFixed(3)}`, () => dropFrame(k, suspension)) : null,
@@ -153,7 +159,7 @@ export function* stockUp(config: VehicleConfig, bp: CarBlueprint): Generator<voi
     const k = benchFor(vehicle, bp);
     yield;
     for (const part of vehicle.parts) {
-      if (shelf.has(keyOf(part, vehicle))) continue;
+      if (part.slot === 'fixture' || shelf.has(keyOf(part, vehicle))) continue;
       makePart(shelf, k, part);
       yield;
     }

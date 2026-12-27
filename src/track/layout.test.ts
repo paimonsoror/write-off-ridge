@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { ColliderSpec, ObstacleInfo, Vec3 } from '../shared/contract.ts';
 import { findCleanLine } from './clean-line.ts';
-import { LENGTH_M, RAIL_LATERAL, ROAD_HALF, RUN_OUT_M } from './course-plan.ts';
+import { RAIL_LATERAL, ROAD_HALF, RUN_OUT_M } from './course-plan.ts';
 import type { RampPlan } from './course-plan.ts';
 import { rampHeight, rampStart, rampStations } from './hazard-shapes.ts';
+import { LENGTH_M } from './courses/coast.ts';
 import { GANTRY_BEAM_BOTTOM, createTrackLayout, triangleArea } from './layout.ts';
 import type { CourseLayout } from './layout.ts';
 

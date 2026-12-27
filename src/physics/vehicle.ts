@@ -1,9 +1,10 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { BOOST, boostPitch, NitrousSystem, resolveVehicle, runningLoads } from '../mods/index.ts';
 import type { ResolvedVehicle, RunningLoads } from '../mods/index.ts';
-import type { DriverInput, SurfaceKind, Vec3, Quat, VehicleConfig } from '../shared/contract.ts';
+import type { DriverInput, RoadConditions, SurfaceKind, Vec3, Quat, VehicleConfig } from '../shared/contract.ts';
 import { restHubY, specOf } from '../shared/vehicle-catalog.ts';
-import type { VehicleSpec } from '../shared/vehicle-catalog.ts';
+import type { TrailerSpec, VehicleSpec } from '../shared/vehicle-catalog.ts';
+import { TRAILER_DRAG } from './towing/tuning.ts';
 import * as T from './tuning.ts';
 import { clamp, lerp, moveToward, smoothstep } from './math.ts';
 
@@ -34,6 +35,8 @@ export interface VehicleParams {
   pitchCenter: number;
   mu: number;
   peakSlip: number;
+  /** Friction of the rear tyres beside the front ones. */
+  rearGrip: number;
   rolling: number;
   downforce: number;
   drag: number;
@@ -46,10 +49,38 @@ export interface VehicleParams {
   partDownforce: number;
   /** Share of the engine's and brakes' force left after spinning heavier wheels. */
   wheelShare: number;
+  /** Cold brake capacity in g of the stock mass. */
+  brakeG: number;
+  /** All 1 for anything the size of a car. How fast its brakes heat up... */
+  brakeToil: number;
+  /** ...how quickly it answers the controls, on the ground and in the air... */
+  agility: number;
+  /** ...how much slower it rolls in a tumble, and how much longer. */
+  tumbleSize: number;
+  tumbleSpan: number;
+  /** Extra push from nitrous. */
+  heft: number;
 }
 
-export function effectiveMass(config: VehicleConfig): number {
-  return Math.max(500, config.massKg + (config.chassisDurability - 1) * T.PLATING_KG_PER_DURABILITY);
+/** What it weighs beside the heaviest ordinary car, at least 1. A trailer is weighed by itself. */
+export function heftOf(spec: VehicleSpec): number {
+  return Math.max(1, (spec.trailer?.tractorKg ?? spec.stock.massKg) / T.HEFT_FROM_KG);
+}
+
+export function effectiveMass(config: VehicleConfig, heft = 1): number {
+  return Math.max(500, config.massKg + (config.chassisDurability - 1) * T.PLATING_KG_PER_DURABILITY * heft);
+}
+
+/** What `heft` and size change. */
+export function burdenOf(heft: number, halfExtents: Vec3): Pick<VehicleParams, 'heft' | 'brakeG' | 'brakeToil' | 'agility' | 'tumbleSize' | 'tumbleSpan'> {
+  return {
+    heft,
+    brakeG: T.BRAKE_G * Math.pow(heft, -T.HEFT_BRAKES),
+    brakeToil: Math.pow(heft, T.HEFT_BRAKE_HEAT),
+    agility: Math.pow(heft, -T.HEFT_AGILITY),
+    tumbleSize: Math.max(1, Math.hypot(halfExtents.x, halfExtents.y) / T.TUMBLE_CAR_RADIUS),
+    tumbleSpan: Math.pow(heft, T.HEFT_TUMBLE_SECONDS),
+  };
 }
 
 export function deriveParams(raw: VehicleConfig): VehicleParams {
@@ -59,16 +90,21 @@ export function deriveParams(raw: VehicleConfig): VehicleParams {
   const loads = runningLoads(mods, 0);
   const factory = specOf(config.modelId);
   const stock = factory.stock;
-  const mass = effectiveMass(config);
-  const stockMass = effectiveMass(stock);
+  const { trailer, axleOffset = 0 } = spec;
+  const heft = heftOf(factory);
+  // Cargo rides behind. The tractor only feels what rests on its hitch.
+  const mass = effectiveMass(config, heft) - (trailer ? base.massKg - trailer.tractorKg : 0);
+  const stockCargo = trailer ? stock.massKg - trailer.tractorKg : 0;
+  const stockMass = effectiveMass(stock, heft) - stockCargo;
   const { x: hx, y: hy, z: hz } = spec.halfExtents;
-  const front = 0.5 - spec.centerOfMass.z / spec.wheelbase;
-  const spring = T.SPRING_BASE + T.SPRING_PER_UNIT * config.suspensionStiffness;
+  const front = 0.5 - (spec.centerOfMass.z - axleOffset) / spec.wheelbase;
+  const rate = T.SPRING_BASE + T.SPRING_PER_UNIT * config.suspensionStiffness;
+  const spring = rate * heft;
   const stiff01 = (config.suspensionStiffness - 10) / 90;
   const grip01 = (config.tireGrip - 0.5) / 2.5;
   const stockComHeight = stock.rideHeight + hy + factory.centerOfMass.y;
   const mu = T.MU_BASE + T.MU_PER_GRIP * config.tireGrip;
-  const nearAxle = spec.wheelbase / 2 - Math.abs(spec.centerOfMass.z);
+  const nearAxle = spec.wheelbase / 2 - Math.abs(spec.centerOfMass.z - axleOffset);
   const comHeight = config.rideHeight + hy + spec.centerOfMass.y;
   const rollCenter = T.ROLL_CENTER_SHARE * stockComHeight + T.ROLL_CENTER_RISE * mods.rollSupport * Math.max(0, comHeight - stockComHeight);
 
@@ -77,12 +113,12 @@ export function deriveParams(raw: VehicleConfig): VehicleParams {
   const rollingOf = (grip: number): number => T.ROLLING_BASE + T.ROLLING_PER_GRIP * grip;
   const netDownforce = (df: number): number => T.DOWNFORCE_COEFF * (df - T.BODY_LIFT);
   const thrust = (factory.enginePowerKw * 1000 * T.DRIVETRAIN_EFFICIENCY) / vTop;
-  const stockLoad = stockMass * G + netDownforce(stock.downforce) * vTop * vTop;
+  const stockLoad = (stockMass + stockCargo) * G + netDownforce(stock.downforce) * vTop * vTop;
   const extraDrag = (c: VehicleConfig): number =>
     T.DOWNFORCE_DRAG_COEFF * c.downforce + T.DURABILITY_DRAG_COEFF * (c.chassisDurability - 1);
   const bodyDrag = Math.max(
     T.BODY_DRAG_MIN,
-    (thrust - rollingOf(stock.tireGrip) * stockLoad) / (vTop * vTop) - extraDrag(stock),
+    (thrust - rollingOf(stock.tireGrip) * stockLoad) / (vTop * vTop) - extraDrag(stock) - (trailer ? TRAILER_DRAG : 0),
   );
 
   const n = spec.gearCount;
@@ -100,9 +136,9 @@ export function deriveParams(raw: VehicleConfig): VehicleParams {
       y: (mass / 3) * (hx * hx + hz * hz) * T.YAW_INERTIA_SCALE,
       z: (mass / 3) * (hx * hx + hy * hy) * T.ROLL_INERTIA_SCALE,
     },
-    axleLoad: [front / 2, (1 - front) / 2],
+    axleLoad: trailer ? hitchedLoad(spec, trailer, front, stock.massKg, stockMass) : [front / 2, (1 - front) / 2],
     spring,
-    damper: T.DAMPER_PER_UNIT * config.suspensionDamping,
+    damper: T.DAMPER_PER_UNIT * config.suspensionDamping * heft,
     bumpTravel: T.BUMP_TRAVEL_BASE + T.BUMP_TRAVEL_PER_RIDE * config.rideHeight,
     rebound: lerp(
       T.LANDING_REBOUND[0],
@@ -110,12 +146,13 @@ export function deriveParams(raw: VehicleConfig): VehicleParams {
       smoothstep(T.REBOUND_DAMPING_LOOSE, T.REBOUND_DAMPING_TIGHT, config.suspensionDamping),
     ),
     helperForce:
-      T.HELPER_G * G * stockMass * Math.sqrt(spring / (T.SPRING_BASE + T.SPRING_PER_UNIT * 40)),
+      T.HELPER_G * G * stockMass * Math.sqrt(rate / (T.SPRING_BASE + T.SPRING_PER_UNIT * 40)),
     restY: restHubY(spec, config.rideHeight),
     rollCenter,
     pitchCenter: Math.max(rollCenter, comHeight - (T.PITCH_SHIFT_MAX * nearAxle) / mu),
     mu,
     peakSlip: mods.tires.slipAngle * lerp(T.PEAK_SLIP_ANGLE_LOW_GRIP, T.PEAK_SLIP_ANGLE_HIGH_GRIP, grip01),
+    rearGrip: T.REAR_GRIP_BONUS * (spec.rearGrip ?? 1),
     rolling: mods.tires.rolling * rollingOf(config.tireGrip),
     downforce: netDownforce(base.downforce),
     drag: bodyDrag + extraDrag(base) + loads.drag,
@@ -126,7 +163,17 @@ export function deriveParams(raw: VehicleConfig): VehicleParams {
     loads,
     partDownforce: T.DOWNFORCE_COEFF * loads.downforce,
     wheelShare: mass / (mass + mods.tires.spinMassKg),
+    ...burdenOf(heft, spec.halfExtents),
+    ...(trailer && { brakeToil: Math.pow(heft, T.HEFT_BRAKE_HEAT) * (base.massKg / stock.massKg) }),
   };
+}
+
+/** Static load per wheel, front then rear, as shares of the tractor's own weight, with a stock trailer resting on it. */
+function hitchedLoad(spec: VehicleSpec, trailer: TrailerSpec, front: number, rigKg: number, tractorKg: number): [number, number] {
+  const { pin, axleZ, centerOfMass: c, hitch } = trailer;
+  const onPin = ((rigKg - trailer.tractorKg) * (axleZ - c.z)) / (axleZ - pin.z) / tractorKg;
+  const rear = 0.5 + (hitch.z - (spec.axleOffset ?? 0)) / spec.wheelbase;
+  return [(front + onPin * (1 - rear)) / 2, (1 - front + onPin * rear) / 2];
 }
 
 export class Wheel {
@@ -195,6 +242,8 @@ export interface VehicleDamage {
  * Raycast vehicle on one rigid body. `update` reads the body, works out every force for the
  * coming fixed step and applies them as impulses.
  */
+const STILL_AIR: Readonly<Vec3> = { x: 0, y: 0, z: 0 };
+
 export class Vehicle {
   readonly wheels: readonly [Wheel, Wheel, Wheel, Wheel] = [new Wheel(0), new Wheel(1), new Wheel(2), new Wheel(3)];
   params!: VehicleParams;
@@ -241,8 +290,10 @@ export class Vehicle {
   trickRate = 1;
   /** Bodywork touching the ground at speed starts a tumble when tilted beyond this (cosine). */
   tumbleTilt = T.TUMBLE_START_TILT;
+  /** Follows something: brakes, but no engine, steering or driver's aids. */
+  isTowed = false;
 
-  private isReversing = false;
+  isReversing = false;
   private shiftTimer = 0;
   /** Seconds since the brakes were last on. */
   private brakeRest = 0;
@@ -253,14 +304,17 @@ export class Vehicle {
   private body!: RAPIER.RigidBody;
   private world!: RAPIER.World;
   private readonly surfaceOf: (collider: RAPIER.Collider) => SurfaceKind;
+  /** Null in fine weather. */
+  readonly conditions: RoadConditions | null;
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
   readonly com: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly hub: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly force: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly torque: Vec3 = { x: 0, y: 0, z: 0 };
 
-  constructor(surfaceOf: (collider: RAPIER.Collider) => SurfaceKind) {
+  constructor(surfaceOf: (collider: RAPIER.Collider) => SurfaceKind, conditions: RoadConditions | null = null) {
     this.surfaceOf = surfaceOf;
+    this.conditions = conditions;
   }
 
   /** How far the car sits below its configured ride height under its own weight. */
@@ -383,7 +437,7 @@ export class Vehicle {
     this.updateBoost(dt, input.nitrous === true, damage);
     if (this.groundedCount < 4 && !this.isShellTouching) this.updateAir();
     if (this.shellTimer > 0 && this.groundedCount === 0 && !this.isTumbling) this.updateRest();
-    if (!this.isAirborne && !this.isTumbling) this.updateYawAssist();
+    if (!this.isAirborne && !this.isTumbling && !this.isTowed) this.updateYawAssist();
     if (this.groundedCount < 3 && !this.isTumbling && !damage.isWrecked) this.updateRighting(input.steer);
 
     const { force: f, torque: t } = this;
@@ -404,7 +458,7 @@ export class Vehicle {
     this.handbrake = dead || input.handbrake;
 
     // Flying tail-first through a flip isn't reversing.
-    if (dead || this.groundedCount === 0) this.isReversing = false;
+    if (dead || this.groundedCount === 0 || this.isTowed) this.isReversing = false;
     else if (!this.isReversing) {
       if (wantBrake > 0.1 && wantThrottle < 0.1 && this.forwardSpeed < 0.5) this.isReversing = true;
     } else if ((wantThrottle > 0.1 && this.forwardSpeed > -0.6) || (wantBrake < 0.05 && speed < 0.3)) {
@@ -419,7 +473,7 @@ export class Vehicle {
     const rate = isReturning
       ? T.STEER_RATE_OUT
       : lerp(T.STEER_RATE_IN_SLOW, T.STEER_RATE_IN_FAST, Math.min(1, speed / 60));
-    this.steer = moveToward(this.steer, wantSteer, rate * dt);
+    this.steer = moveToward(this.steer, wantSteer, rate * p.agility * dt);
 
     const pulled = clamp(this.steer + damage.steeringPull * T.PULL_STEER_SHARE, -1.2, 1.2);
     let angle = this.steering ? this.steering(pulled) : pulled * this.steerLimit(speed);
@@ -431,7 +485,7 @@ export class Vehicle {
       if (excess > 0) angle += Math.sign(slide) * excess * T.COUNTERSTEER_SHARE;
     }
     // The contract measures wheel angle about +Y, so right is negative.
-    angle = -clamp(angle, -T.STEER_MAX, T.STEER_MAX);
+    angle = this.isTowed ? 0 : -clamp(angle, -T.STEER_MAX, T.STEER_MAX);
     this.wheels[0].steerAngle = angle;
     this.wheels[1].steerAngle = angle;
 
@@ -473,7 +527,7 @@ export class Vehicle {
       (this.brakeRest < T.BRAKE_COOL_DELAY_FROM && !this.isReversing ? T.BRAKE_DRAG_SHARE : 0);
     const heating =
       this.groundedCount > 0 && !dead
-        ? work * T.BRAKE_HEAT_RATE * (speed / (speed + T.BRAKE_HEAT_HALF_SPEED)) * (p.mass / p.stockMass)
+        ? work * T.BRAKE_HEAT_RATE * (speed / (speed + T.BRAKE_HEAT_HALF_SPEED)) * (p.mass / p.stockMass) * p.brakeToil
         : 0;
     this.brakeHeat = clamp(this.brakeHeat + (heating - cooling) * dt, 0, 1);
   }
@@ -671,8 +725,8 @@ export class Vehicle {
     this.isTripping = false;
     const ease = 1 - smoothstep(T.WHEELIE_EASE[0], T.WHEELIE_EASE[1], this.standUp());
     const drive = this.isTumbling ? 0 : this.driveForce(damage) * ease * p.wheelShare;
-    const brakeTotal = this.isReversing || locked ? 0 : this.brake * T.BRAKE_G * G * p.stockMass * this.brakeFade() * ease * p.wheelShare;
-    const engineBrake =
+    const brakeTotal = this.isReversing || locked ? 0 : this.brake * p.brakeG * G * p.stockMass * this.brakeFade() * ease * p.wheelShare;
+    const engineBrake = this.isTowed ? 0 :
       (1 - this.throttle) * T.ENGINE_BRAKE_G * G * p.stockMass * Math.min(1, speed / p.gearTop[Math.max(0, this.gear - 1)]!);
 
     // A lost wheel's share of the torque goes to the driven wheels that are left.
@@ -700,16 +754,17 @@ export class Vehicle {
 
         // Boost spins up the driven wheels and lifts weight off the front ones.
         const boosted = lerp(1, wheel.isFront ? BOOST.frontGrip : BOOST.drivenGrip, this.nitrous.push);
-        const surfaceGrip = T.SURFACE_GRIP[wheel.surface] * tires.grip[wheel.surface] * boosted;
+        const weather = this.conditions?.gripAt(wheel.surface, wheel.contact, vPlane) ?? 1;
+        const surfaceGrip = T.SURFACE_GRIP[wheel.surface] * tires.grip[wheel.surface] * boosted * weather;
         const ratio = wheel.load / (p.stockMass * G * wheel.share);
         const loadFactor = clamp(1 - T.LOAD_SENSITIVITY * (ratio - 1), T.LOAD_FACTOR_MIN, T.LOAD_FACTOR_MAX);
         const mu = wheel.isDetached
-          ? T.STUMP_FRICTION
-          : p.mu * surfaceGrip * loadFactor * lerp(T.DEAD_WHEEL_GRIP, 1, wheel.health) * (wheel.isFront ? 1 : T.REAR_GRIP_BONUS);
+          ? T.STUMP_FRICTION * weather
+          : p.mu * surfaceGrip * loadFactor * lerp(T.DEAD_WHEEL_GRIP, 1, wheel.health) * (wheel.isFront ? 1 : p.rearGrip);
         const digSpeed = wheel.isDetached ? T.DIG_STUMP_SPEED : this.digTimer > 0 ? T.DIG_SPEED : Infinity;
         const isDigging = Math.abs(vSide) > digSpeed && Math.abs(vSide) > Math.abs(vLong) * 0.7;
         if (isDigging) this.isTripping = true;
-        const cap = (isDigging ? T.DIG_FRICTION : mu) * wheel.load;
+        const cap = (isDigging ? T.DIG_FRICTION * weather : mu) * wheel.load;
 
         const isLocked = locked || isDigging || wheel.isDetached || (this.handbrake && !wheel.isFront);
 
@@ -749,7 +804,8 @@ export class Vehicle {
           }
           const brakeShare = wheel.isFront ? T.BRAKE_FRONT_SHARE / 2 : (1 - T.BRAKE_FRONT_SHARE) / 2;
           const brake = Math.min(brakeTotal * brakeShare, cap * T.ABS_SHARE);
-          const resist = (p.rolling + T.SURFACE_DRAG[wheel.surface] * tires.softDrag) * wheel.load + engineBrake * share;
+          const soft = T.SURFACE_DRAG[wheel.surface];
+          const resist = (p.rolling + soft * tires.softDrag) * wheel.load + engineBrake * share;
           long = push;
           if (brake > 0) long += clamp(stopLong, -brake, brake);
           long -= Math.sign(vLong) * Math.min(resist, Math.abs(vLong) * stiction);
@@ -763,6 +819,13 @@ export class Vehicle {
           const slide = vPlane > 1.5 ? angle / (p.peakSlip * 2) : 0;
           wheel.slip = Math.min(1.5, Math.max(slide, overload * 1.3, brake > cap * 0.9 && vPlane > 2 ? 0.75 : 0));
           spinTarget = (vLong / wheel.radius) * (1 + (long >= 0 ? overload * 1.2 : 0));
+        }
+        // Pushing through snow or water isn't friction, so it isn't limited by grip.
+        const plough = (this.conditions?.dragAt(wheel.surface, wheel.contact) ?? 0) * tires.softDrag * wheel.load;
+        if (plough > 0 && vPlane > 0) {
+          const k = Math.min(plough / vPlane, stiction);
+          long -= vLong * k;
+          side -= vSide * k;
         }
         this.addTyreForce(wheel, isDigging ? 0 : p.pitchCenter, fx * long, fy * long, fz * long);
         this.addTyreForce(wheel, isDigging ? 0 : p.rollCenter, sx * side, sy * side, sz * side);
@@ -791,7 +854,7 @@ export class Vehicle {
 
   private driveForce(damage: VehicleDamage): number {
     const p = this.params;
-    if (damage.isWrecked || this.shiftTimer > 0) return 0;
+    if (damage.isWrecked || this.shiftTimer > 0 || this.isTowed) return 0;
     if (this.isReversing) {
       const fade = clamp(1 - Math.max(0, -this.forwardSpeed) / T.REVERSE_MAX_SPEED, 0, 1);
       return -this.brake * T.REVERSE_FORCE_G * G * p.stockMass * Math.min(1, fade * 3) * damage.enginePowerFactor;
@@ -810,9 +873,10 @@ export class Vehicle {
   private updateAero(): void {
     const p = this.params;
     const { linvel: v, force: f, up: u } = this;
-    const speed2 = v.x * v.x + v.y * v.y + v.z * v.z;
-    const drag = p.drag * Math.sqrt(speed2);
-    f.x -= v.x * drag; f.y -= v.y * drag; f.z -= v.z * drag;
+    const wind = this.conditions?.wind ?? STILL_AIR;
+    const ax = v.x - wind.x, ay = v.y - wind.y, az = v.z - wind.z;
+    const drag = p.drag * Math.sqrt(ax * ax + ay * ay + az * az);
+    f.x -= ax * drag; f.y -= ay * drag; f.z -= az * drag;
     // Wings only work with air over the bonnet.
     const flow = Math.max(0, this.forwardSpeed);
     const down = p.downforce * flow * flow;
@@ -825,7 +889,7 @@ export class Vehicle {
 
   private updateBoost(dt: number, isHeld: boolean, damage: VehicleDamage): void {
     const isGrounded = this.groundedCount > 0;
-    const push = this.nitrous.update(dt, isHeld, !damage.isWrecked && !this.isTumbling, isGrounded);
+    const push = this.nitrous.update(dt, isHeld, !damage.isWrecked && !this.isTumbling, isGrounded) * this.params.heft;
     if (push <= 0) return;
     const { force: f, back: b } = this;
     const { config, spec } = this.params;
@@ -856,20 +920,20 @@ export class Vehicle {
     const want = clamp((v * Math.tan(this.wheels[0].steerAngle)) / p.spec.wheelbase, -limit, limit);
     const w = this.angvel, u = this.up;
     const rate = w.x * u.x + w.y * u.y + w.z * u.z;
-    let accel = clamp((want - rate) * T.YAW_ASSIST, -T.YAW_ASSIST_MAX, T.YAW_ASSIST_MAX) * (this.groundedCount / 4);
+    let accel = clamp((want - rate) * T.YAW_ASSIST, -T.YAW_ASSIST_MAX, T.YAW_ASSIST_MAX) * (this.groundedCount / 4) * p.agility;
     if (this.handbrake) accel *= T.YAW_ASSIST_HANDBRAKE_SHARE;
     this.addLocalTorque(0, accel * p.inertia.y, 0);
   }
 
   private updateAir(): void {
-    const { airControl } = this.params.config;
+    const { config: { airControl }, agility } = this.params;
     if (this.isTumbling || airControl === 'off') {
       if (this.isAirborne) this.dampSpin(T.AIR_DAMPING_LIGHT);
       return;
     }
     if (this.isAirborne) {
-      const pitch = (this.throttle - this.brake) * this.trickRate;
-      const roll = -this.steer * this.trickRate;
+      const pitch = (this.throttle - this.brake) * this.trickRate * agility;
+      const roll = -this.steer * this.trickRate * agility;
       if (this.handbrake) {
         this.isTricking = true;
         this.turnAt(pitch * T.TRICK_PITCH_RATE, roll * T.TRICK_ROLL_RATE, T.TRICK_ACCEL, T.TRICK_RELEASE_DAMPING);
@@ -890,7 +954,7 @@ export class Vehicle {
       }
     }
     // Phases in as wheels lift, so a car tipping over its front axle is already being steadied.
-    if (airControl === 'assist') this.updateAirAssist(1 - this.groundedCount / 4);
+    if (airControl === 'assist') this.updateAirAssist((1 - this.groundedCount / 4) * agility);
   }
 
   /** Turn at the given pitch and roll rates; an axis with no key held just winds down. */
@@ -1006,7 +1070,7 @@ function configureWheel(wheel: Wheel, p: VehicleParams): void {
   const bias = share * 4;
   const cornerMass = p.stockMass * share;
   wheel.x = (wheel.side * spec.trackWidth) / 2;
-  wheel.z = ((wheel.isFront ? -1 : 1) * spec.wheelbase) / 2;
+  wheel.z = ((wheel.isFront ? -1 : 1) * spec.wheelbase) / 2 + (spec.axleOffset ?? 0);
   wheel.radius = spec.wheelRadius;
   wheel.share = share;
   wheel.preload = cornerMass * G;

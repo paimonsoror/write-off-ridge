@@ -55,6 +55,13 @@ const RIDE_TUNES: Readonly<Record<keyof typeof TUNES, Readonly<PresetTune>>> = {
   tumbleweed: { suspensionStiffness: 0.1, suspensionDamping: 0.05, rideHeight: 0.9, tireGrip: 0.85, downforce: 0, chassisDurability: 0.7, crashBounce: 1 },
 };
 
+/** One tune fits all cars, except where a slider stops short of it: a semi doesn't go down to 0.14 m. */
+function carTune(id: keyof typeof TUNES, modelId: VehicleModelId): PresetTune {
+  const limits = limitsOf(modelId);
+  const values = Object.entries(TUNES[id]) as [PresetKey, number][];
+  return Object.fromEntries(values.map(([key, value]) => [key, Math.min(limits[key].max, Math.max(limits[key].min, value))])) as PresetTune;
+}
+
 function rideTune(id: keyof typeof TUNES, modelId: RideModelId): PresetTune {
   const limits = limitsOf(modelId);
   const along = Object.entries(RIDE_TUNES[id]) as [PresetKey, number][];
@@ -73,7 +80,7 @@ function rideTune(id: keyof typeof TUNES, modelId: RideModelId): PresetTune {
 export function presetConfig(id: PresetId, modelId: VehicleModelId): VehicleConfig {
   const stock = stockConfig(modelId);
   if (id === 'stock') return stock;
-  return { ...stock, ...(isRide(modelId) ? rideTune(id, modelId) : TUNES[id]) };
+  return { ...stock, ...(isRide(modelId) ? rideTune(id, modelId) : carTune(id, modelId)) };
 }
 
 export const TUNABLE_KEYS = Object.keys(CONFIG_LIMITS) as TunableKey[];

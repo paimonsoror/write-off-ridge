@@ -5,6 +5,7 @@
 import { MODS, resolveVehicle } from '../src/mods/index.ts';
 import type { ModLoadout, ModSlot, VehicleModelId } from '../src/shared/contract.ts';
 import { isRide, LINEUP, stockConfig } from '../src/shared/vehicle-catalog.ts';
+import { COURSES } from '../src/track/index.ts';
 import { Studio } from './key-art-stage.ts';
 import type { CameraPlan, CarPlan, Fit, ShotPlan, Triple } from './key-art-stage.ts';
 import { canvasOf } from './key-art-strokes.ts';
@@ -69,16 +70,18 @@ function part(slot: ModSlot, id: string | null): ShotPlan {
   }
 }
 
-/** One poster per jump: who is flying over it, seen from where they are about to land. */
+/** One poster per place: who is in trouble there, seen from where they are about to land. */
 interface Poster {
-  /** Metres along the downhill course. Jumps are measured from their own lip. */
+  /** Metres down a course. Jumps are measured from their own lip. */
   anchor?: number;
   car: CarPlan;
   camera: CameraPlan;
-  sky: number;
-  rays: string;
+  /** Jumps hang in flat colour with rays. Courses keep their own sky, because the weather is the news. */
+  sky?: number;
+  rays?: string;
   sun?: Triple;
   shadows?: number;
+  loose?: number;
 }
 
 /** Metres right, up and forward of the lip. */
@@ -90,8 +93,14 @@ const POSTERS: Record<string, Poster> = {
       hits: [{ ago: 0.6, zone: 'front', points: 16, at: [-0.4, 0, -1] }, { ago: 0.4, zone: 'roof', points: 8, at: [-0.2, 1, 0] }],
       lost: [[1, 0.35]],
     },
-    camera: { from: [1.4, 1.5, 25.5], to: [0, 2.2, 14], fov: 62, roll: 5 },
-    sky: 0x00875f, rays: '#1fa67a', shadows: 40,
+    camera: { from: [1.7, 1.5, 23.6], to: [-0.5, 2.7, 14], fov: 58, roll: 5 },
+    shadows: 40,
+  },
+  cold_shoulder: {
+    anchor: 1108,
+    car: { model: 'ice_cream_truck', at: [0.1, 2.5, 30.4], turn: [-11, 18, 13], velocity: [0, 1, 26], droop: 0.08, lead: 0.6 },
+    camera: { from: [2.5, 0.8, 38.6], to: [-0.6, 3.3, 26], fov: 62, roll: 4 },
+    shadows: 70, loose: 3.1,
   },
   forty_cars: {
     car: { model: 'muscle_gt', at: [0.1, -5.4, 45], turn: [-16, 14, 16], velocity: [0, -4, 26], droop: 0.12, lead: 0.6 },
@@ -135,15 +144,20 @@ const POSTERS: Record<string, Poster> = {
   },
 };
 
-const STAGE_POSTERS = Object.keys(POSTERS);
+/** The coast is `downhill` in the menu; the others go by their own names. */
+const COURSE_OF = new Map(COURSES.map(({ id }, i) => [i ? id : 'downhill', id]));
 const studios = new Map<string, Studio>();
 
-function poster(id: string, width: number, height: number): HTMLCanvasElement {
-  const { anchor, car, camera, sky, rays, sun = [0.35, 0.4, 0.85], shadows = 70 } = POSTERS[id]!;
-  const own = studios.get(id) ?? (anchor === undefined ? new Studio(document.getElementById('gl')!, id) : studio);
+function poster(id: string, scale: number): HTMLCanvasElement {
+  const course = COURSE_OF.get(id);
+  // Courses hang sideways, jumps upright.
+  const [width, height] = course ? [1000 * scale, 700 * scale] : [900 * scale, 1000 * scale];
+  const { anchor, car, camera, sky, rays, sun = course ? undefined : [0.35, 0.4, 0.85], shadows = 70, loose } = POSTERS[id]!;
+  const own = studios.get(id) ?? new Studio(document.getElementById('gl')!, course ? { course } : { stage: id });
   studios.set(id, own);
   const { lipMeters } = own.layout as unknown as { lipMeters: number };
-  const scene = own.shoot({ anchor: anchor ?? lipMeters, cars: [car], camera, sun, shadows, sky: { color: sky, near: 60, far: 420 }, ink: { width: 1.5, weight: 1.5, hatch: 0.8 } }, width, height);
+  const scene = own.shoot({ anchor: anchor ?? lipMeters, cars: [car], camera, sun, shadows, loose, sky: sky === undefined ? undefined : { color: sky, near: 60, far: 420 }, ink: { width: 1.5, weight: 1.5, hatch: 0.8 } }, width, height);
+  if (sky === undefined || !rays) return scene;
   const [out, ctx] = canvasOf(width, height);
   ctx.fillStyle = `#${sky.toString(16).padStart(6, '0')}`;
   ctx.fillRect(0, 0, width, height);
@@ -208,11 +222,12 @@ function trim(from: HTMLCanvasElement, width: number, height: number, keep = 1, 
 
 const cut = ({ plan, width, height, keep, isTight }: Portrait): HTMLCanvasElement => trim(studio.shoot(plan, width * 2, height * 2, 'cars'), width, height, keep, plan.fit?.close !== undefined, isTight);
 
-const names = (set: string): string[] => (set === 'stages' ? STAGE_POSTERS : Object.keys(SETS[set]!()));
-const shoot = (set: string, name: string, scale = 1): HTMLCanvasElement => (set === 'stages' ? poster(name, 900 * scale, 1000 * scale) : cut(SETS[set]!()[name]!));
+const names = (set: string): string[] => (set === 'stages' ? Object.keys(POSTERS) : Object.keys(SETS[set]!()));
+const shoot = (set: string, name: string, scale = 1): HTMLCanvasElement => (set === 'stages' ? poster(name, scale) : cut(SETS[set]!()[name]!));
 
 Object.assign(window, {
   __names: names,
+  __poster: poster,
   __cutout: (set: string, name: string, quality: number) => {
     const url = shoot(set, name).toDataURL('image/webp', quality);
     return url.slice(url.indexOf(',') + 1);

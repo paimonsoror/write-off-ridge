@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Vec3 } from '../shared/contract.ts';
 import { sceneryMaterial } from './materials.ts';
 import { START_WALL, START_WALL_S, archRing } from './layout.ts';
+import type { Centerline } from './centerline.ts';
 import type { Course } from './layout.ts';
 import { createRng, hash2, lerp } from './rng.ts';
 import { SpanBuilder, mixRgb, rgb, scaleRgb } from './span-mesh.ts';
@@ -24,16 +25,16 @@ export function buildLandmarks(course: Course, seaLevel: number, rockMaterial: T
   for (const arch of course.arches) addArch(rock, course, arch);
   addStartWall(rock, course);
   const water = new SpanBuilder();
-  for (const s of WATERFALLS) addWaterfall(water, course, s);
+  for (const s of course.spec.land.falls) addWaterfall(water, course, s);
 
   const waterMap = waterfallTexture();
-  const waterMaterial = sceneryMaterial({ map: waterMap, vertexColors: true, transparent: true, depthWrite: false, emissive: 0x9fd4e8, emissiveIntensity: 0.18 });
+  const waterMaterial = sceneryMaterial({ name: 'waterfall', map: waterMap, vertexColors: true, transparent: true, depthWrite: false, emissive: 0x9fd4e8, emissiveIntensity: 0.18 });
 
   const group = new THREE.Group();
-  const paint = sceneryMaterial({ vertexColors: true });
-  const boats = boatField(course, seaLevel).build(paint, { receive: false });
+  const paint = sceneryMaterial({ name: 'landmark', vertexColors: true });
+  const boats = (course.spec.land.life === 'bay' ? boatField(course, seaLevel) : new SpanBuilder()).build(paint, { receive: false });
   boats.setWindow(-Infinity, 0, Infinity);
-  const balloons = balloonField(course).build(paint, { receive: false });
+  const balloons = (course.spec.land.life === 'none' ? new SpanBuilder() : balloonField(course)).build(paint, { receive: false });
   balloons.setWindow(-Infinity, 0, Infinity);
   const drift = new THREE.Group();
   drift.add(balloons.root);
@@ -59,12 +60,12 @@ export function buildLandmarks(course: Course, seaLevel: number, rockMaterial: T
   };
 }
 
-const ARCH_ROCK = [rgb(0xd99a55), rgb(0xb9583a), rgb(0xefcf9a), rgb(0xc9743f), rgb(0xa9502f)];
 /** Radial bands per arch face. */
 const ARCH_BANDS = 4;
 
 function addArch(out: SpanBuilder, course: Course, arch: Course['arches'][number]): void {
   const { front, back } = archRing(course.line, arch);
+  const beds = course.spec.paint.arch.map((hex) => rgb(hex));
   out.span(arch.s - arch.halfDepth, arch.s + arch.halfDepth);
   const base = front.inner[0].y;
   const { right, tangent } = course.line.frame(arch.s);
@@ -72,8 +73,8 @@ function addArch(out: SpanBuilder, course: Course, arch: Course['arches'][number
   /** Beds carry on through the arch at constant heights, darker toward the bottom of each. */
   const face = (a: Vec3, b: Vec3, c: Vec3, d: Vec3, key: number, shade = 1): void => {
     const y = (a.y + b.y + c.y + d.y) / 4;
-    const bed = Math.abs(Math.floor((y - base + 30) / 3.4)) % ARCH_ROCK.length;
-    const tint = scaleRgb(ARCH_ROCK[bed], shade * (0.84 + 0.26 * hash2(key, 4, 93)));
+    const bed = Math.abs(Math.floor((y - base + 30) / 3.4)) % beds.length;
+    const tint = scaleRgb(beds[bed], shade * (0.84 + 0.26 * hash2(key, 4, 93)));
     const uv = (p: Vec3): Uv => [(p.x * (right.x + tangent.x) + p.z * (right.z + tangent.z)) / 12, p.y / 6];
     const at = (p: Vec3): Rgb => scaleRgb(tint, 0.9 + 0.1 * Math.min(1, Math.max(-1, (p.y - y) / 2)));
     out.quad(a, b, c, d, [uv(a), uv(b), uv(c), uv(d)], [at(a), at(b), at(c), at(d)]);
@@ -101,8 +102,9 @@ function addArch(out: SpanBuilder, course: Course, arch: Course['arches'][number
       face(over(i - 1, k / 2), over(i - 1, (k + 1) / 2), over(i, (k + 1) / 2), over(i, k / 2), i * 16 + 600 + k);
     }
   }
+  if (course.spec.season === 'winter' && arch.seed % 2 === 0) addIcicles(out, course.line, arch, beds);
   // Turf along the crown, spilling over the front.
-  const turf = [rgb(0x9fd06a), rgb(0xb4df6c), rgb(0x86c25e)];
+  const turf = course.spec.paint.archCrown.map((hex) => rgb(hex));
   const lift = (p: Vec3, k: number, forward = 0): Vec3 => ({ x: p.x - tangent.x * forward, y: p.y + k, z: p.z - tangent.z * forward });
   for (let i = 1; i < halves; i++) {
     const [a, b, c, d] = [ringAt(front.outer, i - 1), ringAt(front.outer, i), ringAt(back.outer, i), ringAt(back.outer, i - 1)];
@@ -113,9 +115,32 @@ function addArch(out: SpanBuilder, course: Course, arch: Course['arches'][number
   }
 }
 
+/** Ice hanging from the front edge of an arch, longest over the middle of the road. */
+function addIcicles(out: SpanBuilder, line: Centerline, arch: Course['arches'][number], colors: readonly Rgb[]): void {
+  const { front } = archRing(line, arch);
+  const { tangent } = line.frame(arch.s);
+  for (let i = 1; i < front.inner.length; i++) {
+    const [a, b] = [front.inner[i - 1]!, front.inner[i]!];
+    if (Math.abs(a.y - b.y) > Math.abs(a.x - b.x) * 1.2) continue;
+    const count = Math.round(Math.hypot(a.x - b.x, a.z - b.z) / 0.75);
+    for (let k = 0; k < count; k++) {
+      const roll = hash2(i * 16 + k, 3, arch.seed + 11);
+      const t = (k + roll) / count;
+      const length = 0.5 + 2.6 * hash2(i * 16 + k, 7, arch.seed + 12) ** 3;
+      const r = 0.1 + 0.07 * length;
+      const top = { x: lerp(a.x, b.x, t) - tangent.x * 0.1, y: lerp(a.y, b.y, t) + 0.25, z: lerp(a.z, b.z, t) - tangent.z * 0.1 };
+      const tip = { ...top, y: top.y - length - 0.25 };
+      const rim = (n: number): Vec3 => ({ x: top.x + Math.cos(n * 1.571) * r, y: top.y, z: top.z - Math.sin(n * 1.571) * r });
+      const [pale, tint] = [rgb(0xffffff), mixRgb(colors[(i + k) % colors.length]!, rgb(0xffffff), 0.7)];
+      for (let n = 0; n < 4; n++) out.tri(rim(n + 1), rim(n), tip, [FLAT[0], FLAT[1], FLAT[2]], [tint, tint, pale]);
+    }
+  }
+}
+
 /** Rock face closing off the road behind the start. Facets only ever recede from the collider's front plane. */
 function addStartWall(out: SpanBuilder, course: Course): void {
-  const { line, plan } = course;
+  const { line, plan, spec } = course;
+  const beds = spec.paint.arch.map((hex) => rgb(hex));
   const f = line.frame(START_WALL_S);
   const flat = Math.hypot(f.tangent.x, f.tangent.z);
   const forward = { x: f.tangent.x / flat, z: f.tangent.z / flat };
@@ -136,17 +161,15 @@ function addStartWall(out: SpanBuilder, course: Course): void {
   const uv = (i: number, j: number): Uv => [(i * 4) / 12, (j * 3.1) / 6];
   for (let j = 0; j < levels; j++) {
     for (let i = 0; i < columns; i++) {
-      const tint = scaleRgb(ARCH_ROCK[(j + 1) % ARCH_ROCK.length], 0.86 + 0.26 * hash2(i, j, plan.seed + 92));
+      const tint = scaleRgb(beds[(j + 1) % beds.length], 0.86 + 0.26 * hash2(i, j, plan.seed + 92));
       const foot = scaleRgb(tint, 0.76);
       out.quad(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), [uv(i, j), uv(i + 1, j), uv(i + 1, j + 1), uv(i, j + 1)], [foot, foot, tint, tint]);
     }
   }
   for (let i = 0; i < columns; i++) {
-    out.quad(at(i, levels), at(i + 1, levels), at(i + 1, levels, 9), at(i, levels, 9), FLAT, rgb(i % 2 ? 0x9fd06a : 0xb4df6c));
+    out.quad(at(i, levels), at(i + 1, levels), at(i + 1, levels, 9), at(i, levels, 9), FLAT, rgb(spec.paint.wallCrown[i % 2]));
   }
 }
-
-const WATERFALLS = [372, 1284, 1672, 2470];
 
 /** A ribbon laid down the cliff's own facets, a hand's breadth proud of the rock. */
 function addWaterfall(out: SpanBuilder, course: Course, s: number): void {
@@ -187,15 +210,16 @@ function addWaterfall(out: SpanBuilder, course: Course, s: number): void {
 function boatField(course: Course, sea: number): SpanBuilder {
   const out = new SpanBuilder();
   out.span(0, 0);
-  const rng = createRng(course.plan.seed + 1100);
+  const { seed, lengthM } = course.plan;
+  const rng = createRng(seed + 1100);
   const hull = rgb(0xf8f5ec);
   const sails = [rgb(0xffffff), rgb(0xffe9c4), rgb(0xff7a4a), rgb(0xffd23c), rgb(0x57c4e5)];
   for (let i = 0; i < 22; i++) {
-    const s = rng.range(100, 4100);
-    const p = course.line.frame(Math.min(s, 3390)).position;
-    const reach = lerp(1050, 260, Math.min(1, s / 3400));
+    const s = rng.range(100, lengthM + 900);
+    const p = course.line.frame(Math.min(s, lengthM + 190)).position;
+    const reach = lerp(1050, 260, Math.min(1, s / (lengthM + 200)));
     const x = p.x + reach + rng.range(60, 760);
-    const z = p.z - Math.max(0, s - 3390);
+    const z = p.z - Math.max(0, s - lengthM - 190);
     const yaw = rng.range(-0.5, 0.5);
     const k = rng.range(7, 13);
     const color = rng.pick(sails);

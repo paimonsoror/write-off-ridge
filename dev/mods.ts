@@ -162,6 +162,8 @@ function build(id: CarModelId, mods: ModLoadout): Build {
   const look = buildModVisuals(vehicle, bp);
   const buildMs = performance.now() - started;
   placeCorners(car, vehicle, look);
+  // Its own fixtures are among the parts laid out below, unless a mod has taken their place.
+  for (const { id: fixture } of resolveVehicle(stockConfig(id)).parts) car.root.getObjectByName(fixture)!.visible = false;
   for (const name of look.hides) {
     const part = car.root.getObjectByName(name);
     if (part) part.visible = false;

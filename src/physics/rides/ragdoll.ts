@@ -1,7 +1,8 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { RIDER_PARTS } from '../../shared/contract.ts';
-import type { Pose, Quat, RiderPart, Vec3 } from '../../shared/contract.ts';
+import type { Pose, Quat, RiderPart, RoadConditions, Vec3 } from '../../shared/contract.ts';
 import { RIDER_BODY } from '../../shared/rider-body.ts';
+import { limitTurn } from '../ball-joint.ts';
 import { lerp } from '../math.ts';
 import { mix, mixRotation } from '../world.ts';
 import { compose, createPose, LINKS, pointOn } from './pose.ts';
@@ -14,14 +15,6 @@ export const MACHINE_BIT = 0b1000;
 const ALL = 0xffff;
 const HITS_COURSE = (DOLL_BIT << 16) | (ALL & ~DOLL_BIT & ~MACHINE_BIT);
 const HITS_EVERYTHING = (DOLL_BIT << 16) | (ALL & ~DOLL_BIT);
-
-const { AngX, AngY, AngZ } = RAPIER.JointAxis;
-
-/** Rapier can limit and drive the angles of ball joints, but only the untyped layer below its API offers it. */
-interface RawJoints {
-  jointSetLimits(handle: number, axis: number, min: number, max: number): void;
-  jointConfigureMotor(handle: number, axis: number, position: number, velocity: number, stiffness: number, damping: number): void;
-}
 
 /** A thrown rider: eleven limbs on joints that stop where a body's do. */
 export class Ragdoll {
@@ -40,6 +33,7 @@ export class Ragdoll {
   private readonly now: Pose[] = createPose();
   private isClear = false;
   private isDamped = false;
+  private friction = R.DOLL_FRICTION;
   private readonly v: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly w: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly hips: Vec3 = { x: 0, y: 0, z: 0 };
@@ -52,6 +46,7 @@ export class Ragdoll {
   reset(): void {
     this.isActive = this.isClear = this.isDamped = false;
     this.speed = this.time = this.stillFor = 0;
+    this.friction = R.DOLL_FRICTION;
     this.bodies.length = this.colliders.length = 0;
     this.world = null;
     this.handles.clear();
@@ -147,16 +142,11 @@ export class Ragdoll {
     const mirror = link.side < 0 ? -1 : 1;
     const middle = R.JOINT_MIDDLE[link.kind].map((angle, i) => (i === 0 ? angle : angle * mirror)) as [number, number, number];
     joint.setFrameX1(fromAngles(middle));
-    const raw = (joint as unknown as { rawSet: RawJoints }).rawSet;
-    [AngX, AngY, AngZ].forEach((axis, i) => {
-      const half = plan[i]!;
-      raw.jointSetLimits(joint.handle, axis, -half[1], half[1]);
-      raw.jointConfigureMotor(joint.handle, axis, 0, 0, tone[0], tone[1]);
-    });
+    for (const axis of [0, 1, 2] as const) limitTurn(joint, axis, plan[axis][1], tone[0], tone[1]);
   }
 
   /** After a fixed step. `isTouching` tells whether a point is still within reach of the machine. */
-  update(dt: number, isNearMachine: (point: Vec3, reach: number) => boolean): void {
+  update(dt: number, conditions: RoadConditions | null, isNearMachine: (point: Vec3, reach: number) => boolean): void {
     if (!this.isActive) return;
     this.time += dt;
     const { bodies, v, w, hips } = this;
@@ -192,9 +182,18 @@ export class Ragdoll {
       this.isClear = true;
       for (const collider of this.colliders) collider.setCollisionGroups(HITS_EVERYTHING);
     }
+    if (conditions) this.slideOn(conditions);
     this.stopAtWalls();
     this.rejoin();
     this.settle();
+  }
+
+  /** In coarse steps, so it doesn't touch every collider every time. */
+  private slideOn(conditions: RoadConditions): void {
+    const friction = (R.DOLL_FRICTION * Math.ceil(conditions.gripAt('asphalt', this.now[0]!.position, 0) * 10)) / 10;
+    if (friction === this.friction) return;
+    this.friction = friction;
+    for (const collider of this.colliders) collider.setFriction(friction);
   }
 
   /** The hips never end a step on the far side of something solid. */

@@ -1,0 +1,190 @@
+import { AIR, SKY_MAP } from './film-glsl.ts';
+
+/**
+ * One small lighting model for everything solid: a soft-edged sun, fill light that differs by
+ * direction, reflections out of the painted sky, and a fire's glow.
+ */
+export const LIGHT_PARS = /* glsl */ `
+varying vec3 vFilmAt;
+uniform sampler2D uSkyMap;
+uniform sampler2D uGrain;
+uniform sampler2D uRock;
+uniform sampler2D uLeaf;
+uniform vec3 uFillAbove, uFillSun, uFillAway, uFillGround, uFillCliff;
+uniform vec3 uFloor;
+/** Where something burns (world), one over the square of its reach; and its colour. */
+uniform vec4 uBlaze;
+uniform vec3 uBlazeColor;
+/** Depth units per texel of the shadow map, for each metre the ground runs away from the light. */
+/** Pixels that a metre covers, a metre away. */
+uniform float uPixels;
+uniform float uShadowStep;
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+${SKY_MAP}
+${AIR}
+vec3 toWorld(vec3 v) { return v * mat3(viewMatrix); }
+
+vec3 filmFill(vec3 w) {
+  float side = dot(w.xz, normalize(uSunDir.xz)) * 0.5 + 0.5;
+  vec3 c = mix(mix(uFillAway, uFillSun, side), uFillAbove, smoothstep(0.0, 1.0, w.y));
+  c = mix(uFillGround, c, smoothstep(-0.9, 0.4, w.y));
+  return c + uFillCliff * max(-w.x, 0.0);
+}
+
+/** What a shiny thing sees: the painted sky above, road below, and the warm wall of the mountain on its side. */
+vec3 filmMirror(vec3 r, float rough) {
+  vec3 sky = textureLod(uSkyMap, skyUv(r), 9.5 * sqrt(rough) - 1.0).rgb;
+  float soft = 0.02 + rough * 0.45;
+  float wall = smoothstep(-0.18, -0.5, r.x) * smoothstep(0.62 + soft, 0.45 - soft, r.y - r.x * 0.12);
+  sky = mix(sky, uFillCliff * (0.55 + 0.35 * r.y), wall * step(0.001, uFillCliff.r));
+  return mix(uFloor * (0.72 - 0.35 * r.y), sky, smoothstep(-soft, soft, r.y));
+}
+
+float filmShadow(float slant) {
+#if defined(USE_SHADOWMAP) && defined(SHADOWMAP_TYPE_PCF) && NUM_DIR_LIGHT_SHADOWS > 0
+  if (!receiveShadow || slant <= 0.0) return 1.0;
+  vec3 p = vDirectionalShadowCoord[0].xyz / vDirectionalShadowCoord[0].w;
+  // Ground the sun only grazes needs more slack, or it shades itself in stripes.
+  p.z -= uShadowStep * (0.8 + 2.4 * min(sqrt(1.0 - slant * slant) / max(slant, 0.05), 4.0));
+  vec2 edge = abs(p.xy - 0.5);
+  float inside = (1.0 - smoothstep(0.46, 0.5, max(edge.x, edge.y))) * step(p.z, 1.0);
+  if (inside <= 0.0) return 1.0;
+  // Sixteen texels in four looks, weighted by hand: the graphics chip's own blending shows every texel as a brick.
+  vec2 size = directionalLightShadows[0].shadowMapSize;
+  vec2 at = p.xy * size - 0.5;
+  vec2 f = fract(at);
+  vec2 corner = floor(at) / size;
+  vec2 k = 2.0 / size;
+  vec4 g00 = textureGather(directionalShadowMap[0], corner, p.z);
+  vec4 g10 = textureGather(directionalShadowMap[0], corner + vec2(k.x, 0.0), p.z);
+  vec4 g01 = textureGather(directionalShadowMap[0], corner + vec2(0.0, k.y), p.z);
+  vec4 g11 = textureGather(directionalShadowMap[0], corner + k, p.z);
+  // Each comes as (left top, right top, right bottom, left bottom).
+  vec2 l = vec2(1.0 - f.x, 1.0), r = vec2(1.0, f.x);
+  float s = (1.0 - f.y) * (dot(g00.wz, l) + dot(g10.wz, r)) + dot(g00.xy, l) + dot(g10.xy, r)
+    + dot(g01.wz, l) + dot(g11.wz, r) + f.y * (dot(g01.xy, l) + dot(g11.xy, r));
+  return mix(1.0, s / 9.0, inside);
+#else
+  return 1.0;
+#endif
+}
+
+vec3 filmFire(vec3 w) {
+  vec3 to = uBlaze.xyz - vFilmAt;
+  float d = dot(to, to);
+  float near = 1.0 / (1.0 + d * uBlaze.w);
+  return uBlazeColor * near * near * (0.35 + 0.65 * max(0.0, dot(w, to) * inversesqrt(d + 1e-4)));
+}
+
+/** Sprayed-on scenery colours, brought back to what grows and what weathers. */
+vec3 natural(vec3 c) {
+  float l = dot(c, LUMA);
+  float high = max(c.r, max(c.g, c.b));
+  float green = clamp((c.g - max(c.r, c.b)) / max(c.g, 1e-3) * 1.6, 0.0, 1.0);
+  c = mix(c, l * mix(vec3(0.5, 1.24, 0.34), vec3(0.8, 1.16, 0.34), smoothstep(0.08, 0.6, l)), green * 0.8);
+  float orange = smoothstep(0.3, 0.75, (c.r - c.b) / max(high, 1e-3)) * (1.0 - green);
+  return mix(c, l * vec3(1.24, 0.96, 0.7), orange * 0.84);
+}
+
+/** One lobe of a highlight. */
+float filmLobe(float nh, float rough) {
+  float a = rough * rough;
+  a *= a;
+  float d = nh * nh * (a - 1.0) + 1.0;
+  return a / (d * d) * (0.08 / (rough + 0.12));
+}
+
+vec3 throughAir(vec3 c) {
+  vec3 ray = vFilmAt - cameraPosition;
+  float range = length(ray);
+  return mix(c, airColor(ray / range), airBetween(ray, range));
+}
+`;
+
+/** Replaces the light loops of a Lambert material. */
+export const LAMBERT_LIGHT = /* glsl */ `
+{
+  vec3 view = normalize(vViewPosition);
+  vec3 w = toWorld(normal);
+  vec3 toSun = directionalLights[0].direction;
+  float slant = dot(normal, toSun);
+  vec3 sun = directionalLights[0].color * filmShadow(slant);
+  vec3 albedo = diffuseColor.rgb;
+  #ifdef FILM_LEAF
+    // Leaves are lit from both sides, and glow when the sun is behind them.
+    float glow = max(0.0, dot(-view, toSun));
+    reflectedLight.directDiffuse += sun * RECIPROCAL_PI * albedo * (0.62 * max(slant, 0.0) + 0.3 * abs(slant) + vec3(0.95, 1.0, 0.35) * (0.14 + 0.8 * glow * glow * glow));
+  #else
+    reflectedLight.directDiffuse += sun * RECIPROCAL_PI * albedo * max(slant, 0.0);
+  #endif
+  #ifdef FILM_BUSH
+    reflectedLight.directDiffuse += sun * RECIPROCAL_PI * albedo * vec3(0.9, 1.0, 0.4) * 0.22 * smoothstep(-0.6, 0.4, slant);
+  #endif
+  reflectedLight.indirectDiffuse += (filmFill(w) + filmFire(w)) * RECIPROCAL_PI * albedo * filmShade;
+  if (filmGloss.x > 0.0) {
+    float facing = 1.0 - max(0.0, dot(normal, view));
+    float f = facing * facing;
+    f = 0.03 + 0.55 * f * f * facing;
+    vec3 half0 = normalize(toSun + view);
+    reflectedLight.directSpecular += sun * max(slant, 0.0) * filmLobe(max(0.0, dot(normal, half0)), filmGloss.y) * filmGloss.x;
+    reflectedLight.indirectSpecular += filmMirror(toWorld(reflect(-view, normal)), filmGloss.y) * f * filmGloss.x;
+  }
+}
+`;
+
+/** Replaces the light loops of a standard or physical material. SUNLIGHT_IN is how much sun reaches a car's cabin. */
+export const STANDARD_LIGHT = /* glsl */ `
+vec3 geometryPosition = - vViewPosition;
+vec3 geometryNormal = normal;
+vec3 geometryViewDir = normalize(vViewPosition);
+vec3 geometryClearcoatNormal = normal;
+vec3 irradiance = vec3(0.0);
+#ifdef USE_CLEARCOAT
+  geometryClearcoatNormal = clearcoatNormal;
+#endif
+{
+  vec3 view = geometryViewDir;
+  vec3 w = toWorld(normal);
+  vec3 toSun = directionalLights[0].direction;
+  float slant = dot(normal, toSun);
+  vec3 sun = directionalLights[0].color * filmShadow(slant) SUNLIGHT_IN;
+  float lit = max(slant, 0.0);
+  float facing = 1.0 - max(0.0, dot(normal, view));
+  float edge = facing * facing;
+  edge = edge * edge * facing;
+  vec3 half0 = normalize(toSun + view);
+  float nh = max(0.0, dot(normal, half0));
+  vec3 fill = filmFill(w) * 1.3;
+  irradiance = fill;
+  vec3 fire = filmFire(w);
+  vec3 bounce = toWorld(reflect(-view, normal));
+  vec3 base = mix(material.specularColor, material.diffuseColor, material.metalness);
+  #ifdef FILM_CLOTH
+    // Wool and felt: light creeps round the form, warms where it turns away, and catches in the fuzz.
+    float soft = smoothstep(0.45, 0.8, material.roughness);
+    float round0 = clamp((slant + 0.38) / 1.38, 0.0, 1.0);
+    vec3 creep = mix(vec3(lit), round0 * mix(vec3(1.0, 0.62, 0.45), vec3(1.0), smoothstep(0.0, 0.5, round0)), soft);
+    float fuzz = facing * facing * facing * soft;
+    reflectedLight.directDiffuse += sun * RECIPROCAL_PI * (material.diffuseContribution * creep + (0.12 + material.diffuseContribution * 0.7) * fuzz * smoothstep(-0.5, 0.5, slant));
+    reflectedLight.indirectDiffuse += (fill + fire) * RECIPROCAL_PI * (material.diffuseContribution * mix(1.0, 1.08, soft) + (0.06 + material.diffuseContribution * 0.55) * fuzz);
+  #else
+    reflectedLight.directDiffuse += sun * RECIPROCAL_PI * lit * material.diffuseContribution;
+    reflectedLight.indirectDiffuse += (fill + fire) * RECIPROCAL_PI * material.diffuseContribution;
+  #endif
+  reflectedLight.directSpecular += sun * lit * min(filmLobe(nh, material.roughness), 40.0) * base * 3.0;
+  reflectedLight.indirectSpecular += filmMirror(bounce, material.roughness) * mix(base, max(vec3(1.0 - material.roughness), base), edge) * filmShade;
+  reflectedLight.indirectSpecular += fire * base * 0.4;
+  #ifdef OPAQUE
+    // The one thing everybody looks at: a line of sun along every edge that turns away.
+    float rim = facing * facing * facing * (0.35 + 0.65 * smoothstep(-0.4, 0.5, dot(w, normalize(vec3(uSunDir.x, 0.75, uSunDir.z)))));
+    reflectedLight.directSpecular += directionalLights[0].color * rim * (0.05 + 0.16 * material.diffuseColor) * filmShade;
+  #endif
+  #ifdef USE_CLEARCOAT
+    vec3 coat = geometryClearcoatNormal;
+    float away = 1.0 - max(0.0, dot(coat, view));
+    float gloss = away * away * away * away;
+    clearcoatSpecularDirect += sun * lit * min(filmLobe(max(0.0, dot(coat, half0)), material.clearcoatRoughness), 90.0) * 0.16;
+    clearcoatSpecularIndirect += (filmMirror(toWorld(reflect(-view, coat)), material.clearcoatRoughness) * (0.06 + 0.94 * gloss) + fire * gloss * 0.6) * filmShade;
+  #endif
+}
+`;

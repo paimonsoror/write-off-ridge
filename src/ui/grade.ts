@@ -1,4 +1,6 @@
-import type { RunOutcome, RunSummary } from '../shared/contract.ts';
+import type { RunOutcome, RunSummary, VehicleModelId } from '../shared/contract.ts';
+import { RIDE_CATALOG } from '../shared/ride-catalog.ts';
+import { isRide, nounOf } from '../shared/vehicle-catalog.ts';
 import { group } from './format.ts';
 
 export type GradeTone = 'honour' | 'good' | 'fair' | 'bad';
@@ -35,7 +37,15 @@ const WRECK_VERDICTS: readonly { below: number; verdict: string }[] = [
 ];
 
 /** `total` is the figure shown to the player, so the grade never contradicts it. */
-export function gradeRun(outcome: RunOutcome, total: number, courseFraction: number, noun = 'car'): Grade {
+/** What crashed, and who was on it. */
+export interface Party {
+  noun: string;
+  rider?: string;
+}
+
+export const partyOf = (modelId: VehicleModelId): Party => ({ noun: nounOf(modelId), ...(isRide(modelId) ? { rider: RIDE_CATALOG[modelId].riderName } : {}) });
+
+export function gradeRun(outcome: RunOutcome, total: number, courseFraction: number, { noun, rider = 'The rider' }: Party = { noun: 'car' }): Grade {
   switch (outcome) {
     case 'finished': {
       const { stamp, tone, verdict } = FINISH_TIERS.find((tier) => total < tier.below)!;
@@ -67,8 +77,8 @@ export function gradeRun(outcome: RunOutcome, total: number, courseFraction: num
           courseFraction >= 1
             ? `You crossed the line. The ${noun} is still on its way.`
             : total < 5
-              ? `There is hardly a mark on the ${noun}. The rider is a separate form.`
-              : `The ${noun} and the rider are filing separate claims.`,
+              ? `There is hardly a mark on the ${noun}. ${rider} is a separate form.`
+              : `The ${noun} and ${rider} are filing separate claims.`,
       };
     case 'retired':
       return {

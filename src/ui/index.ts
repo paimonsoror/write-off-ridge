@@ -3,6 +3,7 @@ import './stages.css';
 import './comic.css';
 import './garage.css';
 import './board.css';
+import './claim.css';
 import type { CameraMode, GameUi, UiCallbacks } from '../shared/contract.ts';
 import { h } from './dom.ts';
 import { createFlash } from './flash.ts';
@@ -33,7 +34,7 @@ export function createGameUi(container: HTMLElement, callbacks: UiCallbacks): Ga
     current?.remove();
     root.prepend(screen);
     current = screen;
-    if (screen !== garage.root) callbacks.onHeadline(null);
+    if (screen !== garage.root && screen !== postRun.root) callbacks.onHeadline(null);
   };
 
   let camera: CameraMode | null = null;
@@ -44,8 +45,7 @@ export function createGameUi(container: HTMLElement, callbacks: UiCallbacks): Ga
       open(garage.root);
       garage.show(config, stages);
     },
-    // Without a distance the claim keeps the framing it has always had.
-    carArea: () => (current === garage.root ? garage.carArea() : { left: 0, right: 1, top: 0, bottom: 1 }),
+    carArea: () => (current === postRun.root ? postRun : garage).carArea(),
     showHud(zones, trackLengthMeters, stage) {
       flash.clear();
       hud.show(zones, trackLengthMeters, stage);
@@ -54,8 +54,8 @@ export function createGameUi(container: HTMLElement, callbacks: UiCallbacks): Ga
     updateHud: (frame) => hud.update(frame),
     showPostRun(summary) {
       flash.clear();
-      postRun.show(summary);
       open(postRun.root);
+      postRun.show(summary);
     },
     showReplay(label) {
       flash.clear();

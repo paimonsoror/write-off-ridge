@@ -1,7 +1,7 @@
 /**
  * The game with and without its drawn look, on a fixed set of shots.
  *   shot=<a name from SHOTS>   which picture (default chase)
- *   look=0|1|2|3|on     0 = plain render, 1..3 = strengths, on = what the game ships with
+ *   look=plain|on|<style>   plain render, what the game ships with, or a name from STYLES
  *   aa=0                canvas without its own anti-aliasing, as the game should run with the look
  *   ui=1                show the interface too
  *   live=1              keep running instead of freezing on the picture
@@ -13,6 +13,8 @@ import { Game } from '../src/core/game.ts';
 import type { CameraRig } from '../src/core/camera-rig.ts';
 import type { CameraMode, DriverInput, RollingStart, VehicleConfig, VehicleModelId } from '../src/shared/contract.ts';
 import { createLook, STYLES } from '../src/look/index.ts';
+import type { TrackView } from '../src/shared/view-contract.ts';
+import type { LookStyle, StyleName } from '../src/look/index.ts';
 import { stockConfig } from '../src/shared/vehicle-catalog.ts';
 
 const params = new URLSearchParams(location.search);
@@ -25,21 +27,35 @@ interface Inside {
   rig: CameraRig;
   config: VehicleConfig;
   cameraMode: CameraMode;
+  view: { root: THREE.Object3D };
+  readonly trackView: TrackView;
+  travel(id: string | null): Promise<void>;
   resetRun(config: VehicleConfig, start?: RollingStart): void;
   frame(now: number): void;
   useDrivingCamera(mode: CameraMode, state: unknown): void;
+}
+
+/** A camera fixed to the parked vehicle: where it is and what it looks at, in the vehicle's own metres. */
+interface Portrait {
+  from: [number, number, number];
+  look: [number, number, number];
+  fov: number;
 }
 
 interface Shot {
   car: VehicleModelId;
   tune?: Partial<VehicleConfig>;
   start?: RollingStart;
-  camera: CameraMode | 'tracking' | { radius: number; height: number; angle: number };
+  camera: CameraMode | 'tracking' | { radius: number; height: number; angle: number } | Portrait;
+  /** A survival stage to go to first. */
+  course?: string;
   /** Seconds simulated before the picture. */
   seconds: number;
   wander?: number;
   /** Fixed controls instead of the test driver. */
   input?: DriverInput;
+  /** Keep going until the car has been off the ground this long. */
+  untilAirborne?: number;
   /** Keep going until the car is a write-off, then for `seconds` more. */
   untilWrecked?: boolean;
 }
@@ -59,6 +75,21 @@ const SHOTS: Record<string, Shot> = {
   cabinHalo: { car: 'hyper_halo', start: { distanceMeters: 330, lateral: 0, speedKmh: 150 }, camera: 'cockpit', seconds: 0.6 },
   cabinWrecked: { car: 'baja_hauler', tune: { ...RECKLESS, chassisDurability: 0.5 }, start: { distanceMeters: 905, lateral: 0, speedKmh: 150 }, camera: 'cockpit', seconds: 2.5, untilWrecked: true, input: { ...FLAT_OUT, steer: -0.5 } },
   burning: { car: '86_coupe', tune: { ...RECKLESS, chassisDurability: 0.5 }, start: { distanceMeters: 905, lateral: 0, speedKmh: 165 }, camera: 'chase', seconds: 6, untilWrecked: true, input: { ...FLAT_OUT, steer: 0.4 } },
+  crash1: { car: '86_coupe', tune: { ...RECKLESS, chassisDurability: 0.5 }, start: { distanceMeters: 905, lateral: 0, speedKmh: 165 }, camera: 'tracking', seconds: 1.6, untilWrecked: true, input: { ...FLAT_OUT, steer: 0.4 } },
+  crash2: { car: 'muscle_gt', tune: { ...RECKLESS, chassisDurability: 0.5 }, start: { distanceMeters: 1590, lateral: 0, speedKmh: 170 }, camera: 'chase', seconds: 0.9, untilWrecked: true, input: { ...FLAT_OUT, steer: 0.12 } },
+  crash3: { car: 'v12_wedge', tune: { ...RECKLESS, chassisDurability: 0.5 }, start: { distanceMeters: 905, lateral: 0, speedKmh: 175 }, camera: 'tracking', seconds: 1.3, untilWrecked: true, input: { ...FLAT_OUT, steer: -0.5 } },
+  speed: { car: 'muscle_gt', start: { distanceMeters: 1700, lateral: 1.5, speedKmh: 190 }, camera: 'chase', seconds: 0.8 },
+  bends: { car: 'v12_wedge', start: { distanceMeters: 470, lateral: 0, speedKmh: 170 }, camera: 'chase', seconds: 0.8 },
+  snow: { car: 'muscle_gt', course: 'cold_shoulder', start: { distanceMeters: 250, lateral: 0, speedKmh: 120 }, camera: 'chase', seconds: 1.2 },
+  avalanche: { car: 'muscle_gt', course: 'cold_shoulder', start: { distanceMeters: 860, lateral: 0, speedKmh: 130 }, camera: 'chase', seconds: 2.6 },
+  bus: { car: 'school_bus', start: { distanceMeters: 860, lateral: 0, speedKmh: 105 }, camera: 'chase', seconds: 1.0 },
+  bike: { car: 'sport_bike', start: { distanceMeters: 860, lateral: 0, speedKmh: 130 }, camera: 'chase', seconds: 1.0 },
+  bikeSide: { car: 'moped', start: { distanceMeters: 860, lateral: 0, speedKmh: 80 }, camera: 'tracking', seconds: 1.0 },
+  rider: { car: 'moped', camera: { from: [1.15, 1.05, -1.9], look: [0, 0.78, 0.05], fov: 36 }, seconds: 1.5 },
+  riderBike: { car: 'sport_bike', camera: { from: [-1.3, 0.75, -2.1], look: [0, 0.62, -0.05], fov: 34 }, seconds: 1.5 },
+  riderQuad: { car: 'quad', camera: { from: [0.95, 1.12, -1.75], look: [0, 0.98, 0.1], fov: 34 }, seconds: 1.5 },
+  riderTrike: { car: 'tricycle', camera: { from: [1.25, 1.0, -2.1], look: [0, 0.72, 0], fov: 36 }, seconds: 1.5 },
+  survival: { car: 'muscle_gt', course: 'forty_cars', start: { distanceMeters: 0, lateral: 0, speedKmh: 0 }, camera: 'chase', seconds: 0, untilAirborne: 0.9, input: FLAT_OUT },
   vista: { car: 'micro_van', start: { distanceMeters: 330, lateral: 0, speedKmh: 90 }, camera: 'far', seconds: 1 },
 };
 
@@ -92,14 +123,16 @@ renderer.setAnimationLoop(null);
 const look = createLook(renderer);
 const threeRender = renderer.render.bind(renderer);
 /** Wraps every pass while the GPU is being timed. */
-let onPass = (draw: () => void): void => draw();
-const plainRender = (scene: THREE.Object3D, camera: THREE.Camera): void => onPass(() => threeRender(scene, camera));
-const LOOKS = [null, STYLES.light, STYLES.inked, STYLES.pulp] as const;
+let onPass = (draw: () => void, _name: string): void => draw();
+const plainRender = (scene: THREE.Object3D, camera: THREE.Camera): void => onPass(() => threeRender(scene, camera), scene === inside.scene ? 'scene' : ((scene.children[0] as THREE.Mesh | undefined)?.material as THREE.Material | undefined)?.name ?? '?');
 let isPlain = false;
 let isInside = false;
-/** 0 = no ink pass and no adopted materials: only before the first inked frame. */
+/** Plain means no pass and no adopted materials: only before the first styled frame. */
+/** `film:edges=2,contact=0` leaves out parts of the film look, to see what each costs. */
 function setLook(value: string): void {
-  const style = value === 'on' ? STYLES.inked : LOOKS[Number(value)];
+  const [name = '', extras] = value.split(':');
+  let style: LookStyle | null = name === 'plain' ? null : (STYLES[name as StyleName] ?? STYLES.inked);
+  if (style && 'film' in style && extras) style = { ...style, spare: Object.fromEntries(extras.split(',').map((e) => e.split('=')).map(([k, v]) => [k, k === 'edges' ? Number(v) : v !== '0'])) };
   isPlain = !style;
   if (style) look.setStyle(style);
 }
@@ -116,7 +149,7 @@ const run = (seconds: number): void => {
   for (let i = 0; i < Math.round(seconds * 60); i++) inside.frame((now += 1000 / 60));
 };
 
-function stage(name: string): string {
+async function stage(name: string): Promise<string> {
   const shot = SHOTS[name];
   if (!shot) throw new Error(`No shot called ${name}`);
   seedRandom();
@@ -124,17 +157,39 @@ function stage(name: string): string {
   const config = { ...stockConfig(shot.car), ...shot.tune };
   inside.config = config;
   inside.rig.drivingLift = 0;
+  delete (inside.rig as Partial<CameraRig>).update;
   if (typeof shot.camera === 'object') {
     game.enterGarage();
-    inside.rig.startOrbit({ ...shot.camera, spin: 0 });
+    look.setSun(inside.trackView.toSun);
+    const { camera } = shot;
+    if ('radius' in camera) inside.rig.startOrbit({ ...camera, spin: 0 });
+    else {
+      const eye = inside.rig.camera;
+      inside.rig.update = () => {
+        const { root } = inside.view;
+        root.updateMatrixWorld();
+        eye.clearViewOffset();
+        eye.near = 0.1;
+        eye.fov = camera.fov;
+        eye.updateProjectionMatrix();
+        eye.position.set(...camera.from).applyMatrix4(root.matrixWorld);
+        eye.up.set(0, 1, 0);
+        eye.lookAt(eye.position.clone().set(...camera.look).applyMatrix4(root.matrixWorld));
+        eye.updateMatrixWorld();
+      };
+    }
     run(shot.seconds);
   } else {
+    if (shot.course) await inside.travel(shot.course);
+    else await inside.travel(null);
+    look.setSun(inside.trackView.toSun);
     inside.resetRun(config, shot.start);
     inside.phase = 'racing';
     const pilot = createAutopilot(game.track, { cruiseKmh: shot.start!.speedKmh, rampKmh: shot.start!.speedKmh, wander: shot.wander ?? 0, clearance: 0.3 });
     game.driver = () => shot.input ?? pilot.drive(game.physics.vehicle);
     if (shot.camera === 'tracking') inside.rig.startDriving('tracking', game.physics.vehicle);
     else inside.useDrivingCamera(shot.camera, game.physics.vehicle);
+    for (let i = 0; shot.untilAirborne && i < 1500 && !(game.physics.vehicle.airTimeSeconds > shot.untilAirborne); i++) run(1 / 60);
     for (let i = 0; shot.untilWrecked && i < 1200 && !game.physics.damage.isWrecked; i++) run(1 / 60);
     run(shot.seconds);
   }
@@ -143,21 +198,26 @@ function stage(name: string): string {
 }
 
 /** Median GPU milliseconds for the picture on screen, whole frame and per pass, from timer queries. */
-async function time(frames = 40): Promise<{ gpuMs: number; passes: number[] }> {
+async function time(frames = 40): Promise<{ gpuMs: number; passes: Record<string, number> }> {
   const gl = renderer.getContext() as WebGL2RenderingContext;
   const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2') as { TIME_ELAPSED_EXT: number } | null;
   if (!ext) throw new Error('No GPU timer here');
   const median = (values: number[]): number => values.toSorted((a, b) => a - b)[values.length >> 1] ?? NaN;
   const samples: number[][] = [];
+  let names: string[] = [];
   for (let i = 0; i < frames; i++) {
     const queries: WebGLQuery[] = [];
-    onPass = (draw) => {
+    names = [];
+    onPass = (draw, name) => {
+      names.push(name);
       const query = gl.createQuery();
       queries.push(query);
       gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
       draw();
       gl.endQuery(ext.TIME_ELAPSED_EXT);
     };
+    // The film look softens the background behind anything parked. A car being timed at speed is not.
+    if (inside.phase !== 'garage') inside.view.root.position.x += i % 2 ? 0.02 : -0.02;
     redraw();
     onPass = (draw) => draw();
     gl.flush();
@@ -168,13 +228,16 @@ async function time(frames = 40): Promise<{ gpuMs: number; passes: number[] }> {
   }
   return {
     gpuMs: median(samples.map((s) => s.reduce((a, b) => a + b, 0))),
-    passes: samples[0]!.map((_, i) => median(samples.map((s) => s[i]!))),
+    passes: names.reduce<Record<string, number>>((sum, name, i) => {
+      sum[name] = +((sum[name] ?? 0) + median(samples.map((s) => s[i]!).filter((v) => v !== undefined))).toFixed(2);
+      return sum;
+    }, {}),
   };
 }
 
 const redraw = (): void => renderer.render(inside.scene, inside.rig.camera);
 const bench = { game, look, stage, run, time, redraw, setLook, shots: Object.keys(SHOTS) };
 Object.assign(window, { __look: bench });
-const label = stage(params.get('shot') ?? 'chase');
+const label = await stage(params.get('shot') ?? 'chase');
 if (params.get('live') === '1') renderer.setAnimationLoop((t) => inside.frame(t));
 Object.assign(window, { __ready: label });

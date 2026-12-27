@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { changeInto } from './wardrobe.ts';
 import { backdropFragment, particleFragment, seaFragment, skyFragment } from './ink-backdrop.ts';
 
 /** Uniforms every inked material shares. */
@@ -6,8 +7,8 @@ export interface InkUniforms {
   uInkMap: { value: THREE.Texture };
   /** cel, shade, hatch, scuffs */
   uInkTone: { value: THREE.Vector4 };
-  /** x: printed dots, y: height of the picture in pixels */
-  uInkPrint: { value: THREE.Vector2 };
+  /** x: printed dots, y: height of the picture in pixels, z: calm */
+  uInkPrint: { value: THREE.Vector3 };
 }
 
 /** How far backdrop pictures sit in front of the sky, in depth-buffer terms: enough to find their edge. */
@@ -23,7 +24,7 @@ const FRAGMENT_PARS = /* glsl */ `
 varying vec2 vInk;
 uniform sampler2D uInkMap;
 uniform vec4 uInkTone;
-uniform vec2 uInkPrint;
+uniform vec3 uInkPrint;
 const vec3 INK_LUMA = vec3(0.2126, 0.7152, 0.0722);
 /** Brush ink; and the adjuster's blue ballpoint, as a filter, so that it can only ever darken. */
 const vec3 INK = vec3(0.004, 0.017, 0.014);
@@ -140,6 +141,7 @@ vec3 inkFinish(vec3 c) {
   float w = clamp(fwidth(stroke) * 0.8, 0.05, 0.5);
   float near = 1.0 - smoothstep(45.0, 130.0, metres);
   float pen = smoothstep(cut - w, cut + w, stroke) * uInkTone.z * smoothstep(0.02, 0.2, dark) * near * (1.0 - inkShine) * INK_HATCH;
+  if (uInkPrint.z > 0.0) pen *= mix(1.0, smoothstep(0.82, 1.0, dark) * 0.75, uInkPrint.z);
   c = mix(c, c * PEN, pen);
   if (uInkPrint.x > 0.0) {
     vec2 g = mat2(0.7071, -0.7071, 0.7071, 0.7071) * gl_FragCoord.xy * (170.0 / uInkPrint.y);
@@ -268,11 +270,8 @@ function inkCustom(material: THREE.ShaderMaterial, uniforms: InkUniforms): void 
   else if (!material.transparent) rewrite(material, uniforms, material.fragmentShader.replace(/}\s*$/, '  gl_FragColor.a = 0.0;\n}'));
 }
 
-const adopted = new WeakSet<THREE.Material>();
-
 function ink(material: THREE.Material, mesh: THREE.Object3D, uniforms: InkUniforms): void {
-  if (adopted.has(material)) return;
-  adopted.add(material);
+  if (!changeInto(material, 'ink')) return;
   if (material instanceof THREE.ShaderMaterial) inkCustom(material, uniforms);
   else if (material instanceof THREE.MeshLambertMaterial || material instanceof THREE.MeshStandardMaterial) {
     const isCar = material instanceof THREE.MeshStandardMaterial;

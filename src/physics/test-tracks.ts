@@ -1,4 +1,4 @@
-import type { ColliderSpec, DynamicPropSpec, Quat, SurfaceKind, TrackLayout, Vec3 } from '../shared/contract.ts';
+import type { ColliderSpec, DynamicPropSpec, Quat, RoadConditions, SurfaceKind, TrackLayout, Vec3 } from '../shared/contract.ts';
 
 /** Small synthetic courses for the physics tests: a straight road down -Z at a constant grade. */
 
@@ -14,6 +14,7 @@ export interface TestTrackOptions {
   /** Stretches without road, in metres of distance. */
   gaps?: readonly (readonly [number, number])[];
   objects?: readonly TrackObject[];
+  conditions?: RoadConditions;
 }
 
 export interface TrackObject {
@@ -81,6 +82,7 @@ export function testTrack(options: TestTrackOptions = {}): TrackLayout {
     height: p.y * cos - p.z * sin,
   });
   return {
+    conditions: options.conditions,
     lengthMeters: length,
     roadWidth: width,
     spawn: { position: { x: 0, y: 0, z: 0 }, rotation },

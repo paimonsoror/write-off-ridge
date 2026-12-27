@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { createRenderer } from '../src/core/renderer.ts';
+import { createLook } from '../src/look/index.ts';
 import type { ColliderSpec } from '../src/shared/contract.ts';
-import { createTrackLayout, createTrackView } from '../src/track/index.ts';
+import { COURSES, createTrackLayout, createTrackView } from '../src/track/index.ts';
+import { LOOKS } from './track-looks.ts';
 
 /**
  * Track viewer. URL parameters:
@@ -9,6 +11,7 @@ import { createTrackLayout, createTrackView } from '../src/track/index.ts';
  *   x      lateral offset of the camera, + = right
  *   back   metres behind d (6), h: camera height above the road (2.5), pitch/yaw in degrees
  *   fov    vertical field of view (62)
+ *   course id of the course (coast), or the name of a look being tried out (dev/track-looks.ts)
  *   seed   course seed
  *   over   overview: camera this many metres up and behind, looking down the course
  *   side   overview from the valley side, this many metres out
@@ -16,6 +19,8 @@ import { createTrackLayout, createTrackView } from '../src/track/index.ts';
  *   car    1 = show a car-sized box for scale
  *   drive  km/h: fly the camera along the course and report frame times
  *   hud    0 = hide the read-out
+ *   look   0 = plain render, without the ink
+ *   still  1 = draw only when `window.__track.show({ d, x, ... })` is called, with the clock stopped
  * Arrow keys / WASD move, drag looks around, C toggles colliders.
  */
 const params = new URLSearchParams(location.search);
@@ -27,8 +32,12 @@ if (!container || !info) throw new Error('missing page elements');
 if (params.get('hud') === '0') info.style.display = 'none';
 
 const renderer = createRenderer(container);
+const look = params.get('look') === '0' ? null : createLook(renderer);
 const buildStart = performance.now();
-const layout = createTrackLayout(num('seed', 1));
+const wanted = params.get('course') ?? 'coast';
+const spec = [...COURSES, ...LOOKS].find((course) => course.id === wanted);
+if (!spec) throw new Error(`no course called ${wanted}`);
+const layout = createTrackLayout(num('seed', 1), spec);
 const layoutMs = performance.now() - buildStart;
 const view = createTrackView(layout, renderer);
 const viewMs = performance.now() - buildStart - layoutMs;
@@ -44,9 +53,9 @@ let lateral = num('x', 0);
 let height = num('h', 2.5);
 let yaw = num('yaw', 0);
 let pitch = num('pitch', -4);
-const back = num('back', 6);
-const over = num('over', 0);
-const side = num('side', 0);
+let back = num('back', 6);
+let over = num('over', 0);
+let side = num('side', 0);
 const drive = num('drive', 0);
 
 const car = new THREE.Mesh(new THREE.BoxGeometry(1.96, 1.1, 4.4), new THREE.MeshStandardMaterial({ color: 0x1f8fff, metalness: 0.4, roughness: 0.35 }));
@@ -131,7 +140,47 @@ addEventListener('resize', () => {
   camera.aspect = container.clientWidth / container.clientHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(container.clientWidth, container.clientHeight);
+  look?.resize(container.clientWidth, container.clientHeight, renderer.getPixelRatio());
 });
+
+function draw(): void {
+  if (look) look.render(scene, camera);
+  else renderer.render(scene, camera);
+}
+
+/** One picture from a fixed spot, for scripts. */
+function show(spot: Partial<Record<'d' | 'x' | 'h' | 'yaw' | 'pitch' | 'back' | 'over' | 'side' | 'fov' | 'seconds' | 'speed', number>>): { calls: number; triangles: number } {
+  distance = spot.d ?? 0;
+  lateral = spot.x ?? 0;
+  height = spot.h ?? 2.5;
+  yaw = spot.yaw ?? 0;
+  pitch = spot.pitch ?? -4;
+  back = spot.back ?? 6;
+  over = spot.over ?? 0;
+  side = spot.side ?? 0;
+  camera.fov = spot.fov ?? 62;
+  camera.updateProjectionMatrix();
+  // Run up to the spot, so that rain is streaked and whatever is set off by speed has gone off.
+  const frames = Math.round((spot.seconds ?? 0) * 60);
+  const step = (spot.speed ?? 0) / 60;
+  distance -= step * frames;
+  for (let i = 0; i < frames; i++) {
+    distance += step;
+    view.update(1 / 60, layout.frameAt(distance).position, distance);
+    if (i < frames - 2) continue;
+    placeCamera();
+    draw();
+  }
+  view.update(0, layout.frameAt(distance).position, distance);
+  placeCamera();
+  renderer.info.reset();
+  const { autoReset } = renderer.info;
+  renderer.info.autoReset = false;
+  draw();
+  renderer.info.autoReset = autoReset;
+  const { calls, triangles } = renderer.info.render;
+  return { calls, triangles };
+}
 
 let last = performance.now();
 let frames = 0;
@@ -141,7 +190,7 @@ function frame(now: number): void {
   last = now;
   if (drive > 0) {
     distance += (drive / 3.6) * dt;
-    if (distance > 3380) distance = 0;
+    if (distance > layout.lengthMeters + 180) distance = 0;
   }
   const speed = keys.has('shift') ? 160 : 45;
   if (keys.has('w') || keys.has('arrowup')) distance += speed * dt;
@@ -157,7 +206,7 @@ function frame(now: number): void {
     car.quaternion.setFromRotationMatrix(basis.lookAt(new THREE.Vector3(), new THREE.Vector3(f.tangent.x, f.tangent.y, f.tangent.z), new THREE.Vector3(f.up.x, f.up.y, f.up.z)));
   }
   view.update(dt, f.position, distance);
-  renderer.render(scene, camera);
+  draw();
   frames++;
   times.push(dt * 1000);
   if (times.length > 240) times.shift();
@@ -175,5 +224,6 @@ function frame(now: number): void {
   }
   requestAnimationFrame(frame);
 }
-Object.assign(window, { __track: { layout, view, scene, camera, renderer } });
-requestAnimationFrame(frame);
+Object.assign(window, { __track: { layout, view, scene, camera, renderer, look, show, layoutMs, viewMs } });
+if (params.get('still') === '1') Object.assign(window, { __ready: show({}) });
+else requestAnimationFrame(frame);

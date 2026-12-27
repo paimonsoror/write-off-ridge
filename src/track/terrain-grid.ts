@@ -1,7 +1,8 @@
-import type { SurfaceKind } from '../shared/contract.ts';
+import type { SurfaceKind, Vec3 } from '../shared/contract.ts';
 import type { Centerline } from './centerline.ts';
-import { LENGTH_M, RAIL_LATERAL, ROAD_HALF, RUN_OUT_M } from './course-plan.ts';
+import { RAIL_LATERAL, ROAD_HALF, RUN_OUT_M } from './course-plan.ts';
 import type { CoursePlan } from './course-plan.ts';
+import type { LandSpec } from './course-spec.ts';
 import { clamp, hash2, lerp, noise1, smoothstep } from './rng.ts';
 
 /**
@@ -12,9 +13,9 @@ import { clamp, hash2, lerp, noise1, smoothstep } from './rng.ts';
  */
 
 export const TERRAIN_START = -62;
-export const TERRAIN_END = LENGTH_M + RUN_OUT_M + 44;
-/** Where the asphalt stops and the closing barrier stands. */
-export const ROAD_END = LENGTH_M + RUN_OUT_M + 6;
+/** Ground past the finish line, and how much of it is asphalt; the closing barrier stands where that stops. */
+const GROUND_AFTER_FINISH = RUN_OUT_M + 44;
+const ROAD_AFTER_FINISH = RUN_OUT_M + 6;
 
 export const CLIFF_LAYERS = 8;
 /** Column indices, left (mountain) to right (valley). Cliff columns 0..2*LAYERS-1 come first, top to bottom. */
@@ -72,12 +73,18 @@ export class TerrainGrid {
   readonly rows: readonly Row[];
   /** xyz per vertex, row-major. */
   readonly positions: Float64Array;
+  readonly endS: number;
+  readonly roadEndS: number;
   private readonly line: Centerline;
   private readonly plan: CoursePlan;
+  private readonly land: LandSpec;
 
-  constructor(line: Centerline, plan: CoursePlan) {
+  constructor(line: Centerline, plan: CoursePlan, land: LandSpec) {
     this.line = line;
     this.plan = plan;
+    this.land = land;
+    this.endS = plan.lengthM + GROUND_AFTER_FINISH;
+    this.roadEndS = plan.lengthM + ROAD_AFTER_FINISH;
     this.rows = buildRows(plan);
     this.positions = new Float64Array(this.rows.length * COLUMN_COUNT * 3);
     this.rows.forEach((row, i) => this.fillRow(row, i));
@@ -118,12 +125,27 @@ export class TerrainGrid {
     return -(ROAD_HALF + 2.3 + 0.7 * noise1(s / 21, this.plan.seed + 21));
   }
 
+  /** Middle of the first cliff ledge more than `above` metres over the road. */
+  ledge(s: number, above: number): Vec3 {
+    let row = 1;
+    while (row < this.rows.length - 2 && this.rows[row]!.s < s) row++;
+    const road = this.line.surfaceY(this.rows[row]!.s);
+    // Odd columns are the back of a ledge, the next even one its brink; the top one has no back.
+    for (let column = COL_CLIFF_BASE - 2; column > 0; column -= 2) {
+      const back = this.vertex(row, column) * 3;
+      if (this.positions[back + 1]! - road < above && column > 1) continue;
+      const mix = (k: number): number => (this.positions[back + k]! + this.positions[back + k + 3]!) / 2;
+      return { x: mix(0), y: mix(1), z: mix(2) };
+    }
+    throw new Error('No cliff here');
+  }
+
   private fillRow(row: Row, i: number): void {
     const { s } = row;
     const seed = this.plan.seed;
     const f = this.line.frame(s);
     // Past the finish area the ground rolls over and falls away toward the sea.
-    const falloff = Math.max(0, s - (TERRAIN_END - 14));
+    const falloff = Math.max(0, s - (this.endS - 14));
     const groundDrop = falloff * falloff * 0.09;
     const set = (column: number, lateral: number, height: number): void => {
       const o = (i * COLUMN_COUNT + column) * 3;
@@ -133,7 +155,7 @@ export class TerrainGrid {
     };
 
     const foot = this.cliffFoot(s);
-    set(COL_CLIFF_BASE, foot, 0.12 - row.sink);
+    set(COL_CLIFF_BASE, foot, this.land.bank - row.sink);
     for (let c = 0; c <= 4; c++) set(COL_ROAD_LEFT + c, -ROAD_HALF + c * 4, -row.sink);
     set(COL_VERGE, VERGE_LATERAL, -0.06 - row.sink);
     set(COL_VERGE_TOP, VERGE_LATERAL, -0.06);
@@ -147,11 +169,11 @@ export class TerrainGrid {
 
     // Cliff: stacked beds, each a steep face with a small ledge above. Big folds vary over tens
     // of metres, facets vary per row.
-    const taper = 1 - 0.94 * smoothstep((s - LENGTH_M - 20) / 170);
-    const scale = taper * (1 + 0.32 * noise1(s / 88, seed + 41) + 0.12 * noise1(s / 27, seed + 42));
+    const taper = 1 - 0.94 * smoothstep((s - this.plan.lengthM - 20) / 170);
+    const scale = taper * this.land.cliffHeight * (1 + 0.32 * noise1(s / 88, seed + 41) + 0.12 * noise1(s / 27, seed + 42));
     const fold = 2.4 * (1 + noise1(s / 44, seed + 43)) + 1.1 * (1 + noise1(s / 15, seed + 44));
     let out = -foot;
-    let height = 0.12;
+    let height = this.land.bank;
     for (let layer = 0; layer < CLIFF_LAYERS; layer++) {
       const bottomColumn = COL_CLIFF_BASE - layer * 2;
       if (layer > 0) {
@@ -200,8 +222,10 @@ function buildRows(plan: CoursePlan): Row[] {
     }
     s = feature.s1;
   }
-  fill(s, ROAD_END, 0, 'road');
-  fill(ROAD_END, TERRAIN_END, 0, 'beyond');
-  rows.push({ s: TERRAIN_END, sink: 0, strip: 'beyond' });
+  const roadEnd = plan.lengthM + ROAD_AFTER_FINISH;
+  const end = plan.lengthM + GROUND_AFTER_FINISH;
+  fill(s, roadEnd, 0, 'road');
+  fill(roadEnd, end, 0, 'beyond');
+  rows.push({ s: end, sink: 0, strip: 'beyond' });
   return rows;
 }

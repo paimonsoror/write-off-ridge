@@ -1,6 +1,6 @@
 import type { StageRecord, StageReport } from '../shared/contract.ts';
 import { group } from './format.ts';
-import type { Comparison, Grade } from './grade.ts';
+import type { Comparison, Grade, Party } from './grade.ts';
 import type { JumpEnding } from './stage-notes.ts';
 
 export function jumpHeadline({ stage, cleared, isCleanSweep }: StageReport, ending: JumpEnding): string {
@@ -10,8 +10,7 @@ export function jumpHeadline({ stage, cleared, isCleanSweep }: StageReport, endi
 }
 
 /** What was jumping, and whether it still had somebody on it at the end. */
-export interface Jumper {
-  noun: string;
+export interface Jumper extends Party {
   isThrown: boolean;
 }
 
@@ -21,7 +20,7 @@ export function gradeJump(
   ending: JumpEnding,
   total: number,
   isWrecked: boolean,
-  { noun, isThrown }: Jumper = { noun: 'car', isThrown: false },
+  { noun, rider = 'the rider', isThrown }: Jumper = { noun: 'car', isThrown: false },
 ): Grade {
   const left = stage.count - cleared;
   const missed = left === 1 ? `One ${stage.unit.one} short` : `${left} ${stage.unit.many} short`;
@@ -38,13 +37,13 @@ export function gradeJump(
       return {
         stamp: 'Cleared, not kept',
         tone: 'good',
-        verdict: `Every one of them safe. ${isThrown ? `The rider went on without the ${noun}.` : `The ${noun} ${isWrecked ? 'is not' : 'will need turning over'}.`}`,
+        verdict: `Every one of them safe. ${isThrown ? `${rider} went on without the ${noun}.` : `The ${noun} ${isWrecked ? 'is not' : 'will need turning over'}.`}`,
       };
     case 'gone':
       return { stamp: 'Beyond recovery', tone: 'bad', verdict: left === 0 ? 'Over all of them, and then some.' : `${missed}, and nowhere to be found.` };
     default:
       if (hasSurvived) return { stamp: 'At fault', tone: 'fair', verdict: `${missed}, but it drove away.` };
-      if (isThrown && !isWrecked) return { stamp: 'Personal injury', tone: 'bad', verdict: `${missed}, and the rider went on without the ${noun}.` };
+      if (isThrown && !isWrecked) return { stamp: 'Personal injury', tone: 'bad', verdict: `${missed}, and ${rider} went on without the ${noun}.` };
       return isWrecked
         ? { stamp: 'Write-off', tone: 'bad', verdict: `${missed}, and that was the end of it.` }
         : { stamp: 'Tow required', tone: 'fair', verdict: `${missed}, and stuck there.` };

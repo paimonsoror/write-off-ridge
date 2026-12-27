@@ -26,7 +26,7 @@ import type { VehicleView } from '../src/shared/view-contract.ts';
 import type { TrackView } from '../src/shared/view-contract.ts';
 import type { TrackLayout } from '../src/shared/contract.ts';
 import { createStageLayout, createStageView } from '../src/stages/index.ts';
-import { createTrackLayout, createTrackView } from '../src/track/index.ts';
+import { courseById, COURSES, createTrackLayout, createTrackView } from '../src/track/index.ts';
 import { SUN_DIRECTION } from '../src/track/sky.ts';
 import { createVehicleView } from '../src/vehicles/index.ts';
 import { createRideView } from '../src/vehicles/rides/index.ts';
@@ -98,8 +98,6 @@ export interface Fit {
   stress?: readonly string[];
   /** Look at this point (metres right, up and forward of the ground under it), so many metres from top to bottom. */
   close?: { to: Triple; metres: number };
-  /** Only the lines, on white: a drawing for a form. */
-  isBlank?: boolean;
 }
 
 export interface ShotPlan {
@@ -122,6 +120,8 @@ export interface ShotPlan {
   sky?: { color: number; near: number; far: number };
   /** Metres of ground around the first car that get shadows. */
   shadows?: number;
+  /** Seconds since whatever waits on the mountain broke loose. */
+  loose?: number;
 }
 
 export type Layer = 'all' | 'plate' | 'cars';
@@ -157,7 +157,6 @@ const OVERSIZE = 2;
 
 /** Draws nothing, in the picture or in the ink. */
 const NOTHING = new THREE.MeshBasicMaterial({ visible: false });
-const BLANK = new THREE.MeshBasicMaterial({ color: 0xffffff });
 /** What the parts that don't matter are painted with. */
 const PRIMER = new THREE.MeshStandardMaterial({ color: 0xa9c4cf, roughness: 1 });
 
@@ -168,8 +167,13 @@ interface Actor {
   stepTo(t: number): void;
 }
 
+/** A survival stage or a downhill course, by id. The coast if neither. */
+export interface Site {
+  stage?: string;
+  course?: string;
+}
+
 export class Studio {
-  /** The downhill course, or one survival stage. */
   readonly layout: TrackLayout;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly track: TrackView;
@@ -178,10 +182,10 @@ export class Studio {
   private readonly camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.25, 3000);
   private readonly sun: THREE.DirectionalLight;
   private readonly look: Look;
-  private readonly usualSun = SUN_DIRECTION.clone();
+  private readonly usualSun: THREE.Vector3;
 
-  constructor(container: HTMLElement, stageId?: string) {
-    this.isLevel = stageId !== undefined;
+  constructor(container: HTMLElement, place: Site = {}) {
+    this.isLevel = place.stage !== undefined;
     this.renderer = new THREE.WebGLRenderer({ antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NeutralToneMapping;
@@ -190,14 +194,16 @@ export class Studio {
     this.renderer.setPixelRatio(1);
     this.renderer.setClearColor(0, 0);
     container.append(this.renderer.domElement);
-    if (stageId === undefined) {
-      this.layout = createTrackLayout(1);
-      this.track = createTrackView(this.layout, this.renderer);
+    if (place.stage === undefined) {
+      const layout = createTrackLayout(1, courseById(place.course ?? COURSES[0]!.id));
+      this.layout = layout;
+      this.track = createTrackView(layout, this.renderer);
     } else {
-      const stage = createStageLayout(stageId);
+      const stage = createStageLayout(place.stage);
       this.layout = stage;
       this.track = createStageView(stage, this.renderer);
     }
+    this.usualSun = new THREE.Vector3().copy(this.track.toSun ?? SUN_DIRECTION);
     this.scene.add(this.track.root);
     this.scene.environment = this.track.environment;
     const { fog } = this.track;
@@ -383,6 +389,8 @@ export class Studio {
 
     const focus = frame.at([first.at[0], 0, first.at[2]]);
     track.update(0.6, focus, shot.anchor);
+    const { moments } = track;
+    if (shot.loose !== undefined) moments?.seek(shot.loose, moments.history().map(() => 0));
     // The game spreads its shadow map over 140 m of road; a picture only needs the set.
     const reach = shot.shadows ?? 30;
     Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach + 14, bottom: -reach, near: 1, far: 400 });
@@ -476,7 +484,7 @@ export class Studio {
   }
 
   /** Hides everything but the named pieces, and finds where to stand to see the rest whole. */
-  private fit(view: View, { only, stress, close, isBlank }: Fit, frame: { at(p: Triple): THREE.Vector3 }, direction: THREE.Vector3, fov: number, aspect: number): { from: THREE.Vector3; to: THREE.Vector3 } {
+  private fit(view: View, { only, stress, close }: Fit, frame: { at(p: Triple): THREE.Vector3 }, direction: THREE.Vector3, fov: number, aspect: number): { from: THREE.Vector3; to: THREE.Vector3 } {
     const box = new THREE.Box3();
     view.effects.visible = false;
     view.root.updateMatrixWorld(true);
@@ -487,8 +495,7 @@ export class Studio {
         o.material = NOTHING;
         return;
       }
-      if (isBlank) o.material = BLANK;
-      else if (stress && !stress.includes(o.name)) o.material = (o.material as THREE.Material).transparent ? NOTHING : PRIMER;
+      if (stress && !stress.includes(o.name)) o.material = (o.material as THREE.Material).transparent ? NOTHING : PRIMER;
       if (o instanceof THREE.InstancedMesh) {
         // One wheel is enough of a picture.
         if (only) o.count = 1;

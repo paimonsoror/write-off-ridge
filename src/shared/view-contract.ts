@@ -58,8 +58,19 @@ export interface TrackView {
   readonly environment: Texture;
   /** Horizon colour and range for `scene.fog`. */
   readonly fog: { color: number; near: number; far: number };
-  /** Move the shadow frustum and sky with the car, cull far chunks, animate scenery. */
-  update(dtSeconds: number, focus: Vec3, distanceMeters: number): void;
+  /** Unit vector toward this course's sun. */
+  readonly toSun?: Vec3;
+  /** Move the shadow frustum and sky with the car, cull far chunks, animate scenery. `vehicle` leaves tracks in snow. */
+  update(dtSeconds: number, focus: Vec3, distanceMeters: number, vehicle?: VehicleState): void;
+  /** Set by the game. Called as lightning strikes, with how far off it is. */
+  onLightning?: (distanceMeters: number) => void;
+  /** Weather that moves, for replays and photographs. Absent on courses without any. */
+  readonly moments?: {
+    /** When each thing broke loose, in seconds of `update` since the last `resetProps`; Infinity if it never did. */
+    history(): readonly number[];
+    /** Show everything as it was after this many seconds. Holds until the next `update` or `seek`. */
+    seek(seconds: number, history: readonly number[]): void;
+  };
   syncProps(moved: readonly PropState[]): void;
   resetProps(): void;
   dispose(): void;

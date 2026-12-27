@@ -12,7 +12,8 @@ import type { Piece } from './machine-rig.ts';
 import { machineFor } from './machines/index.ts';
 import type { Machine } from './machines/machine.ts';
 import { RideEffects } from './ride-effects.ts';
-import { clothMaterials, machineMaterials } from './ride-materials.ts';
+import { machineMaterials } from './ride-materials.ts';
+import { clothMaterials } from './rider/cloth.ts';
 import { RiderDriver } from './rider/driver.ts';
 import type { RideFrame } from './rider/driver.ts';
 import { riderFor } from './rider/riders.ts';
@@ -92,6 +93,9 @@ export class MachineView implements RideView {
   private readonly frame: RideFrame;
 
   private isInside = false;
+  /** On show: nothing calls `update`, so the rider keeps time by the pictures taken of them. */
+  private isParked = true;
+  private lastSeen = 0;
   private time = 0;
   private pedalling = 0;
   private total = 0;
@@ -130,6 +134,13 @@ export class MachineView implements RideView {
 
     this.rider = skinnedMesh(skinGeometry(model.skin, false), this.cloth.body, this.riderPalette, model.skin.data.shadowCount);
     this.rider.name = 'ride-rider';
+    this.rider.onBeforeRender = (_renderer, _scene, camera) => {
+      this.driver.watch(camera.matrixWorld);
+      if (!this.isParked) return;
+      const now = performance.now();
+      this.driver.idle(Math.min(0.05, (now - this.lastSeen) / 1000), this.root, this.rig.bone);
+      this.lastSeen = now;
+    };
 
     this.rig = new MachineRig(machine, this.palette);
     this.driver = new RiderDriver(machine, model, this.riderPalette);
@@ -261,6 +272,8 @@ export class MachineView implements RideView {
     for (const p of this.rig.pieces) p.settle();
     this.rig.rest(spec.stock.rideHeight - config.rideHeight);
     this.driver.settle(this.root, this.rig.bone);
+    this.isParked = true;
+    this.lastSeen = performance.now();
     this.readDials(1, 0, 0, 0);
     this.setLamps(0, false);
     this.body.flush();
@@ -291,6 +304,7 @@ export class MachineView implements RideView {
     const dt = Math.min(0.05, Math.max(0, dtSeconds));
     const { rig, fx, frame, paint, machine } = this;
     this.time += dt;
+    this.isParked = false;
     this.total = damage.totaledPercent;
     this.isWrecked = damage.isWrecked;
     this.root.position.copy(state.position);

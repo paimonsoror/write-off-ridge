@@ -7,7 +7,7 @@ import { isRide, limitsOf, LINEUP, stockConfig, VEHICLE_ORDER } from '../shared/
 import { BUILDS, matchBuild, withPart } from './builds.ts';
 import { shownTenths, splitBreakdown } from './breakdown.ts';
 import { group, lapTime, metres } from './format.ts';
-import { compareBests, gradeRun } from './grade.ts';
+import { compareBests, gradeRun, partyOf } from './grade.ts';
 import { incidentText, StuntFeed, stuntResult } from './stunts.ts';
 import { pickTip } from './tip.ts';
 import { effectNote, estimateHandling, matchPreset, presetConfig, PRESETS, TUNABLE_KEYS, TUNABLES } from './tuning.ts';
@@ -111,11 +111,13 @@ test('grades follow the displayed figure and cover the whole range', () => {
 });
 
 test('a thrown rider gets a claim that fits the machine', () => {
-  const thrown = gradeRun('thrown', 30, 0.4, 'moped');
+  const moped = partyOf('moped');
+  const thrown = gradeRun('thrown', 30, 0.4, moped);
   assert.equal(thrown.stamp, 'Personal injury');
-  assert.match(thrown.verdict, /moped/);
-  assert.notEqual(gradeRun('thrown', 30, 1, 'moped').verdict, thrown.verdict, 'sliding over the line alone is worth a remark');
-  assert.match(gradeRun('wrecked', 100, 0.9, 'quad').verdict, /quad/);
+  assert.match(thrown.verdict, /moped and Monsieur Cornichon/);
+  assert.match(gradeRun('thrown', 3, 0.4, moped).verdict, /Monsieur Cornichon is a separate form/);
+  assert.notEqual(gradeRun('thrown', 30, 1, moped).verdict, thrown.verdict, 'sliding over the line alone is worth a remark');
+  assert.match(gradeRun('wrecked', 100, 0.9, partyOf('quad')).verdict, /quad/);
   for (const modelId of LINEUP.filter(isRide)) {
     for (const outcome of ['thrown', 'wrecked', 'stranded', 'finished'] as const) {
       for (const zone of ['front', 'roof', 'wheels', 'left'] as const) {

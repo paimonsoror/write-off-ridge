@@ -1,19 +1,18 @@
 import * as THREE from 'three';
 import { clamp, createRng, noise2 } from './rng.ts';
 import type { Rng } from './rng.ts';
+import type { SignSpec } from './course-spec.ts';
+import { INK, NAVY, PAPER, RED, YELLOW } from './sign-colors.ts';
+
+export { INK, NAVY, PAPER, RED, YELLOW } from './sign-colors.ts';
 
 /** Every texture is painted here on canvas; nothing is loaded. */
 
-type Ctx = CanvasRenderingContext2D;
+export type Ctx = CanvasRenderingContext2D;
 
-export const RED = '#e2251f';
-export const YELLOW = '#ffc91a';
-export const INK = '#15181f';
-export const NAVY = '#12284c';
-export const PAPER = '#fcfcfa';
 const DISPLAY_FONT = 'Impact, "Arial Narrow Bold", "Arial Black", "Liberation Sans Narrow", sans-serif';
 
-function canvas(width: number, height: number): { element: HTMLCanvasElement; ctx: Ctx } {
+export function canvas(width: number, height: number): { element: HTMLCanvasElement; ctx: Ctx } {
   const element = document.createElement('canvas');
   element.width = width;
   element.height = height;
@@ -22,7 +21,7 @@ function canvas(width: number, height: number): { element: HTMLCanvasElement; ct
   return { element, ctx };
 }
 
-function toTexture(element: HTMLCanvasElement, anisotropy: number, repeat: 'both' | 'none' | 'x' = 'both'): THREE.CanvasTexture {
+export function toTexture(element: HTMLCanvasElement, anisotropy: number, repeat: 'both' | 'none' | 'x' = 'both'): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(element);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = repeat === 'none' ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
@@ -35,7 +34,7 @@ function toTexture(element: HTMLCanvasElement, anisotropy: number, repeat: 'both
  * Fine speckle plus soft tileable blotches, `amount` and `blotch` in 0..255 steps. Both are
  * painted from small tiles, which is far quicker than touching every pixel of a big sheet.
  */
-function grain(ctx: Ctx, rng: Rng, amount: number, blotch: number, cells: number): void {
+export function grain(ctx: Ctx, rng: Rng, amount: number, blotch: number, cells: number): void {
   const { width, height } = ctx.canvas;
   const speck = canvas(256, 256);
   const speckImage = speck.ctx.createImageData(256, 256);
@@ -85,7 +84,7 @@ function grain(ctx: Ctx, rng: Rng, amount: number, blotch: number, cells: number
 const BRUSH = '#0c1a18';
 
 /** One stroke of a loaded brush: swells in the middle, frays to nothing, never quite straight. */
-function brush(ctx: Ctx, rng: Rng, points: readonly (readonly [number, number])[], width: number, color = BRUSH): void {
+export function brush(ctx: Ctx, rng: Rng, points: readonly (readonly [number, number])[], width: number, color = BRUSH): void {
   const last = points.length - 1;
   const left: [number, number][] = [];
   const right: [number, number][] = [];
@@ -106,7 +105,7 @@ function brush(ctx: Ctx, rng: Rng, points: readonly (readonly [number, number])[
 }
 
 /** A wandering line from one point to another, as brush points. */
-function wander(rng: Rng, x0: number, y0: number, x1: number, y1: number, drift: number, steps = 8): [number, number][] {
+export function wander(rng: Rng, x0: number, y0: number, x1: number, y1: number, drift: number, steps = 8): [number, number][] {
   return Array.from({ length: steps + 1 }, (_, i) => {
     const t = i / steps;
     const loose = i === 0 || i === steps ? 0 : drift;
@@ -115,7 +114,7 @@ function wander(rng: Rng, x0: number, y0: number, x1: number, y1: number, drift:
 }
 
 /** A patch of short parallel strokes, longest in the middle. */
-function hatch(ctx: Ctx, rng: Rng, x: number, y: number, length: number, count: number, pitch: number, angle: number, width: number, color = BRUSH): void {
+export function hatch(ctx: Ctx, rng: Rng, x: number, y: number, length: number, count: number, pitch: number, angle: number, width: number, color = BRUSH): void {
   const [dx, dy] = [Math.cos(angle), Math.sin(angle)];
   for (let i = 0; i < count; i++) {
     const off = (i - (count - 1) / 2) * pitch;
@@ -144,7 +143,7 @@ function inkOutline(ctx: Ctx, rng: Rng, corners: readonly (readonly [number, num
 }
 
 /** Draw something twice, one sheet apart, so it carries over the top and bottom edges. */
-function overEdge(ctx: Ctx, draw: () => void): void {
+export function overEdge(ctx: Ctx, draw: () => void): void {
   for (const y of [-ctx.canvas.height, 0, ctx.canvas.height]) {
     ctx.save();
     ctx.translate(0, y);
@@ -656,7 +655,8 @@ export function decalTexture(anisotropy: number): THREE.CanvasTexture {
 // ------------------------------------------------------------------ signs
 
 export type SignKey =
-  | `gantry-${'start' | 'bumps' | 'launch_ramps' | 'pillar_gauntlet' | 'meat_grinder' | 'finish'}`
+  /** One per zone, start and finish included. */
+  | `gantry-${number}`
   | `billboard-${number}`
   | `distance-${number}`
   | 'warn-bump' | 'warn-ramp' | 'warn-gap' | 'warn-drop' | 'warn-pillar' | 'warn-narrow'
@@ -666,8 +666,7 @@ const SHEET = 2048;
 
 function buildSignRects(): Map<SignKey, readonly [number, number, number, number]> {
   const rects = new Map<SignKey, readonly [number, number, number, number]>();
-  const gantries = ['start', 'bumps', 'launch_ramps', 'pillar_gauntlet', 'meat_grinder', 'finish'] as const;
-  gantries.forEach((id, i) => rects.set(`gantry-${id}`, [(i % 2) * 1024, Math.floor(i / 2) * 176, 1024, 176]));
+  for (let i = 0; i < 6; i++) rects.set(`gantry-${i}`, [(i % 2) * 1024, Math.floor(i / 2) * 176, 1024, 176]);
   for (let i = 0; i < 12; i++) rects.set(`billboard-${i}`, [(i % 4) * 512, 528 + Math.floor(i / 4) * 256, 512, 256]);
   for (let i = 0; i < 16; i++) rects.set(`distance-${(i + 1) * 200}`, [(i % 8) * 256, 1296 + Math.floor(i / 8) * 128, 256, 128]);
   const warnings: SignKey[] = ['warn-bump', 'warn-ramp', 'warn-gap', 'warn-drop', 'warn-pillar', 'warn-narrow', 'chevron-left', 'chevron-right'];
@@ -685,7 +684,8 @@ export function signUv(key: SignKey): readonly [number, number, number, number] 
   return [(x + 1.5) / SHEET, 1 - (y + h - 1.5) / SHEET, (x + w - 1.5) / SHEET, 1 - (y + 1.5) / SHEET];
 }
 
-export function signTexture(anisotropy: number): THREE.CanvasTexture {
+/** Every sign on one course, on one sheet. */
+export function signTexture(anisotropy: number, name: string, signs: SignSpec): THREE.CanvasTexture {
   const { element, ctx } = canvas(SHEET, SHEET);
   ctx.fillStyle = '#8c8f96';
   ctx.fillRect(0, 0, SHEET, SHEET);
@@ -727,32 +727,25 @@ export function signTexture(anisotropy: number): THREE.CanvasTexture {
     for (let j = 0; j * cell < h; j++) for (let i = 0; i * cell < w; i++) if ((i + j) % 2) ctx.fillRect(x + i * cell, y + j * cell, cell, cell);
   };
 
-  draw('gantry-start', (w, h) => {
+  draw('gantry-0', (w, h) => {
     ctx.fillStyle = RED;
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = PAPER;
     ctx.fillRect(0, h - 26, w, 26);
-    text('WRITE-OFF RIDGE', w / 2, (h - 26) / 2, w * 0.9, 124, PAPER);
-    text('3200 METRES DOWN   /   NO REFUNDS', w / 2, h - 12, w * 0.6, 21, INK);
+    text(name.toUpperCase(), w / 2, (h - 26) / 2, w * 0.9, 124, PAPER);
+    text(signs.small, w / 2, h - 12, w * 0.6, 21, INK);
   });
-  draw('gantry-finish', (w, h) => {
+  draw(`gantry-${signs.zones.length + 1}`, (w, h) => {
     checker(0, 0, w, h, h / 4);
     ctx.fillStyle = INK;
     ctx.fillRect(w * 0.23, 0, w * 0.54, h);
     text('FINISH', w / 2, h / 2, w * 0.46, 150, YELLOW);
   });
-  const zones = [
-    ['gantry-bumps', 'BUMPS', 'warn-bump'],
-    ['gantry-launch_ramps', 'LAUNCH RAMPS', 'warn-ramp'],
-    ['gantry-pillar_gauntlet', 'PILLAR GAUNTLET', 'warn-pillar'],
-    ['gantry-meat_grinder', 'THE MEAT GRINDER', 'warn-drop'],
-  ] as const;
-  for (const [key, title, icon] of zones) {
-    const isLast = key === 'gantry-meat_grinder';
-    draw(key, (w, h) => {
-      ctx.fillStyle = isLast ? INK : NAVY;
+  signs.zones.forEach(({ title, icon, isWorst }, i) => {
+    draw(`gantry-${i + 1}`, (w, h) => {
+      ctx.fillStyle = isWorst ? INK : NAVY;
       ctx.fillRect(0, 0, w, h);
-      if (isLast) {
+      if (isWorst) {
         stripes(ctx, 0, 0, w, 16, 24, INK, YELLOW);
         stripes(ctx, 0, h - 16, w, 16, 24, INK, YELLOW);
       } else {
@@ -761,25 +754,11 @@ export function signTexture(anisotropy: number): THREE.CanvasTexture {
         ctx.strokeRect(9, 9, w - 18, h - 18);
       }
       for (const x of [96, w - 96]) hazardIcon(ctx, icon, x, h / 2, 122);
-      text(title, w / 2, h / 2, w * 0.66, 116, isLast ? YELLOW : PAPER);
+      text(title, w / 2, h / 2, w * 0.66, 116, isWorst ? YELLOW : PAPER);
     });
-  }
+  });
 
-  type Art = { back: string; lines: [string, number, number, string][]; motif?: (w: number, h: number) => void };
-  const billboards: Art[] = [
-    { back: YELLOW, lines: [['LAST CHANCE', 0.36, 96, INK], ['TO TURN BACK', 0.7, 80, RED]] },
-    { back: '#1b7f79', lines: [['DENT & DAUGHTERS', 0.36, 84, PAPER], ['PANEL BEATERS SINCE THIS MORNING', 0.72, 38, YELLOW]] },
-    { back: PAPER, lines: [['BOING!', 0.36, 128, RED], ['SPRINGS, 2 FOR 1', 0.76, 54, NAVY]] },
-    { back: NAVY, lines: [['GRAVITY', 0.36, 116, YELLOW], ['OPEN 24 HOURS', 0.76, 56, PAPER]] },
-    { back: '#ff7a1a', lines: [['WINDSCREAM', 0.38, 104, PAPER], ['REPAIR AND REPLACE', 0.76, 50, INK]] },
-    { back: '#2f9e44', lines: [['YOU ARE HERE', 0.38, 96, PAPER], ['SORRY ABOUT THAT', 0.76, 52, '#d9f99d']] },
-    { back: '#d6336c', lines: [['HUG A PILLAR', 0.38, 98, PAPER], ['(DO NOT)', 0.76, 58, '#ffd6e4']] },
-    { back: INK, lines: [['SCRAP BOUGHT', 0.38, 96, YELLOW], ['CASH AT THE BOTTOM', 0.76, 50, PAPER]] },
-    { back: '#1c7ed6', lines: [['HONK IF PARTS', 0.36, 92, PAPER], ['ARE FALLING OFF', 0.72, 72, YELLOW]] },
-    { back: PAPER, lines: [['INSURED?', 0.36, 116, NAVY], ['THAT IS ADORABLE', 0.76, 54, RED]] },
-    { back: '#0b7285', lines: [['SEA VIEW', 0.36, 118, PAPER], ['BRAKES OPTIONAL', 0.76, 54, YELLOW]] },
-  ];
-  billboards.forEach((art, i) =>
+  signs.billboards.forEach((art, i) =>
     draw(`billboard-${i}`, (w, h) => {
       ctx.fillStyle = art.back;
       ctx.fillRect(0, 0, w, h);
@@ -799,7 +778,7 @@ export function signTexture(anisotropy: number): THREE.CanvasTexture {
       ctx.fillRect(0, y + 5, w, 3);
     }
     stripes(ctx, 0, h - 40, w, 40, 32, INK, YELLOW);
-    text('NO WAY BACK', w / 2, h * 0.42, w * 0.8, 92, PAPER);
+    text(signs.door, w / 2, h * 0.42, w * 0.8, 92, PAPER);
   });
 
   for (let i = 1; i <= 16; i++) {

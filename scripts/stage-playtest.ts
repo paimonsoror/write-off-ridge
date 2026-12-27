@@ -1,11 +1,12 @@
 // Headless survival-stage simulation: every stage at full throttle with stock cars and contrasting tunes.
-//   node scripts/stage-playtest.ts [--stages a,b] [--cars a,b] [--tunes stock,floaty] [--set key=value,...]
+//   node scripts/stage-playtest.ts [--stages a,b] [--cars a,b | rides | fleet] [--tunes stock,floaty] [--set key=value,...]
 //                                  [--lane 0] [--burn 60] [--trace] [--budget 50]
 import { availableParallelism } from 'node:os';
 import { isMainThread, parentPort, Worker } from 'node:worker_threads';
 import { createPhysics } from '../src/physics/index.ts';
 import { type DriverInput, type VehicleConfig, type VehicleModelId } from '../src/shared/contract.ts';
-import { clampConfig, stockConfig, VEHICLE_ORDER } from '../src/shared/vehicle-catalog.ts';
+import { FLEET_CATALOG } from '../src/shared/fleet-catalog.ts';
+import { clampConfig, isRide, LINEUP, stockConfig, VEHICLE_ORDER } from '../src/shared/vehicle-catalog.ts';
 import { flatOut } from '../src/stages/flat-out.ts';
 import { createStageLayout, type StageCourse } from '../src/stages/layout.ts';
 import { STAGES } from '../src/stages/plans.ts';
@@ -126,7 +127,9 @@ if (!isMainThread) {
     return i >= 0 ? args[i + 1] : undefined;
   };
   const stages = opt('stages')?.split(',') ?? STAGES.map((s) => s.id);
-  const cars = (opt('cars')?.split(',') ?? [...VEHICLE_ORDER]) as VehicleModelId[];
+  const wanted = opt('cars');
+  const groups: Record<string, readonly string[]> = { rides: LINEUP.filter(isRide), fleet: Object.keys(FLEET_CATALOG) };
+  const cars = (groups[wanted ?? ''] ?? wanted?.split(',') ?? VEHICLE_ORDER) as VehicleModelId[];
   const tunes = opt('tunes')?.split(',') ?? Object.keys(TUNES);
   const overrides = Object.fromEntries(
     (opt('set') ?? '').split(',').filter(Boolean).map((kv) => {
@@ -141,8 +144,8 @@ if (!isMainThread) {
   // Grouped by stage, so a thread rarely has to build a second world.
   const queues = stages.map((stage) => tunes.flatMap((tune) => cars.map((car): Job => ({ stage, car, tune, overrides, lane, burn, trace }))));
   const total = queues.reduce((n, q) => n + q.length, 0);
-  // Leave cores free for the dev server and browser.
-  const threads = Math.max(1, Math.min(total, availableParallelism() - 3));
+  // Somebody is probably playing the game on this machine.
+  const threads = Math.max(1, Math.min(total, 3, availableParallelism() - 3));
   const started = performance.now();
   const budgetMs = Number(opt('budget') ?? 50) * 1000;
   const results: Result[] = [];

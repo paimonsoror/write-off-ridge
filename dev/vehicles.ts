@@ -1,7 +1,10 @@
 /**
  * Car viewer. Query parameters:
  *   car=<modelId>            which car (default 86_coupe)
- *   lineup=1                 all six in a row
+ *   lineup=1 | fleet         the cars, or the big ones, in a row
+ *   jack=deg troll=deg       bend at the hitch, and roll of the trailer; loose=1 lets go of it
+ *   thits=zone:pts:x:y:z,..  hits on the trailer, in its own space
+ *   look=1                   drawn with the game's inked look
  *   view=a,b,...             one or more of the VIEWS below, tiled; with lineup=1, view=cockpit|hood tiles all six
  *   view=cockpit | hood      the car's own camera mounts
  *   from=x,y,z&at=x,y,z&fov  free camera instead of a named view
@@ -20,14 +23,18 @@
  *   boost=1                  nitrous open for the whole run; pops=1 lifts off the gas just before the picture
  *   tear=<part id>,...|all   parts knocked off `torn` seconds before the picture (default 0.35); blast=<0..1> with an explosion
  *   repair=1                 repair after all that, and compare every buffer with a new car's
+ *   times=1                  milliseconds each vehicle takes to load: [shapes, view]
  *   cycles=<n>               create/render/dispose n cars first and report leaks
  */
 import * as THREE from 'three';
 import { createRenderer } from '../src/core/renderer.ts';
 import { resolveVehicle } from '../src/mods/index.ts';
 import type { DamageState, DamageZone, ImpactEvent, LostPartEvent, ModLoadout, SurfaceKind, Vec3, CarModelId, VehicleState, WheelState } from '../src/shared/contract.ts';
-import { restHubY, stockConfig, VEHICLE_CATALOG, VEHICLE_ORDER, specOf } from '../src/shared/vehicle-catalog.ts';
+import { createLook } from '../src/look/index.ts';
+import { FLEET_CATALOG } from '../src/shared/fleet-catalog.ts';
+import { restHubY, stockConfig, VEHICLE_ORDER, specOf } from '../src/shared/vehicle-catalog.ts';
 import type { VehicleView } from '../src/shared/view-contract.ts';
+import { blueprintFor } from '../src/vehicles/cars/index.ts';
 import { createVehicleView } from '../src/vehicles/index.ts';
 
 const params = new URLSearchParams(location.search);
@@ -106,7 +113,9 @@ if (params.has('from')) {
   VIEWS['custom'] = { from: triple('from', ''), at: triple('at', '0,0.6,0'), fov: Number(params.get('fov') ?? 38) };
 }
 const views = (params.get('view') ?? (params.has('from') ? 'custom' : 'front34')).split(',');
-const lineup = params.get('lineup') === '1';
+const lineup = params.has('lineup');
+const isFleet = params.get('lineup') === 'fleet';
+const look = params.has('look') ? createLook(renderer) : null;
 const isMounted = (name: string): name is 'cockpit' | 'hood' => name === 'cockpit' || name === 'hood';
 /** Lane lines out to the horizon, to judge what the driver can see. */
 if (views.some(isMounted)) {
@@ -121,17 +130,30 @@ if (views.some(isMounted)) {
 }
 const mods = Object.fromEntries((params.get('mods') ?? '').split(',').filter(Boolean).map((pair) => pair.split(':'))) as ModLoadout;
 const cars: VehicleView[] = [];
-const ids: CarModelId[] = lineup ? [...VEHICLE_ORDER] : [(params.get('car') as CarModelId) ?? '86_coupe'];
+const gap = isFleet ? 3.6 : 2.9;
+const ids: CarModelId[] = isFleet ? (Object.keys(FLEET_CATALOG).slice(0, num('count', 8)) as CarModelId[]) : lineup ? [...VEHICLE_ORDER] : [(params.get('car') as CarModelId) ?? '86_coupe'];
 const started = performance.now();
 ids.forEach((id, i) => {
   const car = createVehicleView(id, mods);
   const { config } = resolveVehicle({ ...stockConfig(id), mods, ...(params.has('ride') ? { rideHeight: Number(params.get('ride')) } : {}) });
-  const x = lineup ? (i - (ids.length - 1) / 2) * 2.9 : 0;
+  const x = lineup ? (i - (ids.length - 1) / 2) * gap : 0;
   car.showStatic({ position: { x, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }, config);
   scene.add(car.root, car.effects);
   cars.push(car);
 });
 const buildMs = performance.now() - started;
+/** `times=1`: what each vehicle costs to load once the engine is warm: its shapes, then its view. */
+const times: Record<string, number[]> = {};
+if (params.has('times')) {
+  for (const id of [...VEHICLE_ORDER, ...(Object.keys(FLEET_CATALOG) as CarModelId[])]) {
+    if (times[id]) continue;
+    const t0 = performance.now();
+    blueprintFor(id);
+    const t1 = performance.now();
+    createVehicleView(id).dispose();
+    times[id] = [t1 - t0, performance.now() - t1].map(Math.round);
+  }
+}
 if (lineup) Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 11, bottom: -11 });
 
 /** Triangles per mesh, instances included. */
@@ -148,8 +170,13 @@ for (const car of cars) {
 }
 
 const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 500);
-const ride = lineup ? 0 : VEHICLE_CATALOG[ids[0]!].stock.rideHeight;
-const middle = lineup ? 0.6 : VEHICLE_CATALOG[ids[0]!].halfExtents.y + ride;
+const first = specOf(ids[0]!);
+const ride = lineup ? 0 : first.stock.rideHeight;
+const middle = lineup ? 0.6 : first.halfExtents.y + ride;
+/** The named views are set up for a car; stand further back from anything longer. */
+const big = lineup ? 1 : Math.max(1, (first.halfExtents.z + (first.trailer?.halfExtents.z ?? 0) * 0.85) / 2.4);
+if (big > 1) Object.assign(sun.shadow.camera, { left: -5 * big, right: 5 * big, top: 5 * big, bottom: -5 * big, far: 30 * big });
+if (big > 1) sun.position.multiplyScalar(big);
 
 /** Same placement as the game's camera rig. */
 function mountCamera(car: VehicleView, name: 'cockpit' | 'hood', aspect: number): void {
@@ -165,10 +192,51 @@ function mountCamera(car: VehicleView, name: 'cockpit' | 'hood', aspect: number)
   camera.updateProjectionMatrix();
 }
 
+/** Put the camera at one of the VIEWS, or a mount. */
+function aim(name: string, aspect: number): void {
+  if (isMounted(name)) return mountCamera(cars[0]!, name, aspect);
+  const v = lineup
+    ? { front34: { from: [9, 4.6, -15], fov: 28 }, rear34: { from: [9, 4.6, 15], fov: 28 }, front: { from: [0, 2.2, -19], fov: 24 }, rear: { from: [0, 2.2, 19], fov: 24 } }[name as 'front34'] ?? VIEWS[name]!
+    : VIEWS[name]!;
+  camera.aspect = aspect;
+  camera.near = 0.1;
+  camera.fov = ('fov' in v && v.fov) || 38;
+  camera.position.set(...(v.from as [number, number, number]));
+  const isNamed = name !== 'custom';
+  // Middle of a tractor and its trailer.
+  const back = isNamed && first.trailer && !lineup ? first.trailer.hitch.z - first.trailer.pin.z - 2 : 0;
+  if (isNamed) camera.position.multiplyScalar(isFleet ? 2 : big);
+  camera.position.z += back;
+  if (name !== 'under') camera.position.y += middle - 0.75;
+  const at = 'at' in v && v.at ? (v.at as number[]) : [0, middle - 0.08, 0];
+  camera.lookAt(at[0]! * (isNamed ? big : 1), at[1]!, at[2]! * (isNamed ? big : 1) + back);
+  camera.updateProjectionMatrix();
+}
+
+/** The look fills the whole canvas, so draw the tiles one at a time and paste them up. */
+function drawInked(l: ReturnType<typeof createLook>): { calls: number; triangles: number } {
+  const cols = Math.ceil(Math.sqrt(views.length));
+  const rows = Math.ceil(views.length / cols);
+  const [w, h] = [Math.floor(innerWidth / cols), Math.floor(innerHeight / rows)];
+  const paper = document.createElement('canvas');
+  Object.assign(paper, { width: innerWidth, height: innerHeight });
+  l.adopt(scene);
+  renderer.setSize(w, h, false);
+  views.forEach((name, i) => {
+    aim(name, w / h);
+    l.render(scene, camera);
+    paper.getContext('2d')!.drawImage(renderer.domElement, (i % cols) * w, Math.floor(i / cols) * h, w, h);
+  });
+  paper.style.cssText = 'position:fixed;inset:0;width:100%;height:100%';
+  document.body.append(paper);
+  return { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
+}
+
 function draw(): { calls: number; triangles: number } {
   const w = innerWidth;
   const h = innerHeight;
   let stats = { calls: 0, triangles: 0 };
+  if (look) return drawInked(look);
   renderer.setScissorTest(true);
   const mounted = views.find(isMounted);
   if (mounted) {
@@ -191,22 +259,13 @@ function draw(): { calls: number; triangles: number } {
   const cols = lineup ? 1 : Math.ceil(Math.sqrt(views.length));
   const rows = Math.ceil(views.length / cols);
   views.forEach((name, i) => {
-    const v = lineup
-      ? { front34: { from: [9, 4.6, -15], fov: 28 }, rear34: { from: [9, 4.6, 15], fov: 28 }, front: { from: [0, 2.2, -19], fov: 24 }, rear: { from: [0, 2.2, 19], fov: 24 } }[name as 'front34'] ?? VIEWS[name]!
-      : VIEWS[name]!;
     const vw = Math.floor(w / cols);
     const vh = Math.floor(h / rows);
     const x = (i % cols) * vw;
     const y = h - (Math.floor(i / cols) + 1) * vh;
     renderer.setViewport(x, y, vw, vh);
     renderer.setScissor(x, y, vw, vh);
-    camera.aspect = vw / vh;
-    camera.fov = ('fov' in v && v.fov) || 38;
-    camera.position.set(...(v.from as [number, number, number]));
-    if (name !== 'under') camera.position.y += middle - 0.75;
-    const at = 'at' in v && v.at ? v.at : [0, middle - 0.08, 0];
-    camera.lookAt(at[0]!, at[1]!, at[2]!);
-    camera.updateProjectionMatrix();
+    aim(name, vw / vh);
     ground.visible = name !== 'under';
     renderer.render(scene, camera);
     stats = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
@@ -232,7 +291,7 @@ const NORMALS: Record<DamageZone, [number, number, number]> = {
 };
 
 function scriptedHits(id: CarModelId, total: number): Hit[] {
-  const { x, y, z } = VEHICLE_CATALOG[id].halfExtents;
+  const { x, y, z } = specOf(id).halfExtents;
   // Shares of the total, roughly what a bad run down the hill looks like.
   const plan: [DamageZone, number, Vec3][] = [
     ['front', 0.05, { x: x * 0.7, y: -y * 0.3, z: -z }],
@@ -271,7 +330,7 @@ function drive(car: VehicleView): void {
   const hubY = restHubY(spec, rideHeight);
   const baseX = car.root.position.x;
   const wheels = [0, 1, 2, 3].map((i): WheelState => ({
-    localPosition: { x: ((i % 2 ? 1 : -1) * spec.trackWidth) / 2, y: hubY, z: ((i < 2 ? -1 : 1) * spec.wheelbase) / 2 },
+    localPosition: { x: ((i % 2 ? 1 : -1) * spec.trackWidth) / 2, y: hubY, z: (spec.axleOffset ?? 0) + ((i < 2 ? -1 : 1) * spec.wheelbase) / 2 },
     steerAngle: i < 2 ? -num('steer', 0) * 0.5 : 0,
     spinAngle: 0,
     isGrounded: !params.has('air'),
@@ -303,6 +362,34 @@ function drive(car: VehicleView): void {
     nitrous01: 0.5,
     wheels,
   };
+  const attitude = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+  const rig = spec.trailer;
+  const bend = new THREE.Quaternion();
+  const hitch = new THREE.Vector3();
+  if (rig) {
+    const hub = -rig.halfExtents.y - 1.2 + rig.wheelRadius;
+    state.trailer = {
+      position: { x: 0, y: 0, z: 0 },
+      rotation: { x: 0, y: 0, z: 0, w: 1 },
+      linearVelocity: { x: 0, y: 0, z: -speed },
+      angularVelocity: { x: 0, y: 0, z: 0 },
+      isHitched: true,
+      wheels: [-1, 1].map((side) => ({ ...wheels[2], localPosition: { x: (side * rig.trackWidth) / 2, y: hub, z: rig.axleZ }, steerAngle: 0, isDetached: false })) as [WheelState, WheelState],
+    };
+  }
+  const trailerHits = params.has('thits') ? parseHits(params.get('thits')!) : [];
+  let nextTrailer = 0;
+  const poseTrailer = (f: number): void => {
+    if (!rig || !state.trailer) return;
+    const s = state.trailer;
+    bend.setFromEuler(euler.set(0, (num('jack', 0) * f * Math.PI) / 180, (num('troll', 0) * f * Math.PI) / 180));
+    hitch.copy(rig.hitch).applyQuaternion(attitude).add(state.position);
+    const pin = new THREE.Vector3().copy(rig.pin).applyQuaternion(bend);
+    Object.assign(s.position, { x: hitch.x - pin.x, y: hitch.y - pin.y + Math.sin((Math.abs(num('troll', 0)) * f * Math.PI) / 180) * 0.4, z: hitch.z - pin.z });
+    Object.assign(s.rotation, { x: bend.x, y: bend.y, z: bend.z, w: bend.w });
+    s.isHitched = !(params.has('loose') && f > 0.8);
+  };
   const tear = params.get('tear');
   const tornAt = seconds - num('torn', 0.35);
   const zones: Record<DamageZone, number> = { front: 0, rear: 0, left: 0, right: 0, roof: 0, wheels: 0 };
@@ -313,8 +400,6 @@ function drive(car: VehicleView): void {
   let next = 0;
   const events: ImpactEvent[] = [];
   played.push({ car, events, state, damage: damage as DamageState });
-  const attitude = new THREE.Quaternion();
-  const euler = new THREE.Euler();
   for (let k = 1; k <= steps; k++) {
     const t = k / 60;
     state.position.z = speed * (seconds - t);
@@ -343,6 +428,18 @@ function drive(car: VehicleView): void {
         lostParts.push(event);
         car.losePart(event);
       }
+    }
+    poseTrailer(Math.min(1, t / (seconds * 0.7)));
+    while (nextTrailer < trailerHits.length && t >= (span * (nextTrailer + 1)) / trailerHits.length) {
+      const h = trailerHits[nextTrailer++]!;
+      zones.rear += h.points;
+      damage.totaledPercent += h.points;
+      const s = state.trailer!;
+      const n = NORMALS[h.zone];
+      const world = new THREE.Vector3().copy(h.local).applyQuaternion(bend).add(s.position);
+      const event: ImpactEvent = { body: 'trailer', kind: 'crash', zone: h.zone, wheelIndex: null, severity: Math.min(1, h.points / 12 + 0.1), damagePoints: h.points, worldPoint: { x: world.x, y: world.y, z: world.z }, worldNormal: { x: n[0], y: n[1], z: n[2] }, localPoint: h.local, surface: 'metal' };
+      events.push(event);
+      car.applyImpact(event);
     }
     while (next < hits.length && t >= (span * (next + 1)) / hits.length) {
       const h = hits[next++]!;
@@ -524,7 +621,7 @@ if (['damage', 'hits', 'speed', 'slip', 'heat', 'brake', 'reverse', 'lost', 'ste
 if (params.has('repair')) {
   for (const [i, car] of cars.entries()) {
     car.repair();
-    car.showStatic({ position: { x: lineup ? (i - (ids.length - 1) / 2) * 2.9 : 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }, resolveVehicle({ ...stockConfig(car.modelId), mods }).config);
+    car.showStatic({ position: { x: lineup ? (i - (ids.length - 1) / 2) * gap : 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }, resolveVehicle({ ...stockConfig(car.modelId), mods }).config);
   }
 }
 
@@ -535,7 +632,7 @@ if (params.has('cycles')) {
   draw();
   const before = { ...renderer.info.memory, programs: renderer.info.programs?.length };
   for (let i = 0; i < num('cycles', 6); i++) {
-    const car = createVehicleView(VEHICLE_ORDER[i % VEHICLE_ORDER.length]!, mods);
+    const car = createVehicleView(params.has('car') ? ids[0]! : VEHICLE_ORDER[i % VEHICLE_ORDER.length]!, mods);
     scene.add(car.root, car.effects);
     drive(car);
     draw();
@@ -548,7 +645,8 @@ if (params.has('cycles')) {
 let frames = 0;
 function loop(): void {
   const stats = draw();
-  if (++frames === 3) {
+  if (++frames === 3 && look) Object.assign(window, { __ready: { stats, buildMs: Math.round(buildMs) } });
+  else if (frames === 3) {
     // Same view again with the shadow pass held still and no ground: what the car itself costs.
     ground.visible = false;
     renderer.shadowMap.autoUpdate = false;
@@ -565,7 +663,7 @@ function loop(): void {
       ...(tumbleCost.hits || params.has('replay') ? { tumble: Object.fromEntries(Object.entries(tumbleCost).map(([k, x]) => [k, Number(x.toFixed(2))])) } : {}),
       ...(cost.updateMean ? { cost: Object.fromEntries(Object.entries(cost).map(([k, x]) => [k, Number(x.toFixed(2))])) } : {}),
     };
-    Object.assign(window, { __ready: { ...extra, ...stats, memory: { ...renderer.info.memory }, buildMs: Math.round(buildMs), ...(params.has('stats') ? { breakdown } : {}), ...(leak ? { leak } : {}) } });
+    Object.assign(window, { __ready: { ...extra, ...stats, memory: { ...renderer.info.memory }, buildMs: Math.round(buildMs), ...(params.has('times') ? { times } : {}), ...(params.has('stats') ? { breakdown } : {}), ...(leak ? { leak } : {}) } });
   }
   if (frames < 3 || params.has('live')) requestAnimationFrame(loop);
 }

@@ -4,19 +4,23 @@ import type { ModSlot, VehicleConfig, VehicleModelId } from '../shared/contract.
 import { isRide } from '../shared/vehicle-catalog.ts';
 import { choices } from './comic.ts';
 import { h, LiveText } from './dom.ts';
-import { partPicture, picture, portrait } from './pictures.ts';
+import { partPicture, picture } from './pictures.ts';
 
 export interface PartsWall {
   readonly root: HTMLElement;
   update(config: VehicleConfig): void;
 }
 
+export interface Part {
+  id: string | null;
+  name: string;
+  gist: string;
+}
+
 interface Actions {
   onFit(slot: ModSlot, id: string | null): void;
-  /** The slot being looked at, and the element that names it. Null once left. */
-  onPoint(slot: ModSlot | null, from: HTMLElement | null): void;
-  /** What the part under the pointer or the keyboard does. */
-  onHint(name: string, gist: string): void;
+  /** The part under the pointer or the keyboard. Null once left. */
+  onPoint(slot: ModSlot | null, part?: Part): void;
 }
 
 /** Nobody fits parts to these, and the adjuster has views about anybody who asks. */
@@ -30,47 +34,56 @@ const REFUSALS: Partial<Record<VehicleModelId, readonly [stamp: string, reason: 
 };
 const REFUSAL = ['Declined', 'We looked at the photographs for some time. No.'] as const;
 
-/** Every part there is, as pictures on six shelves. Rides get a letter instead. */
-export function createPartsWall({ onFit, onPoint, onHint }: Actions): PartsWall {
-  const shelves = MOD_SLOTS.map((slot) => {
+/** Six places to fit something, and the parts for the one that is open. Rides get a letter instead. */
+export function createPartsWall({ onFit, onPoint }: Actions): PartsWall {
+  let open: ModSlot = MOD_SLOTS[0]!;
+  let fitted: VehicleConfig['mods'] = {};
+  const slots = MOD_SLOTS.map((slot) => {
     const { label, none, gist } = SLOT_LABELS[slot];
-    const title = h('h3', {}, label);
-    const parts = [{ id: null, name: none, gist }, ...modsFor(slot)].map((part) => {
-      const el = h('button', { type: 'button', class: 'part' }, picture(partPicture(slot, part.id)), h('span', {}, part.name));
-      const look = (): void => {
-        onPoint(slot, title);
-        onHint(part.name, part.gist);
-      };
-      el.addEventListener('pointerenter', look);
-      el.addEventListener('focus', look);
-      el.addEventListener('blur', () => onPoint(null, null));
-      return { id: part.id, el };
+    const parts: Part[] = [{ id: null, name: none, gist }, ...modsFor(slot)];
+    const current = new LiveText();
+    const el = h('button', { type: 'button', class: 'slot' }, h('span', {}, label), h('b', {}, current.node));
+    const choice = parts.map((part) => {
+      const button = h('button', { type: 'button', class: 'part' }, picture(partPicture(slot, part.id)), h('span', {}, part.name));
+      for (const type of ['pointerenter', 'focus']) button.addEventListener(type, () => onPoint(slot, part));
+      for (const type of ['pointerleave', 'blur']) button.addEventListener(type, () => onPoint(null));
+      return { id: part.id, el: button };
     });
-    const row = choices<string | null>(h('div', {}, ...parts.map(({ el }) => el)), label, parts, (id) => onFit(slot, id));
-    const root = h('div', { class: 'shelf', style: `--columns:${Math.ceil(parts.length / 2)}` }, title, row.root);
-    root.addEventListener('pointerleave', () => onPoint(null, null));
-    return { slot, root, row };
+    const row = choices<string | null>(h('div', { class: 'parts' }, ...choice.map((item) => item.el)), label, choice, (id) => onFit(slot, id));
+    return { id: slot, el, row, parts, current };
   });
-  const wall = h('div', { class: 'strip parts-wall', role: 'group', 'aria-label': 'Mods', style: `grid-template-columns:${shelves.map(({ row }) => `minmax(0,${Math.ceil(row.root.childElementCount / 2) + 0.2}fr)`).join(' ')}` }, ...shelves.map(({ root }) => root));
+  const mark = (): void => {
+    tabs.mark(open);
+    for (const { id, el, row, parts, current } of slots) {
+      const part = parts.find((other) => other.id === (fitted?.[id] ?? null)) ?? parts[0]!;
+      current.set(part.name);
+      el.classList.toggle('is-changed', part.id !== null);
+      row.mark(part.id);
+      row.root.hidden = id !== open;
+    }
+  };
+  const tabs = choices(h('div', { class: 'slots' }, ...slots.map(({ el }) => el)), 'What to change', slots, (slot) => {
+    open = slot;
+    mark();
+  });
+  const wall = h('div', { role: 'group', 'aria-label': 'Mods' }, tabs.root, ...slots.map(({ row }) => row.root));
 
   const stamp = new LiveText();
   const reason = new LiveText();
-  const face = picture('');
-  const refusal = h('div', { class: 'strip refusal' }, face, h('strong', {}, stamp.node), h('p', {}, reason.node));
+  const refusal = h('div', { class: 'refusal' }, h('strong', {}, stamp.node), h('p', {}, reason.node));
   return {
-    root: h('div', {}, wall, refusal),
-    update({ modelId, mods = {} }) {
-      const isRefused = isRide(modelId);
-      wall.hidden = isRefused;
-      refusal.hidden = !isRefused;
-      if (isRefused) {
+    root: h('div', { class: 'mods' }, wall, refusal),
+    update({ modelId, mods }) {
+      wall.hidden = isRide(modelId);
+      refusal.hidden = !isRide(modelId);
+      if (isRide(modelId)) {
         const [word, why] = REFUSALS[modelId] ?? REFUSAL;
         stamp.set(word);
         reason.set(why);
-        if (face.getAttribute('src') !== portrait(modelId)) face.src = portrait(modelId);
         return;
       }
-      for (const { slot, row } of shelves) row.mark(mods[slot] ?? null);
+      fitted = mods;
+      mark();
     },
   };
 }

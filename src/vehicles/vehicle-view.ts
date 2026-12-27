@@ -12,23 +12,27 @@ import type {
   VehicleConfig,
   VehicleState,
 } from '../shared/contract.ts';
-import { restHubY, stockConfig } from '../shared/vehicle-catalog.ts';
+import { restHubY, specOf, stockConfig } from '../shared/vehicle-catalog.ts';
 import type { VehicleSpec } from '../shared/vehicle-catalog.ts';
 import type { CameraMount, VehicleView } from '../shared/view-contract.ts';
 import { resolveAtHeight, resolveVehicle, sanitizeMods } from '../mods/index.ts';
 import type { ResolvedVehicle } from '../mods/index.ts';
 import { buildModVisuals, stockUp } from '../mods/visual/index.ts';
 import type { ModVisuals } from '../mods/visual/index.ts';
-import type { CarBlueprint } from './cars/blueprint.ts';
+import { wheelsOf } from './cars/blueprint.ts';
+import type { CarBlueprint, WheelPlace } from './cars/blueprint.ts';
 import { blueprintFor } from './cars/index.ts';
 import { Cockpit } from './cockpit/cockpit.ts';
 import { cockpitFor } from './cockpit/interiors.ts';
 import { SEATS } from './cockpit/seats.ts';
 import { BoltOn, standsOn, tearSpin } from './damage/bolt-on.ts';
-import { applyDent, DentableMesh, findSurface } from './damage/dents.ts';
-import type { Cell, Dent } from './damage/dents.ts';
+import { applyDent, applyFold, DentableMesh, findSurface } from './damage/dents.ts';
+import type { Cell, Dent, Fold } from './damage/dents.ts';
+import { dentFor, pushFrom } from './damage/impact.ts';
 import { Panel, PANEL_RULES } from './damage/panels.ts';
 import { GasEffects } from './effects/gas-effects.ts';
+import { Load } from './effects/load.ts';
+import type { Carrier, Gate } from './effects/load.ts';
 import { LooseBody, stepLooseBody } from './effects/loose-bodies.ts';
 import { FLAME, ParticlePool, PUFF, SHARD, SPARK } from './effects/particles.ts';
 import { CarMaterials, CRACKS_PER_PANE } from './materials.ts';
@@ -37,6 +41,7 @@ import type { PartName } from './mesh/kit.ts';
 import { PartBuilder, withoutTailpipes } from './mesh/part-builder.ts';
 import type { PartData } from './mesh/part-builder.ts';
 import { LIGHT, PANE, PANE_COUNT, surf } from './mesh/surfaces.ts';
+import { TrailerView } from './trailer/trailer-view.ts';
 
 const SCRAP_COUNT = 72;
 /** Dents are beaten in from a queue for at most about this long per frame. */
@@ -44,7 +49,9 @@ const DENT_BUDGET_MS = 2;
 const FLUSH_BUDGET_MS = 1.5;
 /** More impacts than this between two updates is a replay catching up, not a crash. */
 const CATCH_UP = 14;
+const FOLDS = 6;
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+const NO_MESHES: readonly DentableMesh[] = [];
 
 const HARD: ReadonlySet<SurfaceKind> = new Set<SurfaceKind>(['asphalt', 'ramp', 'bump', 'concrete', 'metal', 'rock']);
 /** Dust colour thrown up by each surface, linear RGB. */
@@ -57,15 +64,6 @@ const DUST: Record<SurfaceKind, readonly [number, number, number]> = {
   concrete: [0.6, 0.58, 0.53],
   metal: [0.42, 0.42, 0.43],
   prop: [0.52, 0.42, 0.29],
-};
-/** Which way each zone caves in, for contacts whose normal is ambiguous. */
-const INWARD: Record<DamageZone, readonly [number, number, number]> = {
-  front: [0, 0, 1],
-  rear: [0, 0, -1],
-  left: [1, 0, 0],
-  right: [-1, 0, 0],
-  roof: [0, -1, 0],
-  wheels: [0, 1, 0],
 };
 
 interface Pane {
@@ -209,11 +207,14 @@ export class CarView implements VehicleView {
   private readonly struts: THREE.InstancedMesh;
   private readonly looseWheels: THREE.InstancedMesh;
   private readonly scrap: THREE.InstancedMesh;
+  private readonly wheelPlaces: readonly WheelPlace[];
   private readonly wheelBodies: LooseBody[] = [];
   private readonly scrapBodies: LooseBody[] = [];
   private readonly panelBodies = new Map<Panel, LooseBody>();
   private readonly particles = new ParticlePool();
   private readonly gas = new GasEffects(this.particles);
+  private readonly trailer: TrailerView | null;
+  private readonly loads: readonly Load[];
   private nextScrap = 0;
 
   private cockpit: Cockpit | null = null;
@@ -227,7 +228,8 @@ export class CarView implements VehicleView {
   private readonly groundPoint = new THREE.Vector3();
   private readonly groundNormal = new THREE.Vector3(0, 1, 0);
   private readonly velocity = new THREE.Vector3();
-  private readonly slipDebt = [0, 0, 0, 0];
+  /** Four wheels, then the trailer's two sides. */
+  private readonly slipDebt = [0, 0, 0, 0, 0, 0];
   private smokeDebt = 0;
   private flameDebt = 0;
   private dragDebt = 0;
@@ -236,10 +238,10 @@ export class CarView implements VehicleView {
   /** Light contact piles up here and is hammered in once there is enough of it to see. */
   private readonly rub = { points: 0, severity: 0, bite: 0, count: 0, at: new THREE.Vector3(), push: new THREE.Vector3() };
   /** Metalwork still to do, in the order it happened: dents, and parts whose mounts gave way. */
-  private readonly jobs: (Dent | Panel | BoltOn)[] = [];
+  private readonly jobs: (Dent | Fold | Panel | BoltOn)[] = [];
   private nextJob = 0;
   /** Every dent so far, so the interior can be brought up to date when somebody climbs in. */
-  private readonly history: Dent[] = [];
+  private readonly history: (Dent | Fold)[] = [];
   private interiorDents = 0;
   private nextFlush = 0;
   /** Panels free to leave. Each solid hit throws one. */
@@ -249,6 +251,9 @@ export class CarView implements VehicleView {
   private shedTimer = 0;
   private hasSolidHit = false;
   private solidHits = 0;
+  /** Points of solid hits so far, and how many notches the body has folded under them. */
+  private strain = 0;
+  private folds = 0;
   private readonly zonePoints: Record<DamageZone, number> = { front: 0, rear: 0, left: 0, right: 0, roof: 0, wheels: 0 };
   /** Impacts since the last update, and whether there has been one since the car was new. */
   private arrivals = 0;
@@ -304,9 +309,11 @@ export class CarView implements VehicleView {
     const wheel = this.looks.wheel ?? bp.wheel;
     const strut = this.looks.strut ?? bp.strut;
     const wheelGeometry = this.own(toGeometry(wheel, false));
-    this.wheels = this.addInstanced(wheelGeometry, wheel, 4, this.root);
+    this.wheelPlaces = wheelsOf(bp);
+    const wheelCount = this.wheelPlaces.length;
+    this.wheels = this.addInstanced(wheelGeometry, wheel, wheelCount, this.root);
     this.struts = this.addInstanced(this.own(toGeometry(strut, false)), strut, 8, this.root);
-    this.looseWheels = this.addInstanced(wheelGeometry, wheel, 4, this.effects);
+    this.looseWheels = this.addInstanced(wheelGeometry, wheel, wheelCount, this.effects);
     const scrapData = scrapGeometry();
     this.scrap = this.addInstanced(this.own(toGeometry(scrapData, false)), scrapData, SCRAP_COUNT, this.effects);
     this.scrap.castShadow = this.struts.castShadow = false;
@@ -319,7 +326,7 @@ export class CarView implements VehicleView {
       this.scrap.setColorAt(i, tint.setHex(bp.chipColors[i % bp.chipColors.length]!));
       this.scrapBodies.push(new LooseBody());
     }
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < wheelCount; i++) {
       const b = new LooseBody();
       b.isWheel = true;
       b.half.set(this.spec.wheelWidth / 2, this.spec.wheelRadius, this.spec.wheelRadius);
@@ -327,8 +334,12 @@ export class CarView implements VehicleView {
     }
     this.looseWheels.visible = this.scrap.visible = false;
     this.effects.add(this.particles.mesh);
+    this.trailer = this.hitchTrailer(wheel);
+    this.loads = (bp.loads ?? []).map((def) => new Load(def, this.addInstanced(this.own(toGeometry(def.mesh, false)), def.mesh, def.items.length, this.effects)));
+    for (const load of this.loads) load.mesh.name = 'load';
     this.setLamps(0, false, 0, false);
     this.placeRestingWheels();
+    this.trailer?.park(this.spec.halfExtents.y + this.vehicle.config.rideHeight);
     if (!isWarm) this.warmUp();
     this.cancelCockpit = whenIdle(() => this.buildCockpit());
   }
@@ -385,23 +396,54 @@ export class CarView implements VehicleView {
     for (const p of this.panels) if (p.name === 'hood') p.reach = isInside ? 0.5 : 1;
   }
 
+  private hitchTrailer(wheel: PartData): TrailerView | null {
+    const { trailer } = this.spec;
+    if (!trailer) return null;
+    const view = new TrailerView(trailer, {
+      root: this.root,
+      effects: this.effects,
+      wheel,
+      addDentable: (data, material, name, parent) => this.makeDentable(data, material, name, parent),
+      addInstanced: (data, material, count, parent) => {
+        const mesh = this.addInstanced(this.own(toGeometry(data, false)), data, count, parent);
+        mesh.material = material;
+        return mesh;
+      },
+      detach: (dent, body) => this.detach(dent, body),
+      copyGround: (body) => this.copyGround(body),
+      stepPart: (mesh, body, dt) => (dt > 0 ? this.stepPart(mesh, body, dt) : this.poseLoose(mesh, body)),
+      stepInstances: (mesh, bodies, dt) => this.stepInstances(mesh, bodies, dt, false),
+      sparks: (at, count) => {
+        for (let k = 0; k < count; k++) this.spark(at, 0.6, 1);
+      },
+      scrap: (points, severity, at) => this.throwScrap(points, severity, at, UP),
+    });
+    // Same wiring: one set of lamps, one coat of dirt.
+    view.materials.bodyUniforms.uLights.value = this.materials.bodyUniforms.uLights.value;
+    return view;
+  }
+
   private own(g: THREE.BufferGeometry): THREE.BufferGeometry {
     this.geometries.push(g);
     return g;
   }
 
   private addDentable(data: PartData, material: THREE.Material, name: string): DentableMesh {
-    const mesh = new THREE.Mesh(this.own(toGeometry(data, true)), material);
-    mesh.name = name;
-    mesh.castShadow = mesh.receiveShadow = true;
-    castPartially(mesh, data.shadowCount);
-    this.root.add(mesh);
-    const d = new DentableMesh(mesh, data);
+    const d = this.makeDentable(data, material, name, this.root);
     this.dentables.push(d);
     return d;
   }
 
-  private addInstanced(g: THREE.BufferGeometry, data: PartData, count: number, parent: THREE.Group): THREE.InstancedMesh {
+  private makeDentable(data: PartData, material: THREE.Material, name: string, parent: THREE.Object3D): DentableMesh {
+    const mesh = new THREE.Mesh(this.own(toGeometry(data, true)), material);
+    mesh.name = name;
+    mesh.castShadow = mesh.receiveShadow = true;
+    castPartially(mesh, data.shadowCount);
+    parent.add(mesh);
+    return new DentableMesh(mesh, data);
+  }
+
+  private addInstanced(g: THREE.BufferGeometry, data: PartData, count: number, parent: THREE.Object3D): THREE.InstancedMesh {
     const m = new THREE.InstancedMesh(g, this.materials.body, count);
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     m.frustumCulled = false;
@@ -427,7 +469,8 @@ export class CarView implements VehicleView {
     for (const part of this.vehicle.parts) {
       if (this.boltOns.some((b) => b.part.id === part.id)) continue;
       const dent = this.addDentable(parts.get(part.id)!, this.materials.body, part.id);
-      if (lid && standsOn(part, lid)) lid.mesh.add(dent.mesh);
+      const carrier = part.slot === 'fixture' ? this.byName.get(this.bp.fixtureOn?.[part.id] ?? 'body') : lid && standsOn(part, lid) ? lid : undefined;
+      if (carrier && carrier !== this.byName.get('body')) carrier.mesh.add(dent.mesh);
       this.parents.set(dent.mesh, dent.mesh.parent!);
       this.boltOns.push(new BoltOn(part, dent));
     }
@@ -478,6 +521,12 @@ export class CarView implements VehicleView {
           break;
         case 'trunk': {
           p.pivot.set(...hinge.trunk);
+          if (this.bp.gateSwings) {
+            p.axis.set(0, 1, 0);
+            p.max = 1.9;
+            p.sag = 0.3;
+            break;
+          }
           // Drop-down tailgates hinge at the bottom, lids and hatches at the top.
           const drops = hinge.trunk[1] < (y0 + y1) / 2 - 0.05;
           p.max = drops ? 1.5 : -1.1;
@@ -532,6 +581,10 @@ export class CarView implements VehicleView {
       [PANE.doorL, 'left', 0.8, 4, 12, this.door('doorL')],
       [PANE.quarterR, 'right', 0.7, 6, 15, null],
       [PANE.quarterL, 'left', 0.7, 6, 15, null],
+      [PANE.sideR, 'right', 0.6, 7, 17, null],
+      [PANE.sideL, 'left', 0.6, 7, 17, null],
+      [PANE.backR, 'right', 0.65, 6, 16, null],
+      [PANE.backL, 'left', 0.65, 6, 16, null],
     ];
     for (const [id, zone, share, crack, shatter, d] of rules) {
       const s = sums[id]!;
@@ -551,7 +604,7 @@ export class CarView implements VehicleView {
     for (const data of Object.values(this.bp.parts)) {
       for (let i = 0; i < data.surf.length / 4; i++) {
         const channel = data.surf[i * 4 + 3]!;
-        if (channel === LIGHT.none || channel === LIGHT.disc || channel === LIGHT.reverse) continue;
+        if (channel === LIGHT.none || channel === LIGHT.disc || channel === LIGHT.reverse || channel > LIGHT.auxL) continue;
         let s = sums.get(channel);
         if (!s) sums.set(channel, (s = { v: new THREE.Vector3(), n: 0 }));
         s.v.x += data.position[i * 3]!;
@@ -578,6 +631,7 @@ export class CarView implements VehicleView {
     this.velocity.set(0, 0, 0);
     this.placeRestingWheels();
     for (const p of this.panels) p.settle();
+    this.trailer?.park(this.spec.halfExtents.y + this.vehicle.config.rideHeight);
     this.setLamps(0, false, 0, false);
     this.flush();
     this.stockUp();
@@ -597,7 +651,7 @@ export class CarView implements VehicleView {
     const { spec } = this;
     const y = restHubY(spec, this.vehicle.config.rideHeight);
     for (let i = 0; i < 4; i++) {
-      v1.set(((i % 2 ? 1 : -1) * spec.trackWidth) / 2, y, ((i < 2 ? -1 : 1) * spec.wheelbase) / 2);
+      v1.set(((i % 2 ? 1 : -1) * spec.trackWidth) / 2, y, (spec.axleOffset ?? 0) + ((i < 2 ? -1 : 1) * spec.wheelbase) / 2);
       this.placeWheel(i, v1, 0, 0, 1, this.wheelGone[i]!);
     }
     this.wheels.instanceMatrix.needsUpdate = this.struts.instanceMatrix.needsUpdate = true;
@@ -605,8 +659,9 @@ export class CarView implements VehicleView {
 
   /** steer about chassis Y, then roll about the axle; left wheels are turned to face outward. */
   private placeWheel(i: number, hub: Vec3, steer: number, spin: number, health: number, gone: boolean): void {
+    const { wheelPlaces } = this;
     if (gone) {
-      this.wheels.setMatrixAt(i, ZERO);
+      for (let k = 0; k < wheelPlaces.length; k++) if (wheelPlaces[k]!.of === i) this.wheels.setMatrixAt(k, ZERO);
       this.struts.setMatrixAt(i * 2, ZERO);
       this.struts.setMatrixAt(i * 2 + 1, ZERO);
       return;
@@ -618,14 +673,25 @@ export class CarView implements VehicleView {
     q2.setFromAxisAngle(v2.set(1, 0, 0), spin);
     q1.multiply(q2);
     if (side < 0) q1.multiply(FLIP);
-    m1.compose(v2.set(hub.x, hub.y, hub.z), q1, one);
-    this.wheels.setMatrixAt(i, m1);
+    m1.makeRotationFromQuaternion(q1);
+    for (let k = 0; k < wheelPlaces.length; k++) {
+      const place = wheelPlaces[k]!;
+      if (place.of === i) this.wheels.setMatrixAt(k, m1.setPosition(this.wheelAt(place, hub, v2)));
+    }
 
     const { mountX, mountY, armX, armY, springRadius } = this.looks.suspension;
     const inner = hub.x - side * (this.spec.wheelWidth * 0.5 + 0.03);
     const lean = i < 2 ? 0.05 : -0.05;
     this.placeStrut(i * 2, side * mountX, Math.max(mountY, hub.y + 0.22), hub.z + lean, inner, hub.y + 0.03, hub.z + lean, springRadius);
     this.placeStrut(i * 2 + 1, side * armX, armY, hub.z - lean, inner + side * 0.05, hub.y - 0.04, hub.z, 0.026);
+  }
+
+  /** Twins and tandems move apart to make room for bigger tyres. */
+  private wheelAt({ of, dx, dz }: WheelPlace, hub: Vec3, out: THREE.Vector3): THREE.Vector3 {
+    const { spec, bp } = this;
+    const grown = Math.max(1, spec.wheelRadius / specOf(this.modelId).wheelRadius);
+    const wider = bp.wheelSet ? spec.wheelWidth / specOf(this.modelId).wheelWidth : 1;
+    return out.set(hub.x - (of % 2 ? 1 : -1) * dx * wider, hub.y, hub.z + dz * grown);
   }
 
   private placeStrut(i: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number): void {
@@ -651,6 +717,11 @@ export class CarView implements VehicleView {
     u[LIGHT.disc] = smooth(0.42, 1, heat) * 2.4;
     u[LIGHT.amberR] = u[LIGHT.amberL] = hazard;
     u[LIGHT.auxR] = u[LIGHT.auxL] = 0.3;
+    const beat = (this.time * 2.2) % 1;
+    const wink = (beat * 6) % 1 < 0.6 ? 1.5 : 0.15;
+    u[LIGHT.beaconR] = beat < 0.5 ? wink : 0.06;
+    u[LIGHT.beaconL] = beat < 0.5 ? 0.06 : wink;
+    u[LIGHT.neon] = 1.5 * flicker;
     for (const lamp of this.lamps) if (lamp.stress < 0) u[lamp.channel] = -1;
   }
 
@@ -669,7 +740,7 @@ export class CarView implements VehicleView {
 
     for (let i = 0; i < 4; i++) {
       const w = state.wheels[i]!;
-      if (w.isDetached && !this.wheelGone[i] && !this.isFresh) this.throwWheel(i, w.localPosition);
+      if (w.isDetached && !this.wheelGone[i] && !this.isFresh) this.throwWheels(i, w.localPosition);
       this.wheelGone[i] = w.isDetached;
       this.placeWheel(i, w.localPosition, w.steerAngle, w.spinAngle, w.health, w.isDetached);
     }
@@ -684,6 +755,10 @@ export class CarView implements VehicleView {
     this.shed(dt, isCatchUp);
     for (const event of this.torn) this.tearOff(event, !isCatchUp);
     this.torn.length = 0;
+    if (this.trailer && state.trailer) {
+      this.trailer.materials.bodyUniforms.uGrime.value = this.materials.bodyUniforms.uGrime.value;
+      this.trailer.update(dt, state.trailer, isCatchUp, DENT_BUDGET_MS);
+    }
     this.arrivals = 0;
     this.isFresh = this.hasSolidHit = false;
     const draft = Math.min(1, (state.forwardSpeed / 48) ** 2) * (state.forwardSpeed > 0 ? 1 : 0);
@@ -706,11 +781,24 @@ export class CarView implements VehicleView {
     const { outlets, outletsOpen, sound, soundOpen, purge } = this.vehicle;
     this.gas.update(dt, state, this.root, this.velocity, isPiped ? outlets : outletsOpen, purge, (isPiped ? sound : soundOpen).crackle);
     this.dragSparks(dt, state);
+    this.carrier.spin.copy(state.angularVelocity);
+    for (const load of this.loads) load.update(dt, this.carrier, this.gateOf, this.ground, this.stepLoad);
     this.stepLoose(dt);
     this.particles.update(dt, this.groundPoint, this.groundNormal);
     this.flush(isCatchUp ? Infinity : FLUSH_BUDGET_MS);
     this.cockpit?.update(dt, state, damage, this.door('doorR'), this.door('doorL'));
   }
+
+  private readonly carrier: Carrier = { position: this.root.position, rotation: this.root.quaternion, velocity: this.velocity, spin: new THREE.Vector3() };
+  private readonly ground = (b: LooseBody): void => this.copyGround(b);
+  private readonly stepLoad = (mesh: THREE.InstancedMesh, bodies: LooseBody[], dt: number): void => this.stepInstances(mesh, bodies, dt, false);
+  /** `name` is a panel, the id of a fixture, or `pane:` and the number of a window. */
+  private readonly gateOf = (name: string): Gate => {
+    if (name.startsWith('pane:')) return this.materials.glassUniforms.uPanes.value[Number(name.slice(5))]! >= 1 ? 'gone' : 'shut';
+    for (const p of this.panels) if (p.name === name) return p.isGone ? 'gone' : p.isLoose && Math.abs(p.angle) > 0.4 ? 'ajar' : 'shut';
+    for (const b of this.boltOns) if (b.part.id === name) return b.isGone ? 'gone' : 'shut';
+    return 'shut';
+  };
 
   private door(name: PartName): Panel | null {
     return this.panels.find((p) => p.name === name) ?? null;
@@ -721,6 +809,7 @@ export class CarView implements VehicleView {
     const { dentables } = this;
     const start = performance.now();
     if (this.isInside) this.cockpit!.dent.flush();
+    for (const d of this.trailer?.dentables ?? NO_MESHES) if (d.flush() && performance.now() - start > budgetMs) return;
     for (let k = 0; k < dentables.length; k++) {
       this.nextFlush = (this.nextFlush + 1) % dentables.length;
       if (dentables[this.nextFlush]!.flush() && performance.now() - start > budgetMs) return;
@@ -744,9 +833,13 @@ export class CarView implements VehicleView {
           this.due.push(job);
           continue;
         }
+        this.history.push(job);
+        if ('sag' in job) {
+          applyFold(this.dentables, job);
+          continue;
+        }
         job.point = findSurface(this.dentables, job.point);
         applyDent(this.dentables, this.spec.halfExtents, this.cell, job);
-        this.history.push(job);
       } while (this.nextJob < jobs.length && performance.now() - start < budgetMs);
       if (this.nextJob === jobs.length) jobs.length = this.nextJob = 0;
     }
@@ -760,7 +853,9 @@ export class CarView implements VehicleView {
     if (!cockpit || this.interiorDents >= history.length) return;
     const only = [cockpit.dent];
     for (let k = 0; k < count && this.interiorDents < history.length; k++) {
-      applyDent(only, this.spec.halfExtents, this.cell, history[this.interiorDents++]!);
+      const mark = history[this.interiorDents++]!;
+      if ('sag' in mark) applyFold(only, mark);
+      else applyDent(only, this.spec.halfExtents, this.cell, mark);
       cockpit.settle();
     }
     if (this.isInside) cockpit.dent.flush();
@@ -783,8 +878,9 @@ export class CarView implements VehicleView {
 
   private wheelEffects(dt: number, state: VehicleState): void {
     const speed = this.velocity.length();
-    for (let i = 0; i < 4; i++) {
-      const w = state.wheels[i]!;
+    for (let i = 0; i < 6; i++) {
+      const w = i < 4 ? state.wheels[i] : state.trailer?.wheels[i - 4];
+      if (!w) return;
       if (!w.isGrounded || w.isDetached) continue;
       const soft = w.surface === 'grass' || w.surface === 'rock';
       const rate = soft ? Math.min(26, speed * 1.1 + w.slip * 12) * (speed > 5 ? 1 : 0) : w.slip > 0.75 && speed > 3 ? Math.min(34, (w.slip - 0.6) * 42) : 0;
@@ -908,8 +1004,12 @@ export class CarView implements VehicleView {
     }
     // Harmless rubs leave no mark, and replays may skip them.
     if (damagePoints <= 0.05) return;
+    if (event.body === 'trailer') {
+      this.trailer?.applyImpact(event, isLive);
+      return;
+    }
 
-    this.pushFrom(localPoint, zone, kind === 'crash' ? 0.7 : 1.5, v1);
+    pushFrom(this.spec.halfExtents, localPoint, zone, kind === 'crash' ? 0.7 : 1.5, v1);
     const bite = kind === 'crash' ? 1 : kind === 'scrape' ? 0.4 : 0.35;
     const { rub } = this;
     if (damagePoints >= 0.8) {
@@ -926,7 +1026,11 @@ export class CarView implements VehicleView {
     }
 
     const share = kind === 'landing' ? 0.45 : 1;
-    if (isSolid) this.solidHits++;
+    if (isSolid) {
+      this.solidHits++;
+      this.strain += damagePoints;
+      this.giveWay();
+    }
     this.zonePoints[zone] += damagePoints;
     // Every solid knock works at all the fixings, more so once a tumble has them rattling.
     const shake = isSolid ? damagePoints * 0.07 * (1 + Math.min(1.5, this.solidHits * 0.08)) : 0;
@@ -953,32 +1057,24 @@ export class CarView implements VehicleView {
     }
   }
 
+  /** A body that is too long for its own good folds a notch at a time. */
+  private giveWay(): void {
+    const { fold } = this.bp;
+    while (fold && this.folds < FOLDS && this.strain > ((this.folds + 1) / FOLDS) * fold.points) {
+      this.folds++;
+      this.jobs.push({ z: fold.z, reach: fold.reach, sag: fold.drop / FOLDS });
+    }
+  }
+
   losePart(event: LostPartEvent): void {
     const bolt = this.boltOns.find((b) => b.part.id === event.partId);
     if (bolt && !bolt.isGone) this.jobs.push(bolt);
     this.torn.push(event);
   }
 
-  /** Which way metal moves when hit at a point: square to the box near it, eased toward the zone's own way in. */
-  private pushFrom(p: Vec3, zone: DamageZone, bias: number, out: THREE.Vector3): void {
-    const { x, y, z } = this.spec.halfExtents;
-    const face = (v: number, half: number): number => -Math.sign(v) * Math.min(1.1, Math.abs(v) / half) ** 6;
-    const inward = INWARD[zone];
-    out.set(face(p.x, x) + inward[0] * bias, face(p.y, y) + inward[1] * bias, face(p.z, z) + inward[2] * bias);
-    if (out.lengthSq() < 1e-4) out.set(...inward);
-    out.normalize();
-  }
-
   private dent(point: Vec3, push: THREE.Vector3, points: number, severity: number, bite: number): void {
     this.hitSeed = (this.hitSeed * 1.618 + 1.3) % 97;
-    this.jobs.push({
-      point: { x: point.x, y: point.y, z: point.z },
-      push: { x: push.x, y: push.y, z: push.z },
-      depth: (0.5 * (1 - Math.exp(-points / 20)) + 0.012 * severity) * bite,
-      radius: 0.3 + 0.95 * (1 - Math.exp(-points / 18)) + 0.12 * severity,
-      wear: (0.3 + 0.62 * (1 - Math.exp(-points / 10))) * (bite < 0.4 ? 0.6 : 1),
-      seed: this.hitSeed,
-    });
+    this.jobs.push(dentFor(point, push, points, severity, bite, this.hitSeed));
   }
 
   private hammerRub(): void {
@@ -1063,7 +1159,10 @@ export class CarView implements VehicleView {
       const isDoorGone = pane.door?.isGone ?? false;
       if (pane.stress >= pane.shatter && !isDoorGone) {
         panes[pane.id] = 1;
-        if (isCatchUp) continue;
+        if (isCatchUp) {
+          for (const load of this.loads) load.forget(`pane:${pane.id}`);
+          continue;
+        }
         v2.copy(pane.centre).applyQuaternion(this.root.quaternion).add(this.root.position);
         this.shards(v2, 26, 0.45, 0.07);
       } else if (pane.stress >= pane.crack) {
@@ -1112,6 +1211,7 @@ export class CarView implements VehicleView {
     if (!isLive) {
       // Lost before the replay's clip began: simply not there.
       p.mesh.visible = false;
+      for (const load of this.loads) load.forget(p.name);
       return;
     }
     this.detach(p.dent, b);
@@ -1151,6 +1251,7 @@ export class CarView implements VehicleView {
     bolt.isGone = true;
     if (!isLive) {
       bolt.mesh.visible = false;
+      for (const load of this.loads) load.forget(event.partId);
       return;
     }
     const { body, mesh } = bolt;
@@ -1191,9 +1292,14 @@ export class CarView implements VehicleView {
     mesh.position.copy(b.position).sub(v1);
   }
 
-  private throwWheel(i: number, hub: Vec3): void {
-    const b = this.wheelBodies[i]!;
-    const side = i % 2 ? 1 : -1;
+  /** Twins and tandems go together. */
+  private throwWheels(i: number, hub: Vec3): void {
+    this.wheelPlaces.forEach((place, k) => {
+      if (place.of === i) this.throwWheel(this.wheelBodies[k]!, i % 2 ? 1 : -1, this.wheelAt(place, hub, v3));
+    });
+  }
+
+  private throwWheel(b: LooseBody, side: number, hub: Vec3): void {
     b.launch();
     b.position.copy(hub).applyQuaternion(this.root.quaternion).add(this.root.position);
     b.rotation.copy(this.root.quaternion);
@@ -1289,11 +1395,13 @@ export class CarView implements VehicleView {
       if (mesh.parent !== parent) parent.add(mesh);
     }
     for (const d of this.dentables) d.restore();
+    this.trailer?.repair();
+    for (const load of this.loads) load.reset();
     this.jobs.length = this.nextJob = this.history.length = this.interiorDents = this.due.length = 0;
     this.cockpit?.reset();
     this.mounts.hood.eye.set(...SEATS[this.modelId].hood.eye);
     for (const zone of Object.keys(this.zonePoints) as DamageZone[]) this.zonePoints[zone] = 0;
-    this.arrivals = this.solidHits = this.shedTimer = 0;
+    this.arrivals = this.solidHits = this.shedTimer = this.strain = this.folds = 0;
     this.isFresh = true;
     this.hasSolidHit = false;
     for (const pane of this.panes) pane.stress = 0;
@@ -1302,7 +1410,7 @@ export class CarView implements VehicleView {
     this.materials.glassUniforms.uPanes.value.fill(0);
     this.materials.bodyUniforms.uGrime.value = this.materials.bodyUniforms.uChar.value = 0;
     for (const b of [...this.wheelBodies, ...this.scrapBodies]) b.active = false;
-    for (let i = 0; i < 4; i++) this.looseWheels.setMatrixAt(i, ZERO);
+    for (let i = 0; i < this.wheelBodies.length; i++) this.looseWheels.setMatrixAt(i, ZERO);
     for (let i = 0; i < SCRAP_COUNT; i++) this.scrap.setMatrixAt(i, ZERO);
     this.looseWheels.visible = this.scrap.visible = false;
     this.wheelGone.fill(false);
@@ -1314,6 +1422,7 @@ export class CarView implements VehicleView {
     this.velocity.set(0, 0, 0);
     this.setLamps(0, false, 0, false);
     this.placeRestingWheels();
+    this.trailer?.park(this.spec.halfExtents.y + this.vehicle.config.rideHeight);
   }
 
   dispose(): void {
@@ -1326,5 +1435,6 @@ export class CarView implements VehicleView {
     for (const g of this.geometries) g.dispose();
     this.particles.dispose();
     this.materials.dispose();
+    this.trailer?.dispose();
   }
 }

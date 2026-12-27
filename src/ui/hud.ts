@@ -2,6 +2,7 @@ import { VOLATILE_GAS } from '../mods/index.ts';
 import type { CameraMode, HudFrame, StageLayout, TrackZone, UiCallbacks } from '../shared/contract.ts';
 import { shownTenths } from './breakdown.ts';
 import { createZoneSign } from './emblems.ts';
+import { shout } from './comic.ts';
 import { createCameraControl, keyButton } from './controls.ts';
 import { animate, h, LiveText, svg } from './dom.ts';
 import { group, metres } from './format.ts';
@@ -25,18 +26,19 @@ const REDLINE = 0.87;
 const HIT_WINDOW_MS = 900;
 const BRAKES_HOT = 0.55;
 const BRAKES_FADED = 0.85;
-/** Hops shorter than this aren't worth announcing. */
+/** Hops shorter than this aren't worth announcing, and past this many seconds the shout stops growing. */
 const AIR_MIN_S = 0.3;
+const AIR_HUGE_S = 4;
 const AIR_HOLD_MS = 1300;
 
 type PlateState = 'clean' | 'dented' | 'pulling' | 'severe';
 
 /** Clean matches the grade: a finish under 5.0% earns the no-claims bonus. */
-const PLATE_LABELS: Readonly<Record<PlateState, string>> = {
-  clean: 'Totaled, bonus intact',
-  dented: 'Totaled',
-  pulling: 'Totaled, steering pulls',
-  severe: 'Totaled, losing power',
+const PLATE_NOTES: Readonly<Record<PlateState, string>> = {
+  clean: 'No-claims bonus intact',
+  dented: '',
+  pulling: 'Steering pulls',
+  severe: 'Losing power',
 };
 
 const polar = (deg: number, r: number): [number, number] => {
@@ -125,20 +127,14 @@ export function createHud(callbacks: UiCallbacks): Hud {
   const stageSign = createStageSign();
 
   // ---- totaled
-  const totaledLabel = new LiveText();
+  const totaledNote = new LiveText();
   const totaledWhole = new LiveText();
   const totaledDecimal = new LiveText();
   const hitText = new LiveText();
   const hit = h('span', { class: 'hit' }, hitText.node);
-  const plate = h(
-    'div',
-    { class: 'plate' },
-    h('span', { class: 'plate-label' }, totaledLabel.node),
-    h('span', { class: 'plate-figure' }, totaledWhole.node, h('small', {}, totaledDecimal.node)),
-  );
-  // The swing layer takes hit animations, so they never fight the plate's resting tilt.
-  const swing = h('div', { class: 'plate-swing' }, plate);
-  const hanger = h('div', { class: 'hanger', 'data-state': 'clean' }, h('i', { class: 'link' }), h('i', { class: 'link' }), swing, hit);
+  const plateNote = h('span', { class: 'plate-note' }, totaledNote.node);
+  const plate = h('div', { class: 'plate' }, 'Totaled', h('strong', {}, totaledWhole.node, h('small', {}, totaledDecimal.node)), plateNote);
+  const totaled = h('div', { class: 'totaled', 'data-state': 'clean' }, plate, hit);
 
   // ---- stunts
   const stuntTotalText = new LiveText();
@@ -185,7 +181,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
   const brakeFill = h('i', {});
   const brakes = h('div', { class: 'sign warn notice brakes' }, h('b', {}, brakeText.node), h('span', { class: 'heat' }, brakeFill));
   const airText = new LiveText();
-  const air = h('div', { class: 'sign guide notice air' }, h('b', {}, 'Airborne'), h('span', {}, airText.node));
+  const air = h('div', { class: 'burst notice air' }, shout(13, 0.72), h('span', {}, 'Airborne'), h('strong', {}, airText.node));
   // Blue is what road signs use for fuel stops.
   const gasText = new LiveText();
   const gasFill = h('i', { class: 'gas-fill' });
@@ -198,7 +194,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
   );
   const cluster = h('div', { class: 'cluster' }, h('div', { class: 'notices' }, air, brakes), gas, dial);
 
-  const root = h('div', { class: 'screen hud' }, controls, h('div', { class: 'hud-top' }, progress, stageSign.root, hanger), stunts, zoneCall, cluster);
+  const root = h('div', { class: 'screen hud' }, controls, h('div', { class: 'hud-top' }, progress, stageSign.root), stunts, zoneCall, totaled, cluster);
 
   // Last values written, in display units, so unchanged frames touch nothing.
   let zones: readonly TrackZone[] = [];
@@ -207,6 +203,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
   let shownDistance = -1;
   let shownProgress = -1;
   let shownSecond = -1;
+  let wasWaiting = false;
   let shownTotal = -1;
   let shownState: PlateState | null = null;
   let zoneIndex = -2;
@@ -221,7 +218,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
   let isBrakeShown = false;
   let isAirShown = false;
   let airUntil = 0;
-  let airTime = 0;
+  let shownAir = -1;
   let hitPoints = 0;
   let hitAt = -Infinity;
   let isHitShown = false;
@@ -237,7 +234,8 @@ export function createHud(callbacks: UiCallbacks): Hud {
     shownState = null;
     hitPoints = 0;
     hitAt = -Infinity;
-    airUntil = airTime = 0;
+    airUntil = 0;
+    shownAir = -1;
     isHitShown = isBrakeShown = isAirShown = false;
     hit.classList.remove('is-on');
     brakes.classList.remove('is-on');
@@ -257,9 +255,11 @@ export function createHud(callbacks: UiCallbacks): Hud {
       const state: PlateState = tenths >= 800 ? 'severe' : tenths >= 500 ? 'pulling' : tenths < 50 ? 'clean' : 'dented';
       if (state !== shownState) {
         shownState = state;
-        hanger.dataset.state = state;
+        totaled.dataset.state = state;
         // The no-claims bonus is for finishing the course.
-        totaledLabel.set(state === 'clean' && frame.stage ? 'Totaled' : PLATE_LABELS[state]);
+        const note = state === 'clean' && frame.stage ? '' : PLATE_NOTES[state];
+        totaledNote.set(note);
+        plateNote.hidden = !note;
       }
       if (gained > 0) {
         hitPoints = now - hitAt < HIT_WINDOW_MS ? hitPoints + gained : gained;
@@ -273,7 +273,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
         if (gained >= 8) {
           const swingDeg = Math.min(11, 2 + gained / 12);
           animate(
-            swing,
+            plate,
             [
               { transform: 'rotate(0deg)' },
               { transform: `rotate(${swingDeg}deg)`, offset: 0.15 },
@@ -386,6 +386,11 @@ export function createHud(callbacks: UiCallbacks): Hud {
       fill.style.transform = `scaleX(${progress01})`;
       marker.style.transform = `translateX(${progress01 * 100}%)`;
     }
+    const isWaiting = frame.elapsedSeconds === 0;
+    if (isWaiting !== wasWaiting) {
+      wasWaiting = isWaiting;
+      progress.classList.toggle('is-waiting', isWaiting);
+    }
     const second = Math.floor(frame.elapsedSeconds);
     if (second !== shownSecond) {
       shownSecond = second;
@@ -396,9 +401,13 @@ export function createHud(callbacks: UiCallbacks): Hud {
 
   function updateNotices(frame: HudFrame, now: number): void {
     if (frame.isAirborne && frame.airTimeSeconds > AIR_MIN_S) {
-      airTime = frame.airTimeSeconds;
       airUntil = now + AIR_HOLD_MS;
-      airText.set(`${airTime.toFixed(1)} s`);
+      const tenths = Math.round(frame.airTimeSeconds * 10);
+      if (tenths !== shownAir) {
+        shownAir = tenths;
+        airText.set(`${(tenths / 10).toFixed(1)} s`);
+        air.style.setProperty('--air', Math.min(1, tenths / 10 / AIR_HUGE_S).toFixed(2));
+      }
     }
     const showAir = now < airUntil;
     if (showAir !== isAirShown) {

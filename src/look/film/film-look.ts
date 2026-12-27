@@ -1,0 +1,355 @@
+import * as THREE from 'three';
+import { SMOOTH, VERTEX } from '../ink-pass.ts';
+import { changeInto } from '../wardrobe.ts';
+import { seaFragment, SKY_FRAGMENT, SPARK_FRAGMENT, SPARK_VERTEX } from './film-backdrop.ts';
+import { filmShader, roleOf } from './film-materials.ts';
+import type { Role } from './film-materials.ts';
+import { FilmPass } from './film-pass.ts';
+import { createGrainMaps } from './grain-maps.ts';
+import type { GrainMaps } from './grain-maps.ts';
+import { moodFor } from './moods.ts';
+import type { FilmKind, Mood, Tint } from './moods.ts';
+import type { FilmStyle } from '../styles.ts';
+import { filmRoadTexture } from './road-map.ts';
+import { SkyPainter } from './sky-painter.ts';
+import { shapeUp } from './soft-shapes.ts';
+
+const { smoothstep } = THREE.MathUtils;
+const color = (): { value: THREE.Color } => ({ value: new THREE.Color() });
+const tint = (into: { value: THREE.Color }, [hex, power]: Tint): void => void into.value.set(hex).multiplyScalar(power);
+
+/** Particle kinds, as in the game's particle pool. */
+const FLAME = 2;
+const SPARK = 1;
+
+/** A look lit like an animated film. It moves the sun, repaints the sky and re-dresses materials, and touches nothing it cannot put back. */
+export class FilmLook {
+  private kind: FilmKind | null = null;
+  private place = -1;
+  private mood: Mood | null = null;
+  private readonly maps: GrainMaps;
+  private readonly road: THREE.Texture;
+  private readonly painter: SkyPainter;
+  private readonly pass: FilmPass;
+  private readonly u = {
+    uSkyMap: { value: null as THREE.Texture | null },
+    uGrain: { value: null as THREE.Texture | null },
+    uRock: { value: null as THREE.Texture | null },
+    uLeaf: { value: null as THREE.Texture | null },
+    uFilmRoad: { value: null as THREE.Texture | null },
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+    uSunColor: color(),
+    uHazeSun: color(), uHazeAway: color(), uHaze: { value: new THREE.Vector2() },
+    uFillAbove: color(), uFillSun: color(), uFillAway: color(), uFillGround: color(), uFillCliff: color(),
+    uFloor: color(),
+    uSeaDeep: color(), uSeaShallow: color(), uGlitter: { value: 1 },
+    uShadowStep: { value: 0 }, uPixels: { value: 1 },
+    uBlaze: { value: new THREE.Vector4(0, -1e4, 0, 1) }, uBlazeColor: color(),
+  };
+  private readonly sky = {
+    uZenith: color(), uMiddle: color(), uLow: color(), uGlow: color(), uCloudLit: color(), uCloudShade: color(), uLand: color(), uLandLit: color(),
+    uClouds: { value: new THREE.Vector2() },
+  };
+  private readonly roles = new WeakMap<THREE.Material, Role>();
+  private readonly gapPaint = new WeakMap<THREE.Material, { value: THREE.Color }>();
+  private readonly gapSource = new WeakSet<THREE.BufferGeometry>();
+  private readonly pools: THREE.Mesh[] = [];
+  private sun: THREE.DirectionalLight | null = null;
+  private subject: THREE.Object3D | null = null;
+  private hasCliff = false;
+  private readonly wasAt = new THREE.Vector3();
+  private stillFor = 0;
+  private canFocus = true;
+  private readonly toSun = new THREE.Vector3(0.52, 0.72, 0.46).normalize();
+  /** Colours the course gave its own sky. */
+  private skyColors: Record<string, THREE.IUniform> | null = null;
+  private height = 1;
+  private fireLevel = 0;
+  private readonly fireAt = new THREE.Vector3();
+  private readonly v = new THREE.Vector3();
+  private readonly right = new THREE.Vector3();
+  private readonly up = new THREE.Vector3();
+  private readonly keptPosition = new THREE.Vector3();
+  private readonly keptColor = new THREE.Color();
+  private readonly sunLight = new THREE.Color();
+
+  constructor(renderer: THREE.WebGLRenderer) {
+    const anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    this.maps = createGrainMaps(anisotropy);
+    this.road = filmRoadTexture(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
+    this.u.uGrain.value = this.maps.grain;
+    this.u.uRock.value = this.maps.rock;
+    this.u.uLeaf.value = this.maps.leaf;
+    this.u.uFilmRoad.value = this.road;
+    this.painter = new SkyPainter({ ...this.sky, uSunDir: this.u.uSunDir, uHazeSun: this.u.uHazeSun, uHazeAway: this.u.uHazeAway, uHaze: this.u.uHaze });
+    this.u.uSkyMap.value = this.painter.target.texture;
+    this.pass = new FilmPass(this.u, new THREE.ShaderMaterial({
+      name: 'film-smooth',
+      vertexShader: VERTEX,
+      fragmentShader: SMOOTH,
+      uniforms: { tInked: { value: null }, uTexel: { value: new THREE.Vector2() } },
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    }));
+  }
+
+  setKind(kind: FilmKind, { edges = 2, contact = true, glow = true, focus = true }: NonNullable<FilmStyle['spare']> = {}): void {
+    this.pass.setExtras(edges, contact, glow);
+    this.canFocus = focus;
+    if (kind !== this.kind) this.place = -1;
+    this.kind = kind;
+  }
+
+  /** Where this place's own sun stands. */
+  setSun(toSun: THREE.Vector3): void {
+    this.toSun.copy(toSun);
+    this.place = -1;
+  }
+
+  setSize(width: number, height: number): void {
+    this.height = height;
+    this.pass.setSize(width, height);
+  }
+
+  /** Paint the sky and set the light for wherever the scene is. */
+  private goTo(renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {
+    const place = scene.fog instanceof THREE.Fog ? scene.fog.color.getHex() : 0;
+    if (place === this.place) return;
+    this.place = place;
+    const { sun, skyColors } = this;
+    const mood = (this.mood = moodFor(this.kind!, place, () => ({
+      toSun: this.toSun,
+      sunColor: sun?.color ?? new THREE.Color(0xfff3df),
+      sunPower: sun?.intensity ?? 3.9,
+      zenith: (skyColors?.['zenith']?.value as THREE.Color | undefined) ?? new THREE.Color(0x2f7fd8),
+      middle: (skyColors?.['middle']?.value as THREE.Color | undefined) ?? new THREE.Color(0x9ccbee),
+      haze: new THREE.Color(place),
+      sight: scene.fog instanceof THREE.Fog ? scene.fog.far : 2300,
+    })));
+    const { u, sky } = this;
+    u.uSunDir.value.set(...mood.sun).normalize();
+    tint(u.uSunColor, mood.sunlight);
+    tint(u.uHazeSun, mood.haze.toSun);
+    tint(u.uHazeAway, mood.haze.away);
+    u.uHaze.value.set(mood.haze.density, 1 / mood.haze.thins);
+    tint(u.uFillAbove, mood.fill.above);
+    tint(u.uFillSun, mood.fill.sunward);
+    tint(u.uFillAway, mood.fill.away);
+    tint(u.uFillGround, mood.fill.ground);
+    tint(u.uFloor, mood.floor);
+    u.uSeaDeep.value.set(mood.sea.deep);
+    u.uSeaShallow.value.set(mood.sea.shallow);
+    u.uGlitter.value = mood.sea.glitter;
+    tint(sky.uZenith, mood.sky.zenith);
+    tint(sky.uMiddle, mood.sky.middle);
+    tint(sky.uLow, mood.sky.low);
+    tint(sky.uGlow, mood.sky.glow);
+    tint(sky.uCloudLit, mood.sky.cloudLit);
+    tint(sky.uCloudShade, mood.sky.cloudShade);
+    tint(sky.uLand, mood.sky.land);
+    tint(sky.uLandLit, mood.sky.landLit);
+    sky.uClouds.value.set(mood.clouds, mood.cirrus);
+    this.painter.paint(renderer, this.kind === 'tabletop');
+    this.pass.setMood(mood, this.kind!);
+  }
+
+  adopt(root: THREE.Object3D): void {
+    root.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const { material } = object as THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>;
+      if (Array.isArray(material)) for (const m of material) this.dress(m, object);
+      else this.dress(material, object);
+    });
+  }
+
+  private dress(material: THREE.Material, mesh: THREE.Mesh): void {
+    const isNew = changeInto(material, this.kind!);
+    if (material instanceof THREE.ShaderMaterial) {
+      if (isNew) this.dressCustom(material);
+      if ('uAtlas' in material.uniforms && 'uNear' in material.uniforms) this.pools.push(mesh);
+      else if ('zenith' in material.uniforms && 'ground' in material.uniforms) this.skyColors = material.uniforms;
+      return;
+    }
+    let role = this.roles.get(material);
+    if (!role) {
+      role = roleOf(material, mesh);
+      this.roles.set(material, role);
+    }
+    if (role === 'flank') {
+      this.hasCliff = true;
+      shapeUp(mesh.geometry, true, { color: true });
+    } else if (role === 'bush') {
+      // Far bushes are specks: sharing corners is all they need.
+      const isFar = !mesh.receiveShadow && mesh.geometry.getAttribute('position').count < 180;
+      shapeUp(mesh.geometry, true, { rounds: isFar ? 0 : 1 });
+    }
+    if (role === 'body') this.matchGaps(material, mesh.geometry);
+    if (!isNew) return;
+    if (role === 'body' && mesh.renderOrder === 0) mesh.renderOrder = -0.5;
+    const before = material.onBeforeCompile;
+    const ownKey = Object.hasOwn(material, 'customProgramCacheKey') ? material.customProgramCacheKey : () => before.toString();
+    const { kind, u } = this;
+    material.onBeforeCompile = (shader, renderer) => {
+      before.call(material, shader, renderer);
+      filmShader(shader, role, role === 'body' ? { ...u, uGapPaint: this.gapPaint.get(material)! } : u, kind!);
+    };
+    material.customProgramCacheKey = () => `${kind}-${role}|${ownKey.call(material)}`;
+    material.needsUpdate = true;
+  }
+
+  /** Find the paint around the gaps between panels, so that far-off gaps can fade into it. */
+  private matchGaps(material: THREE.Material, geometry: THREE.BufferGeometry): void {
+    let paint = this.gapPaint.get(material);
+    if (!paint) this.gapPaint.set(material, (paint = { value: new THREE.Color(0.1, 0.1, 0.1) }));
+    if (this.gapSource.has(geometry)) return;
+    this.gapSource.add(geometry);
+    const color = geometry.getAttribute('color');
+    const surf = geometry.getAttribute('aSurf');
+    if (!color || !surf) return;
+    const sum = new THREE.Vector3();
+    let count = 0;
+    for (let i = 0; i < color.count; i += 7) {
+      if (surf.getZ(i) < 0.95) continue;
+      sum.x += color.getX(i);
+      sum.y += color.getY(i);
+      sum.z += color.getZ(i);
+      count++;
+    }
+    // Small parts have little paint, and often another colour.
+    if (count > 60) paint.value.setRGB(sum.x / count, sum.y / count, sum.z / count);
+  }
+
+  /** The game's hand-written shaders, recognised by the uniforms they read. */
+  private dressCustom(material: THREE.ShaderMaterial): void {
+    const has = (...names: string[]): boolean => names.every((name) => name in material.uniforms);
+    Object.assign(material.uniforms, this.u);
+    if (has('zenith', 'middle', 'haze', 'ground')) material.fragmentShader = SKY_FRAGMENT;
+    else if (has('deep', 'shallow', 'time')) material.fragmentShader = seaFragment(this.kind === 'tabletop');
+    else if (has('uAtlas', 'uNear')) Object.assign(material, { vertexShader: SPARK_VERTEX, fragmentShader: SPARK_FRAGMENT });
+    // Clouds and headlands are in the painted sky already.
+    else if ('USE_TINT' in material.defines) material.visible = false;
+    // Finished screen colours, brought back to light.
+    else if (!material.fragmentShader.includes('colorspace_fragment')) material.fragmentShader = material.fragmentShader.replace(/}\s*$/, '  gl_FragColor.rgb = pow(gl_FragColor.rgb, vec3(2.2)) * 1.15;\n}');
+    material.needsUpdate = true;
+  }
+
+  /** The light, whoever burns, and what the camera should be looking at. */
+  private survey(scene: THREE.Scene): void {
+    this.pools.length = 0;
+    this.hasCliff = false;
+    this.sun = this.subject = null;
+    this.adopt(scene);
+    scene.traverse((o) => {
+      if (o instanceof THREE.DirectionalLight) this.sun ??= o;
+      else if ((o.name.startsWith('car-') || o.name.startsWith('ride-')) && !o.name.includes('effects') && o.parent === scene) this.subject = o;
+    });
+  }
+
+  /** Aim the game's sun where this look wants it. Whole texels only, so that shadow edges don't crawl. */
+  private aimSun(light: THREE.DirectionalLight): void {
+    const { shadow, target, position } = light;
+    const { uSunDir } = this.u;
+    this.keptPosition.copy(position);
+    this.keptColor.copy(light.color).multiplyScalar(light.intensity);
+    const distance = position.distanceTo(target.position);
+    const { camera, mapSize } = shadow;
+    this.u.uShadowStep.value = (camera.right - camera.left) / mapSize.x / (camera.far - camera.near);
+    this.right.crossVectors(camera.up, uSunDir.value).normalize();
+    this.up.crossVectors(uSunDir.value, this.right).normalize();
+    const v = this.v.copy(target.position);
+    for (const [axis, size] of [[this.right, (camera.right - camera.left) / mapSize.x], [this.up, (camera.top - camera.bottom) / mapSize.y]] as const) {
+      const along = v.dot(axis);
+      v.addScaledVector(axis, Math.round(along / size) * size - along);
+    }
+    position.copy(v).addScaledVector(uSunDir.value, distance);
+    light.updateMatrixWorld();
+    this.sunLight.copy(this.u.uSunColor.value).multiplyScalar(1 / light.intensity);
+    light.color.copy(this.sunLight);
+  }
+
+  /** One soft light in the middle of all the flames, as bright as there are many. */
+  private tendFire(camera: THREE.PerspectiveCamera): void {
+    this.pass.smokeMaterial.uniforms['uTime']!.value = (performance.now() / 1000) % 600;
+    let total = 0;
+    this.v.set(0, 0, 0);
+    for (const { geometry, visible } of this.pools) {
+      if (!visible) continue;
+      const g = geometry as THREE.InstancedBufferGeometry;
+      const place = g.getAttribute('iPlace').array;
+      const shade = g.getAttribute('iTint').array;
+      const kind = g.getAttribute('iKind').array;
+      for (let i = 0; i < g.instanceCount; i++) {
+        const k = kind[i] === FLAME ? place[i * 4 + 3]! * shade[i * 4 + 3]! : kind[i] === SPARK ? shade[i * 4 + 3]! * 0.035 : 0;
+        if (k === 0) continue;
+        total += k;
+        this.v.x += place[i * 4]! * k;
+        this.v.y += place[i * 4 + 1]! * k;
+        this.v.z += place[i * 4 + 2]! * k;
+      }
+    }
+    if (total > 0) this.fireAt.copy(this.v).multiplyScalar(1 / total);
+    this.fireLevel += (Math.min(1.6, total * 0.8) - this.fireLevel) * 0.3;
+    if (this.fireLevel < 0.004) this.fireLevel = 0;
+    const { uBlaze, uBlazeColor } = this.u;
+    uBlaze.value.set(this.fireAt.x, this.fireAt.y + 0.25, this.fireAt.z, 0.14);
+    uBlazeColor.value.setRGB(1, 0.4, 0.09).multiplyScalar(26 * this.fireLevel);
+    const s = this.pass.smokeMaterial.uniforms;
+    (s['uBlazeView']!.value as THREE.Vector4).copy(uBlaze.value).setW(1).applyMatrix4(camera.matrixWorldInverse).setW(0.14);
+    (s['uSunView']!.value as THREE.Vector3).copy(this.u.uSunDir.value).transformDirection(camera.matrixWorldInverse);
+    (s['uUpView']!.value as THREE.Vector3).set(0, 1, 0).transformDirection(camera.matrixWorldInverse);
+  }
+
+  /** A parked car is a portrait: what is behind it goes soft. On the move everything has to be sharp. */
+  private focus(camera: THREE.PerspectiveCamera): void {
+    const { subject, pass } = this;
+    if (!subject) {
+      pass.focusing = 0;
+      pass.isStill = false;
+      return;
+    }
+    const moved = this.wasAt.distanceTo(subject.position);
+    this.wasAt.copy(subject.position);
+    this.stillFor = moved < 0.012 ? Math.min(40, this.stillFor + 1) : 0;
+    const distance = this.v.setFromMatrixPosition(camera.matrixWorld).distanceTo(subject.position);
+    const isMoving = this.stillFor < 4;
+    if (this.kind === 'tabletop' && isMoving) {
+      // A model photographed from close by: soft at both ends, sharp for as far as anybody needs to steer.
+      pass.focus.set(Math.min(4.5, distance * 0.7), 95, 260, 0.7);
+      pass.isStill = false;
+      pass.focusing = distance < 1.7 || !this.canFocus ? 0 : 1;
+      return;
+    }
+    const isRide = subject.name.startsWith('ride-');
+    const depth = isRide ? 1.1 : 2.9;
+    pass.focus.set(Math.max(0.4, distance - depth), distance + depth, isRide ? 9 : 16, 0.8);
+    pass.isStill = this.stillFor > 6;
+    pass.focusing = distance < 1.7 || !this.canFocus ? 0 : smoothstep(this.stillFor, 4, 30);
+  }
+
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+    this.survey(scene);
+    this.goTo(renderer, scene);
+    if (this.hasCliff) tint(this.u.uFillCliff, this.mood!.fill.cliff);
+    else this.u.uFillCliff.value.setScalar(0);
+    camera.updateMatrixWorld();
+    this.tendFire(camera);
+    this.focus(camera);
+    this.u.uPixels.value = (camera.projectionMatrix.elements[5]! * this.height) / 2;
+    const light = this.sun;
+    if (light) this.aimSun(light);
+    this.pass.showSmoke(this.pools);
+    this.pass.render(renderer, scene, camera);
+    if (!light) return;
+    light.position.copy(this.keptPosition);
+    light.color.copy(this.keptColor).multiplyScalar(1 / light.intensity);
+    light.updateMatrixWorld();
+  }
+
+  dispose(): void {
+    this.pass.dispose();
+    this.painter.dispose();
+    this.maps.dispose();
+    this.road.dispose();
+  }
+}

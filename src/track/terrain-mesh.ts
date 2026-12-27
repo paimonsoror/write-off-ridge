@@ -16,26 +16,12 @@ import {
   COL_ROAD_LEFT,
   COL_ROAD_RIGHT,
 } from './terrain-grid.ts';
+import { snowGroundTexture, snowRoadTexture } from '../weather/textures.ts';
+import { snowSparkle, wetFilm, wetnessOf } from '../weather/wet.ts';
 import { asphaltTexture, cliffTexture, groundTexture } from './textures.ts';
 
 const ASPHALT_TILE_M = 32;
 const GROUND_TILE_M = 7;
-
-const GRASS_COLORS = [rgb(0x5cb531), rgb(0x7ccb3b), rgb(0x46a033)];
-const VERGE_DIRT = rgb(0xcfa468);
-const PIT_DIRT = rgb(0xa8683c);
-const PIT_DARK = rgb(0x5e3823);
-const DROP_CONCRETE = rgb(0xbfbab0);
-const SLOPE_ROCK = [rgb(0xc78a52), rgb(0xa85f3c), rgb(0xdcab70)];
-const STRATA = [0xd99a55, 0xb9583a, 0xefcf9a, 0xc9743f, 0x9a4630, 0xe6b978, 0xb8633c, 0xf0d7a8, 0xcf8347].map((hex) => rgb(hex));
-
-/** Beds dip through the road's own descent, so the wall keeps changing colour on the way down. */
-function strataColor(layer: number, s: number, seed: number): Rgb {
-  const depth = layer + (seed % 5) + (s + 100) / 330 + hash2(layer, 5, seed + 59) * 0.8;
-  const bed = Math.floor(depth);
-  const blend = smoothstep((depth - bed - 0.94) / 0.06);
-  return mixRgb(STRATA[bed % STRATA.length], STRATA[(bed + 1) % STRATA.length], blend);
-}
 
 export interface TerrainMeshes {
   spans: SpanMesh[];
@@ -50,9 +36,25 @@ export function buildTerrainMeshes(course: Course, anisotropy: number): TerrainM
   const road = new SpanBuilder();
   const ground = new SpanBuilder();
   const cliff = new SpanBuilder();
-  const { terrain, line, plan } = course;
+  const { terrain, line, plan, spec } = course;
   const { rows, positions } = terrain;
-  const seed = plan.seed;
+  const { seed, lengthM } = plan;
+  const { paint } = spec;
+  const isWinter = spec.season === 'winter';
+  const cover = paint.cover.map((hex) => rgb(hex));
+  const verge = rgb(paint.verge);
+  const pitWall = rgb(paint.pitWall);
+  const pitFloor = rgb(paint.pitFloor);
+  const dropFace = rgb(paint.dropFace);
+  const slope = paint.slope.map((hex) => rgb(hex));
+  const strata = paint.strata.map((hex) => rgb(hex));
+  /** Beds dip through the road's own descent, so the wall keeps changing colour on the way down. */
+  const strataColor = (layer: number, s: number): Rgb => {
+    const depth = layer + (seed % 5) + (s + 100) / 330 + hash2(layer, 5, seed + 59) * 0.8;
+    const bed = Math.floor(depth);
+    const blend = smoothstep((depth - bed - 0.94) / 0.06);
+    return mixRgb(strata[bed % strata.length], strata[(bed + 1) % strata.length], blend);
+  };
   const at = (row: number, column: number): Vec3 => {
     const o = terrain.vertex(row, column) * 3;
     return { x: positions[o], y: positions[o + 1], z: positions[o + 2] };
@@ -65,11 +67,11 @@ export function buildTerrainMeshes(course: Course, anisotropy: number): TerrainM
   const grassColor = (row: number, column: number): Rgb => {
     const { s } = rows[row];
     const t = 0.5 + 0.5 * noise2(s / 11, column * 1.7, seed + 51);
-    let color = mixRgb(mixRgb(GRASS_COLORS[2], GRASS_COLORS[0], Math.min(1, t * 2)), GRASS_COLORS[1], Math.max(0, t * 2 - 1));
+    let color = mixRgb(mixRgb(cover[2], cover[0], Math.min(1, t * 2)), cover[1], Math.max(0, t * 2 - 1));
     // Dusty strip along the asphalt and at the cliff foot.
     const dust = 0.5 + 0.5 * noise1(s / 6 + column * 9, seed + 52);
-    if (column === COL_ROAD_LEFT || column === COL_ROAD_RIGHT) color = mixRgb(color, VERGE_DIRT, 0.45 + 0.5 * dust);
-    else if (column === COL_CLIFF_BASE) color = mixRgb(color, VERGE_DIRT, 0.25 + 0.7 * dust);
+    if (column === COL_ROAD_LEFT || column === COL_ROAD_RIGHT) color = mixRgb(color, verge, 0.45 + 0.5 * dust);
+    else if (column === COL_CLIFF_BASE) color = mixRgb(color, verge, 0.25 + 0.7 * dust);
     return color;
   };
 
@@ -94,7 +96,7 @@ export function buildTerrainMeshes(course: Course, anisotropy: number): TerrainM
           const v1 = next.s / ASPHALT_TILE_M;
           const tone = (r: number, col: number): Rgb => {
             const k = 0.93 + 0.1 * noise2(rows[r].s / 37, col * 0.8, seed + 53);
-            return [k, k * 0.995, k * 0.985];
+            return [k * paint.road[0], k * paint.road[1], k * paint.road[2]];
           };
           const n0 = frames[i].up;
           const n1 = frames[i + 1].up;
@@ -111,20 +113,20 @@ export function buildTerrainMeshes(course: Course, anisotropy: number): TerrainM
           const isFlat = row.s !== next.s && column < COL_ROAD_RIGHT + 1;
           const uv = isFlat ? groundUv : wallUv;
           // Darker toward the bottom: cheap occlusion, and the pit reads as deep.
-          const shade = (sink: number): Rgb => mixRgb(PIT_DIRT, PIT_DARK, Math.min(1, sink / 2.4));
+          const shade = (sink: number): Rgb => mixRgb(pitWall, pitFloor, Math.min(1, sink / 2.4));
           const near = shade(row.sink);
           const far = shade(next.sink);
           const isSideWall = column === COL_ROAD_RIGHT + 1;
-          ground.quad(a, b, c, d, [uv(a), uv(b), uv(c), uv(d)], [near, isSideWall ? PIT_DIRT : near, isSideWall ? PIT_DIRT : far, far]);
+          ground.quad(a, b, c, d, [uv(a), uv(b), uv(c), uv(d)], [near, isSideWall ? pitWall : near, isSideWall ? pitWall : far, far]);
           break;
         }
         case 'concrete':
-          ground.quad(a, b, c, d, [wallUv(a), wallUv(b), wallUv(c), wallUv(d)], DROP_CONCRETE);
+          ground.quad(a, b, c, d, [wallUv(a), wallUv(b), wallUv(c), wallUv(d)], dropFace);
           break;
         case 'slope': {
-          const base = SLOPE_ROCK[Math.floor(hash2(i, column, seed + 54) * 3)];
-          const grassy = column === COL_LEDGE_EDGE && hash2(i, 9, seed + 55) < 0.55 ? 0.6 : 0.1;
-          ground.quad(a, b, c, d, [wallUv(a), wallUv(b), wallUv(c), wallUv(d)], mixRgb(base, GRASS_COLORS[2], grassy));
+          const base = slope[Math.floor(hash2(i, column, seed + 54) * 3)];
+          const grassy = column === COL_LEDGE_EDGE && hash2(i, 9, seed + 55) < paint.slopeCover ? 0.6 : 0.1;
+          ground.quad(a, b, c, d, [wallUv(a), wallUv(b), wallUv(c), wallUv(d)], mixRgb(base, cover[2], grassy));
           break;
         }
         case 'cliff': {
@@ -135,14 +137,15 @@ export function buildTerrainMeshes(course: Course, anisotropy: number): TerrainM
           const u0 = row.s / 12;
           const u1 = next.s / 12;
           if (isFace) {
-            const base = strataColor(layer, row.s, seed);
+            const base = strataColor(layer, row.s);
             const tint = scaleRgb(base, 0.9 + 0.2 * hash2(i, layer, seed + 56));
             const foot = scaleRgb(tint, 0.68);
             const footNext = foot;
             cliff.quad(a, b, c, d, [[u0, v(a)], [u0, v(b)], [u1, v(c)], [u1, v(d)]], [tint, foot, footNext, tint]);
+            if (isWinter && column > 0) addSnowLip(ground, a, d, frames[i].right, frames[i + 1].right, i * 16 + layer);
           } else {
-            const isGrassy = hash2(Math.floor(i / 3), layer, seed + 57) < 0.5;
-            const base = isGrassy ? GRASS_COLORS[Math.floor(hash2(i, layer, 3) * 3)] : scaleRgb(strataColor(layer + 2, row.s, seed), 1.05);
+            const isGrassy = hash2(Math.floor(i / 3), layer, seed + 57) < paint.ledgeCover;
+            const base = isGrassy ? cover[Math.floor(hash2(i, layer, 3) * 3)] : scaleRgb(strataColor(layer + 2, row.s), 1.05);
             ground.quad(a, b, c, d, [groundUv(a), groundUv(b), groundUv(c), groundUv(d)], base);
           }
           break;
@@ -154,12 +157,12 @@ export function buildTerrainMeshes(course: Course, anisotropy: number): TerrainM
     const far = at(i + 1, 0);
     const back = (p: Vec3, f: (typeof frames)[number], k: number): Vec3 => ({
       x: p.x - f.right.x * k,
-      y: p.y + k * 0.32 * capRise(row.s),
+      y: p.y + k * 0.32 * capRise(row.s, lengthM),
       z: p.z - f.right.z * k,
     });
     const nearBack = back(near, frames[i], 9);
     const farBack = back(far, frames[i + 1], 9);
-    const turf = GRASS_COLORS[Math.floor(hash2(i, 1, seed + 58) * 3)];
+    const turf = cover[Math.floor(hash2(i, 1, seed + 58) * 3)];
     ground.quad(nearBack, near, far, farBack, [groundUv(nearBack), groundUv(near), groundUv(far), groundUv(farBack)], turf);
     const lipNear = { ...near, y: near.y - 0.5 - 0.7 * hash2(i, 2, seed) };
     const lipFar = { ...far, y: far.y - 0.5 - 0.7 * hash2(i + 1, 2, seed) };
@@ -171,14 +174,16 @@ export function buildTerrainMeshes(course: Course, anisotropy: number): TerrainM
     ground.quad(near, lipNear, lipFar, far, [wallUv(near), wallUv(lipNear), wallUv(lipFar), wallUv(far)], scaleRgb(turf, 0.85));
   }
 
-  const asphalt = asphaltTexture(anisotropy);
-  const groundMap = groundTexture(Math.min(4, anisotropy));
+  const asphalt = isWinter ? snowRoadTexture(anisotropy) : asphaltTexture(anisotropy);
+  const groundMap = (isWinter ? snowGroundTexture : groundTexture)(Math.min(4, anisotropy));
   const cliffMap = cliffTexture(Math.min(4, anisotropy));
-  const roadMaterial = sceneryMaterial({ map: asphalt, vertexColors: true });
-  const groundMaterial = sceneryMaterial({ map: groundMap, vertexColors: true });
-  const cliffMaterial = sceneryMaterial({ map: cliffMap, vertexColors: true });
+  const snow = isWinter ? snowSparkle(course.spec) : undefined;
+  const wetness = wetnessOf(course.spec);
+  const roadMaterial = sceneryMaterial({ name: 'road', map: asphalt, vertexColors: true }, wetness > 0 ? wetFilm(course.spec, wetness) : snow);
+  const groundMaterial = sceneryMaterial({ name: 'ground', map: groundMap, vertexColors: true }, snow);
+  const cliffMaterial = sceneryMaterial({ name: 'cliff', map: cliffMap, vertexColors: true });
 
-  const flankMaterial = sceneryMaterial({ vertexColors: true });
+  const flankMaterial = sceneryMaterial({ name: 'mountain', vertexColors: true });
   const { mesh: flank, trees } = buildFlank(course, flankMaterial);
   return {
     spans: [road.build(roadMaterial), ground.build(groundMaterial), cliff.build(cliffMaterial)],
@@ -193,20 +198,40 @@ export function buildTerrainMeshes(course: Course, anisotropy: number): TerrainM
   };
 }
 
+/** Snow hanging over the brink of a ledge between two stations, in two or three rounded tongues. */
+function addSnowLip(out: SpanBuilder, near: Vec3, far: Vec3, rightNear: Vec3, rightFar: Vec3, key: number): void {
+  const parts = 2;
+  const at = (t: number, down: number, forward: number): Vec3 => ({
+    x: lerp(near.x, far.x, t) + lerp(rightNear.x, rightFar.x, t) * forward,
+    y: lerp(near.y, far.y, t) - down,
+    z: lerp(near.z, far.z, t) + lerp(rightNear.z, rightFar.z, t) * forward,
+  });
+  const uv: readonly [Uv, Uv, Uv, Uv] = [[0, 0], [0.2, 0], [0.2, 0.2], [0, 0.2]];
+  const hang = (n: number): number => 0.35 + 1.15 * hash2(key + n * 16, n % parts, 97) ** 2;
+  for (let n = 0; n < parts; n++) {
+    const [t0, t1] = [n / parts, (n + 1) / parts];
+    // Ends of neighbouring pieces meet because the next station's key is this one's plus 16.
+    const [d0, d1] = [n === 0 ? hang(0) : 1.5 * hang(0) * 0.6 + 0.2, n === 0 ? 1.5 * hang(0) * 0.6 + 0.2 : 0.35 + 1.15 * hash2(key + 16, 0, 97) ** 2];
+    out.quad(at(t0, d0, 0.16), at(t1, d1, 0.16), at(t1, -0.12, 0.2), at(t0, -0.12, 0.2), uv, SNOW_LIP);
+  }
+}
+const SNOW_LIP: Rgb = [0.92, 0.96, 1];
+
 /** Paint the mountain and plant its woods. */
 function buildFlank(course: Course, material: THREE.Material): { mesh: SpanMesh; trees: InstanceItem[] } {
   const { rows: flankRows, lefts, rights, sea } = course.flank;
   const { seed } = course.plan;
+  const { paint, plants } = course.spec;
   const leftSteps = lefts[0]!;
   const rightSteps = rights[0]!;
 
   const builder = new SpanBuilder();
-  const meadow = [rgb(0x4ea23a), rgb(0x6bbb3f), rgb(0x3b8c3c), rgb(0x9cc650)];
-  const forest = rgb(0x2c7440);
-  const scree = [rgb(0xcf9558), rgb(0xb06a42), rgb(0xe0b67e)];
-  const sand = rgb(0xf4e2b0);
+  const meadow = paint.meadow.map((hex) => rgb(hex));
+  const forest = rgb(paint.forest);
+  const scree = paint.scree.map((hex) => rgb(hex));
+  const shore = rgb(paint.shore);
   const uv: Uv = [0, 0];
-  const paint = (a: Vec3, b: Vec3, c: Vec3, key: number): Rgb => {
+  const colorOf = (a: Vec3, b: Vec3, c: Vec3, key: number): Rgb => {
     const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
     const vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
@@ -214,14 +239,14 @@ function buildFlank(course: Course, material: THREE.Material): { mesh: SpanMesh;
     const height = Math.max(a.y, b.y, c.y) - sea;
     const roll = hash2(key, 7, seed + 65);
     const wood = noise2(a.x / 60, a.z / 60, seed + 66);
-    if (height < 3.5) return sand;
+    if (height < 3.5) return shore;
     let color = meadow[Math.floor(roll * 4)];
     if (wood > 0.1) color = mixRgb(color, forest, 0.7);
-    return mixRgb(color, scree[Math.floor(roll * 3)], smoothstep((steep - 0.2) / 0.22));
+    return mixRgb(color, scree[Math.floor(roll * 3)], smoothstep((steep - paint.bareFrom) / 0.22));
   };
   const face = (a: Vec3, b: Vec3, c: Vec3, d: Vec3, key: number): void => {
     for (const [k, [p, q, r]] of [[a, b, c], [a, c, d]].entries()) {
-      const color = paint(p, q, r, key * 2 + k);
+      const color = colorOf(p, q, r, key * 2 + k);
       builder.tri(p, q, r, [uv, uv, uv], [color, color, color]);
     }
   };
@@ -235,19 +260,19 @@ function buildFlank(course: Course, material: THREE.Material): { mesh: SpanMesh;
     }
   }
 
-  const trees = scatterTrees(flankRows, lefts, rights, sea, seed);
+  const trees = scatterTrees(flankRows, lefts, rights, sea, seed, plants.woodColors);
   const mesh = builder.build(material, { receive: false });
   mesh.setWindow(-Infinity, 0, Infinity);
   return { mesh, trees };
 }
 
 /** Woods on the mountainside, thickest where the flank is painted dark green. */
-function scatterTrees(rows: readonly FlankRow[], lefts: readonly Vec3[][], rights: readonly Vec3[][], sea: number, seed: number): InstanceItem[] {
+function scatterTrees(rows: readonly FlankRow[], lefts: readonly Vec3[][], rights: readonly Vec3[][], sea: number, seed: number, colors: readonly number[]): InstanceItem[] {
   const items: InstanceItem[] = [];
   const position = new THREE.Vector3();
   const rotation = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
-  const greens = [0x4a9a3e, 0x5fb044, 0x3b8a44, 0x7cbf4a].map((hex) => rgb(hex));
+  const greens = colors.map((hex) => rgb(hex));
   for (let i = 0; i < rows.length - 1; i++) {
     for (const [sideKey, columns] of [lefts, rights].entries()) {
       const steps = columns[i].length - 1;

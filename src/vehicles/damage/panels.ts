@@ -3,7 +3,7 @@ import type { DamageZone } from '../../shared/contract.ts';
 import type { PartName } from '../mesh/kit.ts';
 import type { DentableMesh } from './dents.ts';
 
-interface PanelRule {
+export interface PanelRule {
   /** Damage zone whose running total also wears this panel's fixings, and by how much. */
   zone: DamageZone;
   share: number;
@@ -28,8 +28,8 @@ const turn = new THREE.Quaternion();
 const offset = new THREE.Vector3();
 
 /** A bolted-on part: fixed, then swinging on what is left of its mounts, then airborne. */
-export class Panel {
-  readonly name: PartName;
+export class Panel<Name extends string = PartName> {
+  readonly name: Name;
   readonly dent: DentableMesh;
   readonly rule: PanelRule;
   readonly pivot = new THREE.Vector3();
@@ -50,7 +50,7 @@ export class Panel {
   angle = 0;
   private speed = 0;
 
-  constructor(name: PartName, dent: DentableMesh, rule: PanelRule) {
+  constructor(name: Name, dent: DentableMesh, rule: PanelRule) {
     this.name = name;
     this.dent = dent;
     this.rule = rule;

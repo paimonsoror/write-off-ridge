@@ -204,6 +204,31 @@ const conePoints = new Float32Array([
   -0.05, CONE_HALF_HEIGHT, 0.05,
 ]);
 
+/** Balls of a snowman as [height of the centre, radius], and the giant ones that come down the hill. */
+export const SNOWMAN = [[0.4, 0.44], [0.98, 0.32], [1.42, 0.22]] as const;
+export const SNOWMAN_HALF_HEIGHT = 0.82;
+export const SNOWBALL_RADIUS = 1.15;
+export const POLE = { half: 0.05, halfHeight: 0.95 } as const;
+
+/** Points spread evenly over a sphere. */
+function ballPoints(count: number, radius: number, y = 0): number[] {
+  const points: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const h = 1 - (2 * (i + 0.5)) / count;
+    const r = Math.sqrt(1 - h * h);
+    points.push(Math.cos(i * 2.399963) * r * radius, y + h * radius, Math.sin(i * 2.399963) * r * radius);
+  }
+  return points;
+}
+
+/** Cut off flat at the bottom, so that it stands. */
+function snowmanHull(): Float32Array {
+  const points = SNOWMAN.flatMap(([y, r]) => ballPoints(14, r, y - SNOWMAN_HALF_HEIGHT));
+  for (let i = 1; i < points.length; i += 3) points[i] = Math.max(-SNOWMAN_HALF_HEIGHT, points[i]!);
+  for (let i = 0; i < 6; i++) points.push(Math.cos(i * 1.047) * 0.36, -SNOWMAN_HALF_HEIGHT, Math.sin(i * 1.047) * 0.36);
+  return new Float32Array(points);
+}
+
 export const PROP_SHAPES: Readonly<Record<PropPlan['kind'], PropShape>> = {
   barrel: {
     shape: { type: 'cylinder', halfHeight: BARREL_HALF_HEIGHT, radius: BARREL_RADIUS },
@@ -216,4 +241,16 @@ export const PROP_SHAPES: Readonly<Record<PropPlan['kind'], PropShape>> = {
     massKg: 38,
     standHeight: CRATE_HALF,
   },
+  snowman: { shape: { type: 'hull', points: snowmanHull() }, massKg: 42, standHeight: SNOWMAN_HALF_HEIGHT },
+  snowball: { shape: { type: 'hull', points: new Float32Array(ballPoints(64, SNOWBALL_RADIUS)) }, massKg: 340, standHeight: SNOWBALL_RADIUS },
+  gate_pole: {
+    shape: { type: 'box', halfExtents: { x: POLE.half, y: POLE.halfHeight, z: POLE.half } },
+    massKg: 3,
+    standHeight: POLE.halfHeight,
+  },
 };
+
+/** A car somebody left in the road before it snowed. */
+export const SNOWED_CAR = { halfWidth: 0.92, halfHeight: 0.74, halfLength: 2.1 } as const;
+/** An abandoned snowplough: half its size, and how far the blade sticks out in front. */
+export const PLOUGH = { halfWidth: 1.3, halfHeight: 1.5, halfLength: 3.7, blade: 1.1, bladeHalfWidth: 1.75 } as const;

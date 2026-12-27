@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import type { Vec3 } from '../shared/contract.ts';
 import type { Centerline } from './centerline.ts';
-import { LENGTH_M, ROAD_HALF } from './course-plan.ts';
-import type { RampPlan } from './course-plan.ts';
-import { SINK, barrierCorners, bumpStations, rampStart, rampStations, washboardStations } from './hazard-shapes.ts';
+import { ROAD_HALF } from './course-plan.ts';
+import type { ParkedPlan, RampPlan } from './course-plan.ts';
+import { PLOUGH, SINK, SNOWED_CAR, barrierCorners, bumpStations, rampStart, rampStations, washboardStations } from './hazard-shapes.ts';
 import type { Station } from './hazard-shapes.ts';
 import { sceneryMaterial } from './materials.ts';
 import { PILLAR_SINK, RAIL_BOTTOM, RAIL_THICKNESS, RAIL_TOP, pillarRotation, railLateral } from './layout.ts';
@@ -54,6 +54,7 @@ export function buildHazardMeshes(course: Course, anisotropy: number): HazardMes
     addBarrier(barriers, barrierCorners(line, barrier));
   }
   addRails(steel, course);
+  for (const parked of plan.parked) (parked.kind === 'car' ? addSnowedCar : addPlough)(steel, line, parked);
   addDecals(decals, course);
 
   const textures = {
@@ -63,14 +64,15 @@ export function buildHazardMeshes(course: Course, anisotropy: number): HazardMes
     pillar: pillarTexture(anisotropy),
     decal: decalTexture(anisotropy),
   };
-  const lambert = (map: THREE.Texture | null): THREE.MeshLambertMaterial => sceneryMaterial({ map, vertexColors: true });
+  const lambert = (name: string, map: THREE.Texture | null): THREE.MeshLambertMaterial => sceneryMaterial({ name, map, vertexColors: true });
   const materials = {
-    ramp: lambert(textures.ramp),
-    bump: lambert(textures.bump),
-    barrier: lambert(textures.barrier),
-    steel: lambert(null),
-    pillar: sceneryMaterial({ map: textures.pillar }),
+    ramp: lambert('ramp', textures.ramp),
+    bump: lambert('bump', textures.bump),
+    barrier: lambert('barrier', textures.barrier),
+    steel: lambert('steel', null),
+    pillar: sceneryMaterial({ name: 'pillar', map: textures.pillar, color: course.spec.paint.column }),
     decal: sceneryMaterial({
+      name: 'road-paint',
       map: textures.decal,
       vertexColors: true,
       transparent: true,
@@ -263,6 +265,73 @@ function addRails(out: SpanBuilder, course: Course): void {
   }
 }
 
+// ------------------------------------------------------------------ the plough
+
+type PlaceBox = (x: number, y: number, ahead: number, hx: number, hy: number, hz: number, color: Rgb) => void;
+
+/** Boxes in a road frame: metres right, up and ahead of `base`, then half sizes. */
+function boxesAt(out: SpanBuilder, f: ReturnType<Centerline['frame']>, base: Vec3): PlaceBox {
+  return (x, y, ahead, hx, hy, hz, color) =>
+    out.box(
+      {
+        x: base.x + f.right.x * x + f.up.x * y + f.tangent.x * ahead,
+        y: base.y + f.right.y * x + f.up.y * y + f.tangent.y * ahead,
+        z: base.z + f.right.z * x + f.up.z * y + f.tangent.z * ahead,
+      },
+      { x: f.right.x * hx, y: f.right.y * hx, z: f.right.z * hx },
+      { x: f.up.x * hy, y: f.up.y * hy, z: f.up.z * hy },
+      { x: -f.tangent.x * hz, y: -f.tangent.y * hz, z: -f.tangent.z * hz },
+      color,
+    );
+}
+
+/** Mostly snow by now, with a parking ticket. */
+function addSnowedCar(out: SpanBuilder, line: Centerline, { s, lateral }: ParkedPlan): void {
+  const { halfWidth: w, halfHeight, halfLength: l } = SNOWED_CAR;
+  const box = boxesAt(out, line.frame(s), line.point(s, lateral));
+  const paint = rgb([0xe2251f, 0x12a37f, 0xffc91a, 0x8e3bd1, 0xff7a14][Math.round(s) % 5]!);
+  const [snow, shade, dark, red] = [WHITE, rgb(0xd3e0ff), rgb(0x26305a), rgb(0xff3b30)];
+  const top = halfHeight * 2;
+  out.span(s - l, s + l);
+  box(0, 0.5, 0, w, 0.3, l, paint);
+  box(0, 0.98, -0.15, w * 0.86, 0.22, l * 0.56, dark);
+  for (const x of [-w * 0.8, w * 0.8]) for (const ahead of [-1.3, 1.3]) box(x, 0.24, ahead, 0.13, 0.26, 0.32, dark);
+  for (const x of [-w * 0.74, w * 0.74]) box(x, 0.62, -l, 0.14, 0.09, 0.03, red);
+  box(0, 0.42, -l, 0.26, 0.08, 0.03, snow);
+  // Snow: on the roof, the bonnet and the boot, sagging a little at the edges.
+  box(0, top - 0.14, -0.15, w * 0.92, 0.16, l * 0.6, snow);
+  box(0, top + 0.06, -0.15, w * 0.74, 0.12, l * 0.46, snow);
+  box(0, 0.88, 1.45, w * 0.98, 0.1, 0.72, snow);
+  box(0, 0.88, -1.68, w * 0.98, 0.1, 0.44, snow);
+  for (const x of [-w, w]) box(x * 1.02, 0.1, 0, 0.16, 0.14, l * 0.96, shade);
+  box(w * 0.36, 1.0, -l * 0.7, 0.13, 0.09, 0.04, rgb(0xffe14a));
+}
+
+/** Seen mostly from behind, in the last second before you join it. Stays inside its two colliders. */
+function addPlough(out: SpanBuilder, line: Centerline, { s, lateral }: ParkedPlan): void {
+  const f = line.frame(s);
+  const { halfWidth: w, halfLength: l, blade, bladeHalfWidth } = PLOUGH;
+  const orange = rgb(0xff7a14);
+  const [dark, tire, glass, cream, yellow, red] = [rgb(0x2a3350), rgb(0x1c2233), rgb(0x9fe0ff), rgb(0xf8f5ec), rgb(0xffc91a), rgb(0xe2251f)];
+  const box = boxesAt(out, f, line.point(s, lateral));
+  out.span(s - l, s + l + blade);
+  box(0, 0.72, 0, w * 0.86, 0.2, l * 0.98, dark);
+  for (const side of [-1, 1]) for (const ahead of [-2.5, -1.2, 2.3]) box(side * (w - 0.18), 0.5, ahead, 0.18, 0.5, 0.52, tire);
+  // Grit hopper, with the stripes that were supposed to prevent this.
+  box(0, 1.78, -1.35, w, 0.86, 2.2, orange);
+  box(0, 2.68, -1.35, w * 0.88, 0.08, 2.05, dark);
+  for (let i = 0; i < 8; i++) box(-w + (w / 4) * (i + 0.5), 1.16, -l + 0.12, w / 8, 0.17, 0.1, i % 2 ? red : cream);
+  for (const side of [-1, 1]) box(side * w * 0.72, 1.62, -l + 0.12, 0.2, 0.13, 0.06, red);
+  box(0, 2.1, -l + 0.13, w * 0.5, 0.26, 0.05, yellow);
+  // Cab.
+  box(0, 1.5, 2.2, w * 0.94, 0.7, 1.25, orange);
+  box(0, 2.4, 2, w * 0.86, 0.32, 0.95, glass);
+  box(0, 2.8, 2, w * 0.92, 0.1, 1.05, orange);
+  for (const side of [-1, 1]) box(side * 0.7, 2.94, 2, 0.16, 0.06, 0.16, yellow);
+  // Blade, set over to one side.
+  for (let i = 0; i < 6; i++) box(-bladeHalfWidth + (bladeHalfWidth / 3) * (i + 0.5), 0.62, l + 0.35 + i * 0.1, bladeHalfWidth / 6, 0.58, 0.12, i % 2 ? yellow : dark);
+}
+
 // ------------------------------------------------------------------ pillars
 
 function buildPillars(course: Course, material: THREE.Material): InstanceField[] {
@@ -329,7 +398,7 @@ function addDecals(out: SpanBuilder, course: Course): void {
   const at = (value: number) => (): number => value;
 
   // Rumble strips on both edges through every real bend.
-  for (let s = -40; s < 3380; s += 4) {
+  for (let s = -40; s < plan.lengthM + 180; s += 4) {
     if (Math.abs(line.curvature(s + 2)) < 1 / 1100) continue;
     if (plan.gaps.some((g) => s + 4 > g.s0 && s < g.s1) || plan.drops.some((d) => s + 4 > d.s0 && s < d.s1)) continue;
     for (const side of [-1, 1]) strip('rumble', s, s + 4, at(side * 7.76), 0.26, { lift: 0.018 });
@@ -363,17 +432,18 @@ function addDecals(out: SpanBuilder, course: Course): void {
     countdown.forEach((back) => strip('lip', d.s0 - back, d.s0 - back + 1, at(0), ROAD_HALF));
   }
 
-  // Painted instructions.
-  for (const [s, lateral] of [[258, 0], [258, -4.6], [258, 4.6]]) strip('slow', s, s + 7, at(lateral), 1.7);
+  // Painted instructions: white on asphalt, dark on snow.
+  const color = course.spec.season === 'winter' ? rgb(0x1f3f9e) : WHITE;
+  for (const m of plan.roadMarks) if (m.text === 'slow') strip(m.text, m.s, m.s + m.length, at(m.lateral), m.halfWidth, { color });
   for (const r of plan.ramps) {
     const start = rampStart(r);
     for (const back of [15, 27]) {
       if (plan.ramps.some((o) => o !== r && Math.abs(o.lateral - r.lateral) < 3 && o.lip > start - back - 6 && o.lip < start)) continue;
-      strip('arrow', start - back, start - back + 5.5, at(r.lateral), 0.8);
+      strip('arrow', start - back, start - back + 5.5, at(r.lateral), 0.8, { color });
     }
   }
-  for (const d of plan.drops) for (const lateral of [-4, 4]) strip('brace', d.s0 - 34, d.s0 - 25, at(lateral), 2.1);
-  strip('jump', 822, 832, at(0), 2.6);
+  for (const d of plan.drops) for (const lateral of [-4, 4]) strip('brace', d.s0 - 34, d.s0 - 25, at(lateral), 2.1, { color });
+  for (const m of plan.roadMarks) if (m.text !== 'slow') strip(m.text, m.s, m.s + m.length, at(m.lateral), m.halfWidth, { color });
 
   // Contact shading: grounds everything, including what is beyond the shadow map.
   for (const p of plan.pillars) strip('shadow', p.s - p.size * 2.1, p.s + p.size * 2.1, at(p.lateral), p.size * 2.1, { step: 9 });
@@ -395,14 +465,15 @@ function addDecals(out: SpanBuilder, course: Course): void {
         [[middle[0], v], [middle[2], v], [middle[2], v], [middle[0], v]], WHITE, [n, n, n, n]);
     }
   }
-  strip('checker', LENGTH_M, LENGTH_M + 3, at(0), ROAD_HALF);
+  strip('checker', plan.lengthM, plan.lengthM + 3, at(0), ROAD_HALF);
   strip('checker', 2, 3.6, at(0), ROAD_HALF);
 
   // Wear and repairs, placed at random so the asphalt never visibly repeats.
   const isBroken = (s0: number, s1: number): boolean =>
     plan.gaps.some((g) => s1 > g.s0 - 1.2 && s0 < g.s1 + 1) || plan.drops.some((d) => s1 > d.s0 - 1.7 && s0 < d.s1 + 0.2);
-  for (let i = 0; i < 190; i++) {
-    const s = rng.range(-30, 3385);
+  const wear = course.spec.season === 'winter' ? 0 : Math.round((190 * plan.lengthM) / 3200);
+  for (let i = 0; i < wear; i++) {
+    const s = rng.range(-30, plan.lengthM + 185);
     const kind = rng.next();
     const [key, length, halfWidth, lateral]: [DecalKey, number, number, number] =
       kind < 0.36 ? ['crack', rng.range(4, 9), rng.range(0.45, 0.8), rng.range(-6.8, 6.8)]

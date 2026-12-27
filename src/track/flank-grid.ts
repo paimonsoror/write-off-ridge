@@ -1,17 +1,14 @@
 import type { ColliderShape, Vec3 } from '../shared/contract.ts';
 import type { Centerline } from './centerline.ts';
-import { LENGTH_M } from './course-plan.ts';
 import type { CoursePlan } from './course-plan.ts';
+import type { LandSpec } from './course-spec.ts';
 import { clamp, lerp, noise2, smoothstep } from './rng.ts';
-import { COL_SLOPE_FOOT, TERRAIN_END, TERRAIN_START } from './terrain-grid.ts';
+import { COL_SLOPE_FOOT, TERRAIN_START } from './terrain-grid.ts';
 import type { TerrainGrid } from './terrain-grid.ts';
 
-/** Sea level relative to the end of the course. */
-const SEA_BELOW_FINISH = 34;
-
-/** The mountain flattens out as the road reaches the coast. */
-export function capRise(s: number): number {
-  return 1 - smoothstep((s - LENGTH_M) / 160);
+/** The mountain flattens out as the road reaches the finish. */
+export function capRise(s: number, lengthM: number): number {
+  return 1 - smoothstep((s - lengthM) / 160);
 }
 
 export interface FlankRow {
@@ -37,9 +34,9 @@ export class FlankGrid {
   /** Height of the water. */
   readonly sea: number;
 
-  constructor(line: Centerline, plan: CoursePlan, terrain: TerrainGrid) {
-    this.sea = line.surfaceY(TERRAIN_END) - SEA_BELOW_FINISH;
-    const { rows, lefts, rights } = buildLattice(line, plan, terrain, this.sea);
+  constructor(line: Centerline, plan: CoursePlan, terrain: TerrainGrid, land: LandSpec) {
+    this.sea = line.surfaceY(terrain.endS) - land.seaBelowFinish;
+    const { rows, lefts, rights } = buildLattice(line, plan, terrain, land, this.sea);
     this.rows = rows;
     this.lefts = lefts;
     this.rights = rights;
@@ -99,9 +96,11 @@ function buildLattice(
   line: Centerline,
   plan: CoursePlan,
   terrain: TerrainGrid,
+  land: LandSpec,
   sea: number,
 ): { rows: FlankRow[]; lefts: Vec3[][]; rights: Vec3[][] } {
-  const seed = plan.seed;
+  const { seed, lengthM } = plan;
+  const terrainEnd = terrain.endS;
   const flankRows: FlankRow[] = [];
   const at = (row: number, column: number): Vec3 => {
     const o = terrain.vertex(row, column) * 3;
@@ -110,7 +109,7 @@ function buildLattice(
 
   // Behind the start the mountain rises; beyond the finish it slides into the sea.
   const first = line.frame(TERRAIN_START);
-  const last = line.frame(TERRAIN_END);
+  const last = line.frame(terrainEnd);
   for (const [k, rise] of [[260, 150], [170, 104], [95, 62], [38, 34], [3, 20]]) {
     const center = { x: first.position.x - first.tangent.x * k, y: first.position.y + rise, z: first.position.z - first.tangent.z * k };
     flankRows.push({ s: TERRAIN_START - k, center, heading: 0, left: { ...center, x: center.x - 24, y: center.y + 3 }, right: { ...center, x: center.x + 24, y: center.y - 8 }, isBeyond: true });
@@ -126,7 +125,7 @@ function buildLattice(
       s: row.s,
       center: f.position,
       heading: line.heading(row.s),
-      left: { x: left.x - f.right.x * 7, y: left.y + 7 * 0.32 * capRise(row.s) - 0.9, z: left.z - f.right.z * 7 },
+      left: { x: left.x - f.right.x * 7, y: left.y + 7 * 0.32 * capRise(row.s, lengthM) - 0.9, z: left.z - f.right.z * 7 },
       right: { x: right.x - f.right.x * 1.4, y: right.y + 1.2, z: right.z - f.right.z * 1.4 },
       isBeyond: false,
     });
@@ -139,7 +138,7 @@ function buildLattice(
       y: Math.max(lerp(p.y - 0.8, sea, t), sea - 3),
       z: p.z + last.tangent.z * k,
     });
-    flankRows.push({ s: TERRAIN_END + k, center: shift(last.position, 0), heading: line.heading(TERRAIN_END), left: shift(endLeft, -k * 0.5), right: shift(endRight, k * 0.2), isBeyond: true });
+    flankRows.push({ s: terrainEnd + k, center: shift(last.position, 0), heading: line.heading(terrainEnd), left: shift(endLeft, -k * 0.5), right: shift(endRight, k * 0.2), isBeyond: true });
   }
 
   const leftSteps = [0, 22, 50, 84, 125, 180, 260, 380];
@@ -147,24 +146,30 @@ function buildLattice(
   const lefts: Vec3[][] = [];
   const rights: Vec3[][] = [];
   for (const row of flankRows) {
-    const back = 1 - smoothstep((row.s - LENGTH_M + 500) / 620);
+    const back = 1 - smoothstep((row.s - lengthM + 500) / 620);
     lefts.push(leftSteps.map((distance, k) => {
       if (k === 0) return row.left;
       const x = row.left.x - distance * lerp(0.6, 1, back);
       const n = noise2(x / 74, row.left.z / 74, seed + 61) * 15 + noise2(x / 29, row.left.z / 29, seed + 62) * 5;
-      const ridge = Math.sin(Math.min(1, distance / 330) * Math.PI * 0.62) * 128;
-      const y = row.left.y + (ridge + n * Math.min(1, distance / 50)) * back - (1 - back) * (distance / 380) * (row.left.y - sea + 6);
+      const ridge = Math.sin(Math.min(1, distance / 330) * Math.PI * 0.62) * land.ridge;
+      const crag = land.peaks === 0 ? 0 : land.peaks * peak(x / 105, row.left.z / 105, seed + 68) * Math.min(1, distance / 120);
+      const y = row.left.y + (ridge + crag + n * Math.min(1, distance / 50)) * back - (1 - back) * (distance / 380) * (row.left.y - sea + 6);
       return { x, y: Math.max(y, sea - 4), z: row.left.z + noise2(k * 3, row.s / 20, seed) * 5 };
     }));
-    const reach = lerp(980, 130, clamp(row.s / TERRAIN_END, 0, 1) ** 0.8);
+    const reach = lerp(980, 130, clamp(row.s / terrainEnd, 0, 1) ** 0.8);
     rights.push(rightSteps.map((t, k) => {
       if (k === 0) return row.right;
       const x = row.right.x + t * reach;
       const fall = 1 - (1 - Math.min(1, t)) ** 1.75;
       const n = noise2(x / 95, row.right.z / 95, seed + 63) * 26 + noise2(x / 37, row.right.z / 37, seed + 64) * 9;
-      const y = lerp(row.right.y, sea - 1, fall) + n * Math.sin(Math.PI * Math.min(1, t)) * lerp(1, 0.25, clamp(row.s / TERRAIN_END, 0, 1));
+      const y = lerp(row.right.y, sea - 1, fall) + n * Math.sin(Math.PI * Math.min(1, t)) * lerp(1, 0.25, clamp(row.s / terrainEnd, 0, 1));
       return { x, y: k === rightSteps.length - 1 ? sea - 5 : Math.max(y, sea - 2), z: row.right.z + noise2(k * 5, row.s / 20, seed + 1) * 6 };
     }));
   }
   return { rows: flankRows, lefts, rights };
+}
+
+/** Noise folded over at its middle: sharp crests between round hollows, 0..1. */
+function peak(x: number, y: number, seed: number): number {
+  return (1 - Math.abs(noise2(x, y, seed))) ** 2;
 }

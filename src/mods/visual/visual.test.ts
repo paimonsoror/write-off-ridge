@@ -44,8 +44,10 @@ test('the fit table still matches the finished cars', () => {
     // The truck's roll hoop passes right over its bottle shelf.
     near(s.top(f.bottle.x, f.bottle.z - (id === 'baja_hauler' ? 0.1 : 0)), f.bottle.y, 0.03, `${id} bottle`);
     near(s.top(0, f.roof.z), f.roof.y, 0.04, `${id} roof`);
-    if (id !== 'micro_van') near(s.top(f.stack.x, f.stack.z), f.stack.y, 0.03, `${id} stack`);
-    blueprintFor(id).exhausts.forEach((p) => {
+    // Beside the bodywork on these two, with nothing underneath.
+    if (id !== 'micro_van' && id !== 'semi') near(s.top(f.stack.x, f.stack.z), f.stack.y, 0.03, `${id} stack`);
+    // Big Dolores breathes out through her stacks, which go when another exhaust comes.
+    if (id !== 'semi') blueprintFor(id).exhausts.forEach((p) => {
       assert.ok(f.pipes.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 0.05), `${id} tailpipe`);
     });
   }
@@ -92,13 +94,15 @@ test('a full loadout stays inside the drawing budget', () => {
       { tires: 'mud', suspension: 'lift', aero: 'big_wing', body: 'widebody', exhaust: 'side_pipes', nitrous: 'double_shot' },
       { tires: 'tall', suspension: 'stilts', aero: 'big_wing', body: 'trail_armor', exhaust: 'stacks', nitrous: 'double_shot' },
     ]) {
-      const { look } = build(id, mods);
+      const { look, vehicle } = build(id, mods);
       const size = (d: PartData | null): number => (d ? d.index.length / 3 : 0);
-      let extra = size(look.frame) + [...look.parts.values()].reduce((n, d) => n + size(d), 0);
-      if (look.wheel) extra += 4 * (size(look.wheel) - size(bp.wheel));
+      const added = vehicle.parts.filter((p) => p.slot !== 'fixture').map((p) => look.parts.get(p.id)!);
+      let extra = size(look.frame) + added.reduce((n, d) => n + size(d), 0);
+      if (look.wheel) extra += (bp.wheelSet?.length ?? 4) * (size(look.wheel) - size(bp.wheel));
       if (look.strut) extra += 8 * (size(look.strut) - size(bp.strut));
-      const meshes = look.parts.size + (look.frame ? 1 : 0);
-      assert.ok(meshes <= 9 && extra <= 12_000, `${id} ${mods.tires}: ${meshes} meshes, ${Math.round(extra)} triangles`);
+      const meshes = added.length + (look.frame ? 1 : 0);
+      // Ten wheels cost more than four, and nothing else about a lorry is small either.
+      assert.ok(meshes <= 9 && extra <= (bp.wheelSet ? 24_000 : 12_000), `${id} ${mods.tires}: ${meshes} meshes, ${Math.round(extra)} triangles`);
     }
   }
 });

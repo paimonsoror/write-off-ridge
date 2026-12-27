@@ -1,14 +1,14 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { CarModelId, ColliderShape, ColliderSpec, DynamicPropSpec, PropState, Quat, SurfaceKind, TrackLayout, Vec3 } from '../shared/contract.ts';
 import * as T from './tuning.ts';
-import type { VehicleParams } from './vehicle.ts';
+import type { Vehicle, VehicleParams } from './vehicle.ts';
 
 const IDENTITY: Quat = { x: 0, y: 0, z: 0, w: 1 };
 
 const GROUND_BIT = 0b10;
 const OBSTACLE_BIT = 0b01;
 /** Query groups that see everything a car can crash into, but not the road and verge it rides on. */
-export const OBSTACLES_ONLY = (0xffff << 16) | OBSTACLE_BIT;
+const OBSTACLES_ONLY = (0xffff << 16) | OBSTACLE_BIT;
 
 /** Road and verge meshes. Everything else, cliffs included, counts as an obstacle. */
 function isGround(spec: ColliderSpec): boolean {
@@ -101,6 +101,20 @@ export class Prop {
     for (const q of [this.rotation, this.prevRotation, this.state.rotation]) Object.assign(q, this.spec.rotation);
   }
 
+  /** Set it going, and rolling the way it goes if it is round. */
+  throwAt(velocity: Vec3): void {
+    const { shape } = this.spec;
+    const radius = shape.type === 'hull' ? ballRadius(shape.points) : 0;
+    this.body.setLinvel(velocity, true);
+    if (radius > 0) {
+      this.body.setAngvel({ x: velocity.z / radius, y: 0, z: -velocity.x / radius }, true);
+      // Lasts until the next reset, which puts back the whole world as it was.
+      this.body.setLinearDamping(T.BALL_DAMPING);
+      this.body.setAngularDamping(T.BALL_DAMPING);
+    }
+    Object.assign(this.velocity, velocity);
+  }
+
   /** Pull the pose after a fixed step. */
   sync(): void {
     if (this.body.isSleeping()) {
@@ -129,15 +143,40 @@ export class Prop {
   }
 }
 
+/** How far out the corners are if that is about the same for all of them, else 0. */
+function ballRadius(points: Float32Array): number {
+  let near = Infinity, far = 0;
+  for (let i = 0; i < points.length; i += 3) {
+    const r = Math.hypot(points[i]!, points[i + 1]!, points[i + 2]!);
+    near = Math.min(near, r);
+    far = Math.max(far, r);
+  }
+  return near > far * 0.75 ? far : 0;
+}
+
 export interface CarBody {
   body: RAPIER.RigidBody;
   colliders: RAPIER.Collider[];
   /** For each collider: chassis-space offset, and the wheel it stands in for (or null for the shell). */
   offsets: Vec3[];
   wheelOf: (number | null)[];
+  /** What its colliders are set to now. */
+  friction: number;
 }
 
 export function createCarBody(world: RAPIER.World, params: VehicleParams, position: Vec3, rotation: Quat): CarBody {
+  const { halfExtents, beltline } = params.spec;
+  const skin = T.CONTACT_SKIN;
+  const h = { x: halfExtents.x - skin, y: halfExtents.y - skin, z: halfExtents.z - skin };
+  const belt = -h.y + 2 * h.y * beltline;
+  const hulls = [lowerHull(h, belt), cabinHull(params, h, belt)];
+  const { bonnet } = T.CABIN_SHAPES[params.spec.modelId as CarModelId];
+  if (bonnet) hulls.push(boxHull(h, belt - 0.05, -h.y + 2 * h.y * bonnet.top, -h.z, h.z * bonnet.rear));
+  return assembleBody(world, params, hulls, position, rotation);
+}
+
+/** A body on wheels: these hulls, its mass, and stand-ins for the wheels where they need any. */
+export function assembleBody(world: RAPIER.World, params: VehicleParams, hulls: readonly Float32Array[], position: Vec3, rotation: Quat): CarBody {
   const body = world.createRigidBody(
     RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(position.x, position.y, position.z)
@@ -149,7 +188,7 @@ export function createCarBody(world: RAPIER.World, params: VehicleParams, positi
       // it over the step's substeps, and a parked car would creep up the hill.
       .setGravityScale(0),
   );
-  const car: CarBody = { body, colliders: [], offsets: [], wheelOf: [] };
+  const car: CarBody = { body, colliders: [], offsets: [], wheelOf: [], friction: T.CHASSIS_FRICTION };
   const add = (desc: RAPIER.ColliderDesc, offset: Vec3, wheel: number | null): void => {
     desc
       .setTranslation(offset.x, offset.y, offset.z)
@@ -164,15 +203,15 @@ export function createCarBody(world: RAPIER.World, params: VehicleParams, positi
     car.wheelOf.push(wheel);
   };
 
-  const { halfExtents, beltline, wheelRadius, wheelWidth, wheelbase, trackWidth } = params.spec;
+  const { halfExtents, wheelRadius, wheelWidth, wheelbase, axleOffset = 0, trackWidth } = params.spec;
   const skin = T.CONTACT_SKIN;
   const h = { x: halfExtents.x - skin, y: halfExtents.y - skin, z: halfExtents.z - skin };
-  const belt = -h.y + 2 * h.y * beltline;
   const zero = { x: 0, y: 0, z: 0 };
-  const hull = RAPIER.ColliderDesc.convexHull(lowerHull(h, belt));
-  add(hull ?? RAPIER.ColliderDesc.cuboid(h.x, h.y, h.z), zero, null);
-  const cabin = RAPIER.ColliderDesc.convexHull(cabinHull(params, h, belt));
-  if (cabin) add(cabin, zero, null);
+  for (const points of hulls) {
+    const hull = RAPIER.ColliderDesc.convexHull(points);
+    if (hull) add(hull, zero, null);
+    else if (points === hulls[0]) add(RAPIER.ColliderDesc.cuboid(h.x, h.y, h.z), zero, null);
+  }
 
   // On tall builds the wheels hang well below the shell; stand-ins at full compression stop them
   // passing through barriers the chassis would clear.
@@ -186,7 +225,7 @@ export function createCarBody(world: RAPIER.World, params: VehicleParams, positi
       const offset = {
         x: (i % 2 === 0 ? -1 : 1) * x,
         y: guardY,
-        z: ((i < 2 ? -1 : 1) * wheelbase) / 2,
+        z: ((i < 2 ? -1 : 1) * wheelbase) / 2 + axleOffset,
       };
       add(RAPIER.ColliderDesc.ball(guardRadius), offset, i);
     }
@@ -222,6 +261,26 @@ function cabinHull(params: VehicleParams, h: Vec3, belt: number): Float32Array {
     points.push(side * h.x * c.baseX, base, h.z * c.baseFront, side * h.x * c.baseX, base, h.z * c.baseRear);
     points.push(side * h.x * c.roofX, h.y, h.z * c.roofFront, side * h.x * c.roofX, h.y, h.z * c.roofRear);
   }
+  return new Float32Array(points);
+}
+
+const probe = new RAPIER.Cuboid(1, 1, 1);
+
+/** Is anything it could crash into within this step's reach of a vehicle moving at `speed`? `own` is its body, or what tows it. */
+export function isNearObstacle(world: RAPIER.World, sim: Vehicle, speed: number, own: RAPIER.RigidBody): boolean {
+  const margin = speed * T.FIXED_DT * 1.5 + 0.3;
+  const h = sim.params.spec.halfExtents;
+  const reach = probe.halfExtents;
+  reach.x = h.x + margin;
+  reach.y = h.y + margin + sim.params.config.rideHeight * 0.5;
+  reach.z = h.z + margin;
+  return world.intersectionWithShape(sim.position, sim.rotation, probe, undefined, OBSTACLES_ONLY, undefined, own) !== null;
+}
+
+/** A plain box, full width, between two heights and two places along the body. */
+export function boxHull(h: Vec3, bottom: number, top: number, front: number, rear: number): Float32Array {
+  const points: number[] = [];
+  for (const x of [-h.x, h.x]) for (const y of [bottom, top]) for (const z of [front, rear]) points.push(x, y, z);
   return new Float32Array(points);
 }
 

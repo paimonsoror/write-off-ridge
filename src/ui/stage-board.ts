@@ -4,6 +4,7 @@ import { h, LiveText } from './dom.ts';
 import { picture, poster } from './pictures.ts';
 import { JUMPS, PLACES } from './places.ts';
 import type { Place } from './places.ts';
+import { targetStrip } from './stage-art.ts';
 
 export interface StageBoard {
   readonly root: HTMLElement;
@@ -19,12 +20,23 @@ interface Poster {
 function createPoster(place: Place, onPick: () => void): Poster {
   const facts = new LiveText();
   const best = h('em', { hidden: true });
-  const root = button('poster', onPick, h('span', { class: 'poster-name' }, h('strong', {}, place.name), h('span', {}, facts.node)), picture(poster(place.id)), best, h('span', { class: 'poster-brief' }, place.brief));
+  const { jump } = place;
+  const strip = jump && targetStrip(place.id!, jump.count);
+  const root = button(
+    'poster',
+    onPick,
+    h('span', { class: 'poster-name' }, h('strong', {}, place.name), h('span', {}, facts.node)),
+    ...(strip ? [strip.root] : []),
+    h('span', { class: 'poster-picture' }, picture(poster(place.id)), h('span', { class: 'poster-brief' }, place.brief)),
+    best,
+    ...(jump ? [h('span', { class: 'poster-speed' }, 'Minimum ', h('b', {}, String(jump.minimumKmh)), ' km/h')] : []),
+  );
   return {
     root,
     update(choice) {
       facts.set(place.facts(choice));
       const record = place.best(choice);
+      strip?.tick(record?.cleared ?? 0);
       best.hidden = record === null;
       best.textContent = record?.text ?? '';
       best.className = record?.isSwept ? 'poster-stamp' : 'poster-best';

@@ -1,14 +1,15 @@
-import type { DynamicPropSpec, TrackZone } from '../shared/contract.ts';
+import type { TrackZone } from '../shared/contract.ts';
+import type { PatchPlan } from '../weather/patches.ts';
 import type { Key, SurfaceStep } from './centerline.ts';
 import { createRng, lerp } from './rng.ts';
 import type { Rng } from './rng.ts';
 
 /**
- * The authored course: where every hazard sits and how mean it is. Pure numbers, no geometry.
- * Lateral positions are metres from the centreline, + = right (valley side), - = left (cliff side).
+ * What a course is made of: where every hazard sits and how mean it is. Pure numbers, no geometry.
+ * The courses themselves are in `courses/`. Lateral positions are metres from the centreline,
+ * + = right (valley side), - = left (cliff side).
  */
 
-export const LENGTH_M = 3200;
 export const RUN_OUT_M = 200;
 export const LEAD_IN_M = 50;
 export const ROAD_WIDTH = 16;
@@ -105,14 +106,62 @@ export interface NarrowsPlan {
 }
 
 export interface PropPlan {
-  kind: Extract<DynamicPropSpec['kind'], 'barrel' | 'cone' | 'crate'>;
+  kind: 'barrel' | 'cone' | 'crate' | 'snowman' | 'snowball' | 'gate_pole';
   s: number;
   lateral: number;
   yaw: number;
+  /** Waits on the cliff instead, on the first ledge above this height. */
+  ledge?: number;
+}
+
+/** A prop that stays put until the car is near, then comes at it. */
+export interface ThrowPlan {
+  /** Index into `props`. */
+  prop: number;
+  /** Where it is going to cross the road, and how long before the car gets there it is let go. */
+  s: number;
+  leadSeconds: number;
+  /** m/s down the course and out over the road. */
+  along: number;
+  across: number;
+}
+
+/** A slope that lets go as the car comes by and buries the road. */
+export interface SlidePlan {
+  s: number;
+  halfLength: number;
+  leadSeconds: number;
+  /** Metres of snow it leaves. */
+  depth: number;
+}
+
+/** The lane the plough has cleared, down to where the driver gave up. */
+export interface ClearedPlan {
+  center: readonly Key[];
+  halfWidth: number;
+  endS: number;
+}
+
+/** A vehicle somebody has left standing in the road. Solid. */
+export interface ParkedPlan {
+  kind: 'plough' | 'car';
+  s: number;
+  lateral: number;
+}
+
+/** Words and stripes painted on the asphalt. */
+export interface RoadMarkPlan {
+  text: 'slow' | 'jump';
+  s: number;
+  length: number;
+  lateral: number;
+  halfWidth: number;
 }
 
 export interface CoursePlan {
   seed: number;
+  /** Start line to finish line. */
+  lengthM: number;
   zones: readonly TrackZone[];
   heading: readonly Key[];
   grade: readonly Key[];
@@ -127,298 +176,178 @@ export interface CoursePlan {
   props: readonly PropPlan[];
   /** Stretches with no guard rail. */
   railBreaks: readonly (readonly [number, number])[];
+  roadMarks: readonly RoadMarkPlan[];
+  /** What the weather has done. */
+  patches: readonly PatchPlan[];
+  cleared: ClearedPlan | null;
+  slides: readonly SlidePlan[];
+  throws: readonly ThrowPlan[];
+  parked: readonly ParkedPlan[];
 }
 
-const ZONES: readonly TrackZone[] = [
-  { id: 'run_in', name: 'Run-In', startM: 0, endM: 220 },
-  { id: 'bumps', name: 'Bumps', startM: 220, endM: 800 },
-  { id: 'launch_ramps', name: 'Launch Ramps', startM: 800, endM: 1560 },
-  { id: 'pillar_gauntlet', name: 'Pillar Gauntlet', startM: 1560, endM: 2180 },
-  { id: 'meat_grinder', name: 'The Meat Grinder', startM: 2180, endM: LENGTH_M },
-  { id: 'run_out', name: 'Finish', startM: LENGTH_M, endM: LENGTH_M + RUN_OUT_M },
-];
+/** How steep the ground falls away after a gap, and for how long. */
+const GAP_LANDING: Pick<GapPlan, 'landingGrade' | 'holdM' | 'easeM'> = { landingGrade: 0.05, holdM: 14, easeM: 75 };
 
-/** S-curves, with near-straight stretches wherever cars are meant to be in the air. */
-const HEADING: readonly Key[] = [
-  [-80, 0], [70, 0], [285, 14], [560, -12], [800, -3], [1010, -3], [1160, 8], [1290, 8], [1390, 1],
-  [1510, 1], [1690, 14], [1970, -10], [2160, 1], [2340, 1], [2500, 11], [2720, -6], [2960, -6],
-  [3090, 2], [3130, 2], [3330, 13], [3500, 13],
-];
+/** Collects a course's hazards, applying `DIFFICULTY` on the way in. */
+export class PlanBuilder {
+  readonly rng: Rng;
+  readonly bumps: BumpPlan[] = [];
+  readonly washboards: WashboardPlan[] = [];
+  readonly ramps: RampPlan[] = [];
+  readonly gaps: GapPlan[] = [];
+  readonly drops: SurfaceStep[] = [];
+  readonly pillars: PillarPlan[] = [];
+  readonly barriers: BarrierPlan[] = [];
+  readonly narrows: NarrowsPlan[] = [];
+  readonly props: PropPlan[] = [];
+  readonly roadMarks: RoadMarkPlan[] = [];
+  readonly patches: PatchPlan[] = [];
+  readonly slides: SlidePlan[] = [];
+  readonly throws: ThrowPlan[] = [];
+  readonly parked: ParkedPlan[] = [];
+  cleared: ClearedPlan | null = null;
+  private readonly seed: number;
 
-const GRADE: readonly Key[] = [
-  [-80, 0.05], [0, 0.055], [140, 0.095], [320, 0.115], [480, 0.075], [640, 0.105], [800, 0.075], [930, 0.07],
-  [1090, 0.085], [1170, 0.068], [1330, 0.09], [1390, 0.065], [1560, 0.085], [1700, 0.12], [1860, 0.075],
-  [2020, 0.12], [2160, 0.085], [2300, 0.07], [2480, 0.1], [2700, 0.07], [2850, 0.065], [2990, 0.095],
-  [3060, 0.07], [3170, 0.08], [3290, 0.05], [3390, 0.025], [3500, 0.025],
-];
+  constructor(seed: number) {
+    this.seed = seed;
+    this.rng = createRng(seed);
+  }
 
-export function createCoursePlan(seed: number): CoursePlan {
-  const rng = createRng(seed);
-  const bumps: BumpPlan[] = [];
-  const washboards: WashboardPlan[] = [];
-  const ramps: RampPlan[] = [];
-  const gaps: GapPlan[] = [];
-  const drops: SurfaceStep[] = [];
-  const pillars: PillarPlan[] = [];
-  const barriers: BarrierPlan[] = [];
-  const narrows: NarrowsPlan[] = [];
-  const props: PropPlan[] = [];
+  bump(s: number, height: number, length: number, lateral = 0, halfWidth = ROAD_HALF): void {
+    this.bumps.push({ s, height: height * DIFFICULTY.bumpHeight, length, lateral, halfWidth });
+  }
 
-  const bump = (s: number, height: number, length: number, lateral = 0, halfWidth = ROAD_HALF): void => {
-    bumps.push({ s, height: height * DIFFICULTY.bumpHeight, length, lateral, halfWidth });
-  };
-  const washboard = (s: number, ridges: number, height: number, lateral: number, halfWidth: number): void => {
-    washboards.push({ s, ridges, pitch: 1.9, height: height * DIFFICULTY.bumpHeight, lateral, halfWidth });
-  };
-  const ramp = (lip: number, lateral: number, halfWidth: number, angle: number, straight = 2.6): void => {
-    ramps.push({ lip, lateral, halfWidth, angle, straight });
-  };
-  const gap = (s: number, length: number, depth: number, drop: number): void => {
-    gaps.push({ s0: s, s1: s + length * DIFFICULTY.gapLength, depth: depth * DIFFICULTY.pitDepth, drop, landingGrade: 0.05, holdM: 14, easeM: 75 });
-  };
-  const drop = (s: number, height: number): void => {
-    drops.push({ s0: s, s1: s + 0.5, drop: height * DIFFICULTY.dropHeight, landingGrade: 0.045, holdM: 12, easeM: 70 });
-  };
-  const prop = (kind: PropPlan['kind'], s: number, lateral: number): void => {
-    props.push({ kind, s, lateral, yaw: rng.range(0, Math.PI) });
-  };
-  const pillar = (s: number, lateral: number, round = rng.chance(0.5)): void => {
-    pillars.push({ s, lateral, size: round ? rng.range(0.55, 0.7) : rng.range(0.5, 0.62), round, height: rng.range(5, 6.4) });
-  };
+  washboard(s: number, ridges: number, height: number, lateral: number, halfWidth: number): void {
+    this.washboards.push({ s, ridges, pitch: 1.9, height: height * DIFFICULTY.bumpHeight, lateral, halfWidth });
+  }
 
-  // -------------------------------------------------------------- Bumps
-  // `m` mirrors whole groups, so the weaving pattern changes with the seed but never its difficulty.
-  let m = rng.sign();
-  bump(286, 0.08, 1.7);
-  bump(326, 0.09, 1.5, -4.1 * m, 3.9);
-  bump(354, 0.1, 1.5, 4.1 * m, 3.9);
-  bump(384, 0.11, 1.4, -5.5, 2.5);
-  bump(384, 0.11, 1.4, 5.5, 2.5);
-  prop('cone', 380, -2.7);
-  prop('cone', 380, 2.7);
+  ramp(lip: number, lateral: number, halfWidth: number, angle: number, straight = 2.6): void {
+    this.ramps.push({ lip, lateral, halfWidth, angle, straight });
+  }
 
-  m = rng.sign();
-  washboard(418, 10, 0.06, 2.1 * m, 5.9);
-  prop('barrel', 414, -4.3 * m);
-  prop('cone', 446, -4.4 * m);
+  gap(s: number, length: number, depth: number, drop: number, landing = GAP_LANDING): void {
+    this.gaps.push({ s0: s, s1: s + length * DIFFICULTY.gapLength, depth: depth * DIFFICULTY.pitDepth, drop, ...landing });
+  }
 
-  prop('barrel', 466, 3.6 * m);
-  prop('barrel', 467.4, 4.8 * m);
-  prop('barrel', 468.2, 3.9 * m);
-  prop('crate', 474, -5.2 * m);
+  drop(s: number, height: number): void {
+    this.drops.push({ s0: s, s1: s + 0.5, drop: height * DIFFICULTY.dropHeight, landingGrade: 0.045, holdM: 12, easeM: 70 });
+  }
 
-  bump(498, 0.1, 1.5);
-  bump(504.5, 0.12, 1.5);
+  prop(kind: PropPlan['kind'], s: number, lateral: number): void {
+    this.props.push({ kind, s, lateral, yaw: this.rng.range(0, Math.PI) });
+  }
 
-  bump(540, 0.13, 1.3, 0, 4.4);
-  prop('cone', 537, -4.9);
-  prop('cone', 537, 4.9);
+  pillar(s: number, lateral: number, round = this.rng.chance(0.5)): void {
+    const { rng } = this;
+    this.pillars.push({ s, lateral, size: round ? rng.range(0.55, 0.7) : rng.range(0.5, 0.62), round, height: rng.range(5, 6.4) });
+  }
 
-  m = rng.sign();
-  bump(572, 0.12, 1.2, -3.6 * m, 4.4);
-  bump(596, 0.13, 1.2, 3.6 * m, 4.4);
-  bump(620, 0.14, 1.2, -3.6 * m, 4.4);
-  prop('barrel', 608, 0);
+  mark(text: RoadMarkPlan['text'], s: number, length: number, lateral: number, halfWidth: number): void {
+    this.roadMarks.push({ text, s, length, lateral, halfWidth });
+  }
 
-  washboard(650, 14, 0.075, 0, ROAD_HALF);
+  /** Something heavy on a ledge at `from` that lets go as the car nears `s`. */
+  snowball(from: number, s: number, leadSeconds: number, across: number, along: number, ledge = 13): void {
+    this.throws.push({ prop: this.props.length, s, leadSeconds, along, across });
+    this.props.push({ kind: 'snowball', s: from, lateral: 0, yaw: this.rng.range(0, Math.PI), ledge });
+  }
 
-  prop('crate', 700, -1.2);
-  prop('crate', 700.6, 0.1);
-  prop('barrel', 701, 1.4);
-  prop('barrel', 704, -3.1);
+  park(s: number, lateral: number, kind: ParkedPlan['kind'] = 'car'): void {
+    this.parked.push({ kind, s, lateral });
+  }
 
-  bump(728, 0.14, 1.8);
-  // Left then right rocks a light car. Any taller and it rolls at 100 km/h on luck alone.
-  bump(744, 0.11, 1.2, -4 * m, 4);
-  bump(752, 0.11, 1.2, 4 * m, 4);
-  bump(772, 0.16, 2);
+  ice(s: number, lateral: number, halfLength: number, halfWidth: number): void {
+    this.patches.push({ kind: 'ice', s, lateral, halfLength, halfWidth, depth: 0 });
+  }
 
-  // -------------------------------------------------------------- Launch Ramps
-  // First taste: no gap, and the centre is free.
-  ramp(878, -4.8, 2.6, 7);
-  ramp(878, 4.8, 2.6, 5.5);
+  water(s: number, lateral: number, halfLength: number, halfWidth: number, depth: number): void {
+    this.patches.push({ kind: 'water', s, lateral, halfLength, halfWidth, depth });
+  }
 
-  // Gap A: ramps wall to wall. Steep on the cliff side, mild on the valley side.
-  ramp(985, -5.35, 2.5, 10);
-  ramp(985, 0, 2.55, 7);
-  ramp(985, 5.35, 2.5, 4.5);
-  gap(985, 10, 2.2, 0.8);
+  drift(s: number, lateral: number, halfLength: number, halfWidth: number, depth: number): void {
+    this.patches.push({ kind: 'drift', s, lateral, halfLength, halfWidth, depth });
+  }
 
-  ramp(1092, -4.9, 2.5, 9);
-  ramp(1106, 3.6, 2.8, 6.5);
-  prop('cone', 1088, -1.9);
-  prop('cone', 1096, 0.3);
+  /** The finished plan, given what is not collected here. */
+  finish(place: Pick<CoursePlan, 'lengthM' | 'zones' | 'heading' | 'grade' | 'railBreaks'>): CoursePlan {
+    const { seed, bumps, washboards, ramps, gaps, drops, pillars, barriers, narrows, props, roadMarks, patches, cleared, slides, throws, parked } = this;
+    return { seed, ...place, bumps, washboards, ramps, gaps, drops, pillars, barriers, narrows, props, roadMarks, patches, cleared, slides, throws, parked };
+  }
 
-  // Gap B: steep, mild, and a bare lane that only speed will carry.
-  ramp(1210, 5.3, 2.5, 11.5);
-  ramp(1210, -4.1, 3.4, 6.5);
-  gap(1210, 13, 2.5, 1);
+  /**
+   * Pillar rows with one guaranteed opening each. Every main row puts a column on the line that
+   * led through the one before, so the zone can't be driven straight; twins then punish anyone
+   * still sliding. The space around the openings fills in as the zone goes on.
+   */
+  gauntlet(startS: number, endS: number): void {
+    const { rng } = this;
+    const { spacing, opening, elsewhere, twinsFrom, twinOffset } = DIFFICULTY.gauntlet;
+    const radius = 0.62;
+    const limit = ROAD_HALF + 0.9;
 
-  ramp(1322, 0, 2.4, 13);
-  prop('barrel', 1306, -3.6);
-  prop('barrel', 1306, 3.6);
-
-  // Gap C: the long one.
-  ramp(1424, -5.35, 2.5, 12);
-  ramp(1424, 0, 2.55, 8.5);
-  ramp(1424, 5.35, 2.5, 6);
-  gap(1424, 17, 2.8, 1.6);
-
-  // -------------------------------------------------------------- Pillar Gauntlet
-  planGauntlet(rng, 1626, 2142, pillar);
-  prop('barrel', 1650, -6.3);
-  prop('crate', 1742, 6.4);
-  prop('barrel', 1836, -6.6);
-
-  // -------------------------------------------------------------- The Meat Grinder
-  // Narrows, with a washboard laid between the walls.
-  corridor(2226, 2246, 2274, -2.4, DIFFICULTY.narrows[0], barriers, narrows);
-  washboard(2252, 8, 0.065, -2.4, DIFFICULTY.narrows[0] / 2 - 0.35);
-  prop('barrel', 2281, 3.6);
-  prop('barrel', 2282.2, 4.6);
-
-  drop(2326, 1.5);
-  // Pillars after the landing: aim before you leave the edge.
-  for (const lateral of [-6.8, -2.5, 6.4]) pillar(2388, lateral);
-  for (const lateral of [-7.2, 1.7, 5.6]) pillar(2424, lateral);
-
-  // Two ramps, one free lane, and columns waiting where the steep one lands you.
-  ramp(2482, -5, 2.6, 8);
-  ramp(2482, 4.9, 2.6, 11.5);
-  prop('crate', 2476, -0.7);
-  prop('crate', 2476.5, 0.7);
-  for (const lateral of [-7, 1.2, 7.2]) pillar(2560, lateral);
-
-  // Chicane: three walls, alternating sides.
-  gate(2612, 3.6, DIFFICULTY.chicaneOpening, barriers, narrows);
-  gate(2662, -3, DIFFICULTY.chicaneOpening, barriers, narrows);
-  gate(2712, 3.2, DIFFICULTY.chicaneOpening, barriers, narrows);
-  prop('barrel', 2686, 5.6);
-  prop('barrel', 2687.2, 6.4);
-
-  drop(2774, 2.2);
-  for (const lateral of [-7.2, -3.6, 3.2, 6.6]) pillar(2834, lateral);
-
-  // Gap D: a barrier nose splits the approach, so the choice is made early.
-  barriers.push({ s0: 2884, lateral0: -0.35, s1: 2906, lateral1: -0.35 });
-  ramp(2912, -4.5, 3, 11);
-  ramp(2912, 4.1, 3.4, 7);
-  gap(2912, 15, 2.7, 1.4);
-
-  prop('barrel', 3004, -4.6);
-  prop('barrel', 3005, -3.4);
-  prop('crate', 3006.5, -5.6);
-  corridor(3012, 3028, 3048, 2.2, DIFFICULTY.narrows[1], barriers, narrows);
-
-  drop(3084, 3);
-  for (const lateral of [-6.8, -3.9, 1.6, 4.4, 7.2]) pillar(3140, lateral);
-  bump(3162, 0.16, 1.8);
-
-  return {
-    seed,
-    zones: ZONES,
-    heading: HEADING,
-    grade: GRADE,
-    bumps,
-    washboards,
-    ramps,
-    gaps,
-    drops,
-    pillars,
-    barriers,
-    narrows,
-    props,
-    railBreaks: [
-      [404, 424], [676, 694], [1046, 1064], [1352, 1372], [1764, 1780], [1998, 2016], [2510, 2530], [2736, 2750], [2966, 2984],
-    ],
-  };
-}
-
-/**
- * Pillar rows with one guaranteed opening each. Every main row puts a column on the line that
- * led through the one before, so the zone can't be driven straight; twins then punish anyone
- * still sliding. The space around the openings fills in as the zone goes on.
- */
-function planGauntlet(
-  rng: Rng,
-  startS: number,
-  endS: number,
-  pillar: (s: number, lateral: number, round?: boolean) => void,
-): void {
-  const { spacing, opening, elsewhere, twinsFrom, twinOffset } = DIFFICULTY.gauntlet;
-  const radius = 0.62;
-  const limit = ROAD_HALF + 0.9;
-
-  const row = (s: number, center: number, width: number, maxClear: number): void => {
-    const round = rng.chance(0.55);
-    for (const direction of [-1, 1]) {
-      let edge = center + direction * (width / 2 + radius);
-      let isFirst = true;
-      while (direction * edge < limit - (isFirst ? 0 : radius)) {
-        // Only push columns outward, so the opening never shrinks.
-        const jitter = isFirst ? 0 : rng.range(0, 0.25) * direction;
-        pillar(s + (isFirst ? 0 : rng.range(-1.6, 1.6)), edge + jitter + direction * 0.08, round);
-        isFirst = false;
-        edge += direction * (radius * 2 + maxClear);
+    const row = (s: number, center: number, width: number, maxClear: number): void => {
+      const round = rng.chance(0.55);
+      for (const direction of [-1, 1]) {
+        let edge = center + direction * (width / 2 + radius);
+        let isFirst = true;
+        while (direction * edge < limit - (isFirst ? 0 : radius)) {
+          // Only push columns outward, so the opening never shrinks.
+          const jitter = isFirst ? 0 : rng.range(0, 0.25) * direction;
+          this.pillar(s + (isFirst ? 0 : rng.range(-1.6, 1.6)), edge + jitter + direction * 0.08, round);
+          isFirst = false;
+          edge += direction * (radius * 2 + maxClear);
+        }
       }
+    };
+
+    let s = startS;
+    let side = rng.sign();
+    let center = side * rng.range(1.4, 2.2);
+    for (;;) {
+      const t = (s - startS) / (endS - startS);
+      const width = lerp(opening[0], opening[1], t);
+      const maxClear = lerp(elsewhere[0], elsewhere[1], Math.min(1, t * 1.25));
+      row(s, center, width, maxClear);
+      if (t > twinsFrom && rng.chance(0.75)) {
+        const twinS = s + lerp(twinOffset[0], twinOffset[1], t);
+        if (twinS < endS) row(twinS, center + rng.range(-0.3, 0.3), width + 0.3, maxClear + 1);
+      }
+
+      s += lerp(spacing[0], spacing[1], t);
+      if (s > endS) break;
+      const nextWidth = lerp(opening[0], opening[1], (s - startS) / (endS - startS));
+      const shift = (nextWidth / 2 + radius + 0.35) * rng.range(1, 1.12);
+      const room = ROAD_HALF - nextWidth / 2 - 0.4;
+      // Mostly alternate; sometimes go the same way twice so it isn't a metronome.
+      if (rng.chance(0.75)) side = side === 1 ? -1 : 1;
+      if (Math.abs(center + side * shift) > room) side = side === 1 ? -1 : 1;
+      center += side * shift;
     }
-  };
+  }
 
-  let s = startS;
-  let side = rng.sign();
-  let center = side * rng.range(1.4, 2.2);
-  for (;;) {
-    const t = (s - startS) / (endS - startS);
-    const width = lerp(opening[0], opening[1], t);
-    const maxClear = lerp(elsewhere[0], elsewhere[1], Math.min(1, t * 1.25));
-    row(s, center, width, maxClear);
-    if (t > twinsFrom && rng.chance(0.75)) {
-      const twinS = s + lerp(twinOffset[0], twinOffset[1], t);
-      if (twinS < endS) row(twinS, center + rng.range(-0.3, 0.3), width + 0.3, maxClear + 1);
+  /** Barriers funnel the full road into a corridor of the given width. */
+  corridor(funnelS: number, startS: number, endS: number, center: number, width: number): void {
+    const wall = width / 2 + BARRIER_HALF_THICKNESS;
+    const outer = ROAD_HALF + 0.6;
+    for (const side of [-1, 1]) {
+      const lateral = center + side * wall;
+      // Run the funnel slightly past the joint so it covers the straight's end face; otherwise cars snag on it.
+      const slope = (lateral - side * outer) / (startS - funnelS);
+      this.barriers.push({ s0: funnelS, lateral0: side * outer, s1: startS + 0.4, lateral1: lateral + slope * 0.4 });
+      this.barriers.push({ s0: startS + 0.1, lateral0: lateral, s1: endS, lateral1: lateral });
     }
-
-    s += lerp(spacing[0], spacing[1], t);
-    if (s > endS) break;
-    const nextWidth = lerp(opening[0], opening[1], (s - startS) / (endS - startS));
-    const shift = (nextWidth / 2 + radius + 0.35) * rng.range(1, 1.12);
-    const room = ROAD_HALF - nextWidth / 2 - 0.4;
-    // Mostly alternate; sometimes go the same way twice so it isn't a metronome.
-    if (rng.chance(0.75)) side = side === 1 ? -1 : 1;
-    if (Math.abs(center + side * shift) > room) side = side === 1 ? -1 : 1;
-    center += side * shift;
+    this.narrows.push({ s: startS, length: endS - startS, lateral: center, halfWidth: width / 2 });
   }
-}
 
-/** Barriers funnel the full road into a corridor of the given width. */
-function corridor(
-  funnelS: number,
-  startS: number,
-  endS: number,
-  center: number,
-  width: number,
-  barriers: BarrierPlan[],
-  narrows: NarrowsPlan[],
-): void {
-  const wall = width / 2 + BARRIER_HALF_THICKNESS;
-  const outer = ROAD_HALF + 0.6;
-  for (const side of [-1, 1]) {
-    const lateral = center + side * wall;
-    // Run the funnel slightly past the joint so it covers the straight's end face; otherwise cars snag on it.
-    const slope = (lateral - side * outer) / (startS - funnelS);
-    barriers.push({ s0: funnelS, lateral0: side * outer, s1: startS + 0.4, lateral1: lateral + slope * 0.4 });
-    barriers.push({ s0: startS + 0.1, lateral0: lateral, s1: endS, lateral1: lateral });
+  /** One chicane wall pair: angled deflectors from both road edges, leaving a single opening. */
+  gate(s: number, center: number, width: number): void {
+    const outer = ROAD_HALF + 0.6;
+    for (const side of [-1, 1]) {
+      const lateral = center + side * (width / 2 + BARRIER_HALF_THICKNESS);
+      const reach = Math.abs(side * outer - lateral);
+      if (reach < 1.2) continue;
+      this.barriers.push({ s0: s - reach * 1.5, lateral0: side * outer, s1: s, lateral1: lateral });
+    }
+    this.narrows.push({ s: s - 1, length: 2, lateral: center, halfWidth: width / 2 });
   }
-  narrows.push({ s: startS, length: endS - startS, lateral: center, halfWidth: width / 2 });
-}
-
-/** One chicane wall pair: angled deflectors from both road edges, leaving a single opening. */
-function gate(s: number, center: number, width: number, barriers: BarrierPlan[], narrows: NarrowsPlan[]): void {
-  const outer = ROAD_HALF + 0.6;
-  for (const side of [-1, 1]) {
-    const lateral = center + side * (width / 2 + BARRIER_HALF_THICKNESS);
-    const reach = Math.abs(side * outer - lateral);
-    if (reach < 1.2) continue;
-    barriers.push({ s0: s - reach * 1.5, lateral0: side * outer, s1: s, lateral1: lateral });
-  }
-  narrows.push({ s: s - 1, length: 2, lateral: center, halfWidth: width / 2 });
 }

@@ -8,7 +8,8 @@ export interface RideSpec extends VehicleSpec {
   wheelCount: 2 | 3 | 4;
   /** What to call it in a sentence. */
   noun: string;
-  /** Who is on it. */
+  /** Who is on it, by name and at a glance. */
+  riderName: string;
   rider: string;
   /** Slider ranges that differ from the cars'. Masses include an 80 kg rider. */
   limits: Readonly<Partial<Record<TunableKey, readonly [min: number, max: number]>>>;
@@ -22,7 +23,8 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
     noun: 'bike',
     style: 'Sport motorcycle',
     blurb: 'Fastest thing here. Also the least attached to you.',
-    rider: 'Racer in full leathers',
+    riderName: 'Nigel Apex',
+    rider: 'Streamlined racer in full leathers, with a helmet the size of an orange',
     wheelCount: 2,
     halfExtents: { x: 0.3, y: 0.4, z: 0.92 },
     beltline: 0.6,
@@ -46,7 +48,8 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
     noun: 'bike',
     style: 'Dirt bike',
     blurb: 'Built to leave the ground. Landing is up to you.',
-    rider: 'Motocross rider',
+    riderName: 'Gaz Holeshot',
+    rider: 'Motocross rider with one tooth and a beach towel for a cape',
     wheelCount: 2,
     halfExtents: { x: 0.28, y: 0.42, z: 0.94 },
     beltline: 0.6,
@@ -70,7 +73,8 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
     noun: 'quad',
     style: 'Quad',
     blurb: 'Four wheels, no roof, no second thoughts.',
-    rider: 'Farmer in a flat cap over a helmet',
+    riderName: 'Old Marrow',
+    rider: 'Pear-shaped farmer in a flat cap',
     wheelCount: 4,
     halfExtents: { x: 0.42, y: 0.4, z: 0.92 },
     beltline: 0.62,
@@ -94,7 +98,8 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
     noun: 'moped',
     style: 'Step-through scooter',
     blurb: 'Meant for coffee and short distances. This is neither.',
-    rider: 'Waiter with a tray',
+    riderName: 'Monsieur Cornichon',
+    rider: 'Pickled waiter with a tray',
     wheelCount: 2,
     halfExtents: { x: 0.3, y: 0.4, z: 0.84 },
     beltline: 0.6,
@@ -118,7 +123,8 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
     noun: 'scooter',
     style: 'Stand-up electric scooter',
     blurb: 'Rented by the minute. The deposit is already gone.',
-    rider: 'Commuter in a suit, with a briefcase',
+    riderName: 'Colin Block',
+    rider: 'Square-headed commuter in a suit, with a briefcase',
     wheelCount: 2,
     halfExtents: { x: 0.2, y: 0.16, z: 0.56 },
     beltline: 0.5,
@@ -142,7 +148,8 @@ export const RIDE_CATALOG: Readonly<Record<RideModelId, RideSpec>> = {
     noun: 'tricycle',
     style: 'Adult tricycle',
     blurb: 'Three wheels, a bell and a lawnmower engine nobody approved.',
-    rider: 'The insurance adjuster, with a clipboard',
+    riderName: 'Desmond Clause',
+    rider: 'The insurance adjuster, with a clipboard and one raised eyelid',
     wheelCount: 3,
     halfExtents: { x: 0.34, y: 0.34, z: 0.72 },
     beltline: 0.6,

@@ -53,12 +53,17 @@ const above = (value: number, floor: number): number => Math.max(0, value - floo
 export class DamageModel {
   readonly state: MutableDamageState = {
     totaledPercent: 0,
-    zones: { front: 0, rear: 0, left: 0, right: 0, roof: 0, wheels: 0 },
+    zones: noDamage(),
     isWrecked: false,
     steeringPull: 0,
     enginePowerFactor: 1,
   };
 
+  /** Points by the zone of the blow that earned them, and how much the roof's claims moved each. `state.zones` is the sum. */
+  private readonly earned = noDamage();
+  private readonly shifted = noDamage();
+  /** Points the roof has a claim to, but can't have until there is enough damage to share out. */
+  private roofOwed = 0;
   private readonly halfExtents: Vec3 = { x: 1, y: 1, z: 1 };
   /** Multiplies every point: durability and mass. */
   private pointScale = 1;
@@ -77,14 +82,13 @@ export class DamageModel {
   private fallCredit = 0;
   private pullSide = 0;
   private scrapeTimer = 0;
-  private readonly scrapePoints: Record<DamageZone, number> = { front: 0, rear: 0, left: 0, right: 0, roof: 0, wheels: 0 };
+  private readonly scrapePoints = noDamage();
   private queue: ImpactEvent[] = [];
 
   reset(params: VehicleParams): void {
     const { state } = this;
     for (const zone of DAMAGE_ZONES) {
-      state.zones[zone] = 0;
-      this.scrapePoints[zone] = 0;
+      state.zones[zone] = this.earned[zone] = this.shifted[zone] = this.scrapePoints[zone] = 0;
     }
     state.totaledPercent = 0;
     state.isWrecked = false;
@@ -100,7 +104,7 @@ export class DamageModel {
     this.underbody = 0;
     this.wheelStop.fill(0);
     this.roadHeight = -Infinity;
-    this.offRockFor = this.fallCredit = 0;
+    this.offRockFor = this.fallCredit = this.roofOwed = 0;
     this.pullSide = 0;
     this.scrapeTimer = 0;
     this.queue = [];
@@ -151,6 +155,12 @@ export class DamageModel {
     for (let i = 0; i < hitCount; i++) {
       const hit = hits[i]!;
       const zone = this.zoneOf(hit);
+      if (!hit.isProp && hit.localNormal.y < 0) {
+        const onRoof = Math.min(1, -hit.localNormal.y / T.ROOF_FACING);
+        // What a harder blow to the roof itself costs is already the roof's.
+        const dv = zone === 'roof' ? Math.min(hit.dv, T.CRASH_DEADZONE) : hit.dv;
+        this.roofOwed = Math.min(100, this.roofOwed + T.ROOF_CLAIM * onRoof * dv);
+      }
       const isLandingHit = isLanding && !hit.isProp && this.isUnderbody(hit);
       let points = 0;
       let severityDv = hit.dv;
@@ -178,8 +188,20 @@ export class DamageModel {
     if (vehicle.bumpStopDv > 0) this.chargeBumpStops(vehicle, underDv > 0 ? (underGain * vehicle.bumpStopDv) / underDv : 0, dt);
     else for (let i = 0; i < 4; i++) this.wheelStop[i]! *= decay;
     if (strongest) this.scrape(dt, strongest);
+    if (this.roofOwed > 0) this.payRoof();
 
     this.refresh(vehicle);
+  }
+
+  /** Something has happened since the last `drain`. */
+  get hasNews(): boolean {
+    return this.queue.length > 0;
+  }
+
+  /** Damage worked out elsewhere: these points go on this bill, under the rear, and the event is passed on. */
+  charge(event: ImpactEvent, points: number): void {
+    event.damagePoints = this.addPoints('rear', points);
+    this.merge(event) || this.push(event);
   }
 
   /** A bottle going up at a point on the car. `up` is the car's own. */
@@ -203,25 +225,38 @@ export class DamageModel {
 
   /** Adds points, never past 100. Returns what was actually added. */
   private addPoints(zone: DamageZone, points: number): number {
-    const { state } = this;
+    const { state, earned } = this;
     if (points <= 0 || state.isWrecked) return 0;
     points *= this.armor[zone];
     const before = state.totaledPercent;
-    state.zones[zone] += Math.min(points, 100 - before);
-    let total = this.sumZones();
+    earned[zone] += Math.min(points, 100 - before);
+    let total = this.sumEarned();
     if (total > 100 - 1e-6) {
-      state.zones[zone] += 100 - total;
-      total = this.sumZones();
+      earned[zone] += 100 - total;
+      total = this.sumEarned();
       state.isWrecked = true;
     }
     state.totaledPercent = total;
+    state.zones[zone] = earned[zone] + this.shifted[zone];
     return total - before;
   }
 
-  private sumZones(): number {
+  private sumEarned(): number {
     let sum = 0;
-    for (const zone of DAMAGE_ZONES) sum += this.state.zones[zone];
+    for (const zone of DAMAGE_ZONES) sum += this.earned[zone];
     return sum;
+  }
+
+  private payRoof(): void {
+    const { shifted, earned, state: { zones, totaledPercent, isWrecked } } = this;
+    const points = Math.min(this.roofOwed, T.ROOF_CLAIM_MOST * totaledPercent - zones.roof);
+    if (points <= 0 || isWrecked) return;
+    this.roofOwed -= points;
+    const others = totaledPercent - zones.roof;
+    for (const zone of DAMAGE_ZONES) {
+      shifted[zone] += zone === 'roof' ? points : (-points * zones[zone]) / others;
+      zones[zone] = earned[zone] + shifted[zone];
+    }
   }
 
   /** Dropping off the road onto rock costs a set minimum, however softly the car gets down there. */
@@ -325,7 +360,7 @@ export class DamageModel {
       if (this.pullSide === 0) {
         const w = vehicle.wheels;
         const lean =
-          state.zones.right - state.zones.left + 8 * (w[0].health + w[2].health - w[1].health - w[3].health);
+          this.earned.right - this.earned.left + 8 * (w[0].health + w[2].health - w[1].health - w[3].health);
         this.pullSide = lean < 0 ? -1 : 1;
       }
       const t = (total - T.PULL_START_PERCENT) / (100 - T.PULL_START_PERCENT);
@@ -389,7 +424,7 @@ export class DamageModel {
   private merge(event: ImpactEvent): boolean {
     for (let i = this.queue.length - 1; i >= 0; i--) {
       const queued = this.queue[i]!;
-      if (queued.kind !== event.kind || queued.zone !== event.zone || queued.surface !== event.surface) continue;
+      if (queued.kind !== event.kind || queued.zone !== event.zone || queued.surface !== event.surface || queued.body !== event.body) continue;
       queued.damagePoints += event.damagePoints;
       queued.severity = Math.max(queued.severity, event.severity);
       return true;
@@ -400,6 +435,10 @@ export class DamageModel {
   private push(event: ImpactEvent): void {
     if (this.queue.length < T.MAX_QUEUED_IMPACTS) this.queue.push(event);
   }
+}
+
+function noDamage(): Record<DamageZone, number> {
+  return { front: 0, rear: 0, left: 0, right: 0, roof: 0, wheels: 0 };
 }
 
 function wheelEvent(kind: 'crash' | 'landing', wheel: Wheel, vehicle: Vehicle, severity: number, points: number): ImpactEvent {

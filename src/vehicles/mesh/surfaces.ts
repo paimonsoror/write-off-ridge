@@ -22,14 +22,19 @@ export const LIGHT = {
   amberL: 8,
   auxR: 9,
   auxL: 10,
+  /** Emergency beacons, flashing by turns. */
+  beaconR: 11,
+  beaconL: 12,
+  neon: 13,
 } as const;
-export const LIGHT_COUNT = 11;
+export const LIGHT_COUNT = 14;
 
-export const PANE = { windshield: 0, rear: 1, doorR: 2, doorL: 3, quarterR: 4, quarterL: 5 } as const;
-export const PANE_COUNT = 6;
+/** Side glass behind the front doors breaks in three lots per side: `quarter`, then `side`, then `back`. */
+export const PANE = { windshield: 0, rear: 1, doorR: 2, doorL: 3, quarterR: 4, quarterL: 5, sideR: 6, sideL: 7, backR: 8, backL: 9 } as const;
+export const PANE_COUNT = 10;
 
 export const mirrorLight = (l: number): number =>
-  l === LIGHT.none || l === LIGHT.reverse || l === LIGHT.disc ? l : l < 5 ? ((l - 1) ^ 1) + 1 : ((l - 7) ^ 1) + 7;
+  l === LIGHT.none || l === LIGHT.reverse || l === LIGHT.disc || l === LIGHT.neon ? l : l < 5 ? ((l - 1) ^ 1) + 1 : ((l - 7) ^ 1) + 7;
 export const mirrorPane = (p: number): number => (p < 2 ? p : p ^ 1);
 
 export const surf = (color: number, rough: number, metal = 0, coat = 0, light = 0): Surf => ({
@@ -64,6 +69,9 @@ export const S = {
   reverse: surf(0xe8e8e2, 0.2, 0, 0.8, LIGHT.reverse),
   amberR: surf(0xff8a10, 0.22, 0, 0.8, LIGHT.amberR),
   auxR: surf(0xf6f2dc, 0.12, 0.2, 0.8, LIGHT.auxR),
+  beaconR: surf(0xf0201c, 0.15, 0, 0.8, LIGHT.beaconR),
+  beaconL: surf(0x2470f0, 0.15, 0, 0.8, LIGHT.beaconL),
+  neon: surf(0xff3fb4, 0.3, 0, 0, LIGHT.neon),
   disc: surf(0x8d9196, 0.35, 0.95, 0, LIGHT.disc),
   plate: surf(0xf2f3ee, 0.5),
   plateInk: surf(0x20304a, 0.6),

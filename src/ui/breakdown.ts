@@ -22,7 +22,8 @@ const LABELS: Readonly<Record<SectionId, string>> = {
   rear: 'Rear',
   roof: 'Roof',
   sides: 'Sides',
-  wheels: 'Wheels, undercarriage',
+  // Wheels as well, but a car on its roof has mostly had its belly hit.
+  wheels: 'Underside',
 };
 
 const RIDE_LABELS: Readonly<Record<SectionId, string>> = { ...LABELS, roof: 'Bars, seat' };

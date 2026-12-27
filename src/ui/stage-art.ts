@@ -1,6 +1,6 @@
 import type { Skin } from '../stages/plan-types.ts';
 import { h, svg } from './dom.ts';
-import { sketchStage } from './stage-sketch.ts';
+import { sketchStage, targetRow } from './stage-sketch.ts';
 import type { Attempt, Point, SketchFlight, SketchTarget, StageSketch } from './stage-sketch.ts';
 
 const SKINS: Readonly<Record<Skin, string>> = {
@@ -180,47 +180,15 @@ export function stagePicture(id: string, { width = 300, height = 62, attempt }: 
   );
 }
 
-/** Height of the mountain road in the picture below. */
-const slope = (x: number) => 13 + 39 * (x / 300) ** 0.85;
-
-/** The way down as a strip cartoon: bumps, ramps, pillars, the grinder, the sea. Not to scale at all. */
-export function coursePicture(): HTMLElement {
-  const width = 300;
-  const height = 62;
-  const at = (x: number, up = 0): Point => [x, slope(x) - up];
-  const surface: Point[] = [];
-  surface.push([-BLEED, slope(0) - BLEED * 0.2]);
-  for (let x = 0; x <= 284; x += 2) surface.push(at(x, x > 34 && x < 88 ? Math.max(0, Math.sin((x - 34) * 0.7)) * 3 : 0));
-  const wedge = (x: number, length: number, rise: number) => `${line([at(x), at(x + length, rise), at(x + length)])}Z`;
-  const pillar = (x: number, tall: number) => `${line([at(x, -1), at(x, tall), at(x + 4.5, tall), at(x + 4.5, -1)])}Z`;
-  const jaw = (x: number, down: number) => {
-    const [, y] = at(x);
-    const top = y - 25;
-    return `M${n(x)} ${n(top)}h15v${down}l-3.75 5l-3.75-5l-3.75 5l-3.75-5z`;
+/** What has to be cleared, all of it, with a tick in pen for each one that has been. */
+export function targetStrip(id: string, count: number): { root: SVGSVGElement; tick(cleared: number): void } {
+  const { targets, height } = targetRow(id, count, 200, 13);
+  const ticks = svg('path', { class: 'target-ticks' });
+  return {
+    root: svg('svg', { viewBox: `0 0 200 ${height}`, class: 'targets', 'aria-hidden': 'true' }, ...targets.flatMap(drawTarget), ticks),
+    tick(cleared) {
+      const done = targets.slice(0, cleared);
+      ticks.setAttribute('d', done.map(({ x, y, h }) => `M${n(x - 2.4)} ${n(y - h * 0.5)}l1.8 2.6l3.6-6.4`).join(''));
+    },
   };
-  const ink = { stroke: INK, 'stroke-width': 0.9, 'stroke-linejoin': 'round' };
-  const [flagX, flagY] = at(280);
-  return framed(svg(
-    'svg',
-    { viewBox: `0 0 ${width} ${height}`, class: 'picture', 'aria-hidden': 'true' },
-    svg('rect', { x: 250, y: 55, width: 50 + BLEED, height: 7 + BLEED, fill: SEA }),
-    svg('path', { d: `${line(surface)}L290 ${height}L300 ${height + BLEED}H${-BLEED}Z`, fill: SKINS.cliff, ...ink }),
-    svg('path', { d: line(surface), fill: 'none', stroke: INK, 'stroke-width': 3.2, 'stroke-linejoin': 'round' }),
-    svg('path', { d: line(surface), fill: 'none', stroke: '#8d9296', 'stroke-width': 1.8, 'stroke-linejoin': 'round' }),
-    svg('path', { d: `${wedge(98, 14, 9)}${wedge(154, 13, 7)}`, fill: '#fff', ...ink }),
-    svg('path', { d: `M112 ${n(slope(112) - 9)}Q128 ${n(slope(128) - 27)} 142 ${n(slope(142) - 5)}`, fill: 'none', stroke: INK, 'stroke-width': 1.2, 'stroke-dasharray': '3 2.4' }),
-    svg(
-      'g',
-      { transform: `translate(127 ${n(slope(127) - 18)}) rotate(-7)` },
-      svg('path', { d: 'M-7 0v-2.600l2.200-.5 2.200-2.700h4.400l2.400 2.700 3 .7v2.400z', fill: '#d5281e', ...ink }),
-      svg('path', { d: 'M-2.300-3.300l1.300-1.500h2.500l1.300 1.500z', fill: INK }),
-      svg('circle', { cx: -4, cy: 0.2, r: 1.7 }),
-      svg('circle', { cx: 4.2, cy: 0.2, r: 1.7 }),
-    ),
-    svg('path', { d: `${pillar(176, 15)}${pillar(190, 20)}${pillar(204, 14)}`, fill: '#c3c8c2', ...ink }),
-    svg('path', { d: `${jaw(222, 9)}${jaw(243, 11)}`, fill: '#ffc629', ...ink }),
-    svg('path', { d: `M${n(flagX)} ${n(flagY)}V${n(flagY - 19)}`, stroke: INK, 'stroke-width': 1.2 }),
-    svg('path', { d: `M${n(flagX)} ${n(flagY - 19)}h12v8h-12z`, fill: '#fff', ...ink }),
-    svg('path', { d: `M${n(flagX)} ${n(flagY - 19)}h4v4h-4zM${n(flagX + 8)} ${n(flagY - 19)}h4v4h-4zM${n(flagX + 4)} ${n(flagY - 15)}h4v4h-4z`, fill: INK }),
-  ));
 }

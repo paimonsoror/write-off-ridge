@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { stockConfig } from '../shared/vehicle-catalog.ts';
+import { COURSES } from '../track/courses/index.ts';
 import { SaveData } from './save-data.ts';
 
 const KEY = 'write-off-ridge:v1';
@@ -14,10 +15,10 @@ const attempt = { points: 4000, cleared: 31, jumpMeters: 107, modelId: '86_coupe
 it('finds the best downhill results over all cars', () => {
   disk.clear();
   const save = new SaveData();
-  assert.deepEqual(save.bestOverall, { bestMeters: null, bestTotaled: null });
+  assert.deepEqual(save.bestOverall(), { bestMeters: null, bestTotaled: null });
   save.submit('86_coupe', 3200, 14, true, 0);
   save.submit('micro_van', 900, 100, false, 0);
-  assert.deepEqual(save.bestOverall, { bestMeters: 3200, bestTotaled: 14 });
+  assert.deepEqual(save.bestOverall(), { bestMeters: 3200, bestTotaled: 14 });
 });
 
 it('remembers a ride, inside its own slider ranges', () => {
@@ -28,7 +29,22 @@ it('remembers a ride, inside its own slider ranges', () => {
   const later = new SaveData();
   assert.equal(later.config.modelId, 'tricycle');
   assert.equal(later.config.massKg, 280);
-  assert.equal(later.bestOverall.bestMeters, 410);
+  assert.equal(later.bestOverall().bestMeters, 410);
+});
+
+it('keeps every downhill course apart, and forgets one that no longer exists', () => {
+  disk.clear();
+  const save = new SaveData();
+  const [, { id }] = COURSES as readonly [unknown, { id: string }];
+  save.submit('86_coupe', 3200, 14, true, 0);
+  save.submit('86_coupe', 1200, 60, false, 0, id);
+  save.stageId = id;
+  const later = new SaveData();
+  assert.equal(later.stageId, id);
+  assert.deepEqual(later.bestOverall(id), { bestMeters: 1200, bestTotaled: null });
+  assert.deepEqual(later.bestOverall(), { bestMeters: 3200, bestTotaled: 14 });
+  later.stageId = 'closed_for_winter';
+  assert.equal(new SaveData().stageId, null);
 });
 
 describe('survival records', () => {

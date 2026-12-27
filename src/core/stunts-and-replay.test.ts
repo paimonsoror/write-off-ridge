@@ -203,6 +203,68 @@ describe('replay of a rider', () => {
   });
 });
 
+describe('stunts with a trailer', () => {
+  const yaw = (degrees: number) => ({ x: 0, y: Math.sin((degrees * Math.PI) / 360), z: 0, w: Math.cos((degrees * Math.PI) / 360) });
+  const rig = () => {
+    const { vehicle, trailer } = createReplayState();
+    vehicle.trailer = trailer;
+    vehicle.speedKmh = 90;
+    for (const w of vehicle.wheels) w.isGrounded = true;
+    const tracker = new StuntTracker();
+    let now = 0;
+    const run = (seconds: number, each?: () => void): void => {
+      for (let t = 0; t < seconds; t += DT) {
+        now += DT;
+        each?.();
+        tracker.update(DT, vehicle, damage, now, 700);
+      }
+    };
+    return { vehicle, trailer, tracker, run, flush: () => tracker.flush(now, damage) };
+  };
+
+  it('names a jackknife once, but not an ordinary bend', () => {
+    const { trailer, tracker, run } = rig();
+    run(1);
+    trailer.rotation = yaw(35);
+    run(2);
+    assert.equal(tracker.stunts.length, 0);
+    trailer.rotation = yaw(85);
+    run(2);
+    trailer.rotation = yaw(0);
+    run(1);
+    trailer.rotation = yaw(-85);
+    run(1);
+    assert.deepEqual(tracker.stunts.map(({ label }) => label), ['Jackknifed at 90 km/h']);
+  });
+
+  it('measures how far a loose trailer gets by itself', () => {
+    const { trailer, tracker, run } = rig();
+    run(1);
+    trailer.isHitched = false;
+    run(4, () => { trailer.position.z -= 20 * DT; });
+    assert.equal(tracker.stunts.length, 0, 'still going');
+    run(2);
+    assert.deepEqual(tracker.stunts.map(({ label }) => label), ['Trailer went on 80 m alone']);
+    assert.equal(tracker.points, tracker.stunts[0]!.points);
+    run(3);
+    assert.equal(tracker.stunts.length, 1);
+  });
+
+  it('counts one that is still rolling when the run ends, or that only fell off', () => {
+    const rolling = rig();
+    rolling.run(1);
+    rolling.trailer.isHitched = false;
+    rolling.run(3, () => { rolling.trailer.position.z -= 30 * DT; });
+    rolling.flush();
+    assert.equal(rolling.tracker.last!.label, 'Trailer went on 90 m alone');
+    const dropped = rig();
+    dropped.run(1);
+    dropped.trailer.isHitched = false;
+    dropped.run(2);
+    assert.equal(dropped.tracker.last!.label, 'Lost the trailer at 90 km/h');
+  });
+});
+
 describe('replay of something in tow', () => {
   const recorder = new ReplayRecorder();
   const { vehicle, trailer } = createReplayState();
