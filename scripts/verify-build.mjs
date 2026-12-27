@@ -1,6 +1,7 @@
 // Pre-deploy gate for the production bundle. Start `npm run preview` first, then:
-//   node scripts/verify-build.mjs [http://localhost:4173] [play|fps|snow]
+//   node scripts/verify-build.mjs [http://localhost:4173] [play|jumps|fps|snow]
 // `play` checks assets, console, launch by click and keyboard, survival stages, courses and leaks.
+// `jumps` is only the part of `play` with the survival stages and the rides.
 // `fps` measures frame rate and needs a quiet computer, `snow` only that on the snow course.
 // Leave it out for everything, one after the other.
 import { mkdirSync } from 'node:fs';
@@ -9,7 +10,7 @@ import { launchBrowser } from './browser.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4173';
 const part = process.argv[3] ?? 'all';
-if (!['all', 'play', 'fps', 'snow'].includes(part)) throw new Error(`Unknown part: ${part}`);
+if (!['all', 'play', 'jumps', 'fps', 'snow'].includes(part)) throw new Error(`Unknown part: ${part}`);
 const shots = '.shots/verify';
 mkdirSync(shots, { recursive: true });
 const problems = [];
@@ -151,11 +152,17 @@ async function checkCamerasAndReplay({ page, issues }) {
   note('no console errors in cameras or replay', issues.length === 0, issues.join(' | '));
 }
 
+/** Picks a place on the wall by clicking. `kind` is the page it hangs on. */
+async function goTo(page, name, kind = 'Downhill') {
+  await page.getByRole('button', { name: /^where to/i }).click();
+  await page.getByRole('radio', { name: new RegExp(`^${kind}`) }).click();
+  await page.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+}
+
 /** Two stages, picked by clicking: jump, get marked, watch it again, and home to the mountain. */
 async function checkSurvival({ page, issues }) {
   for (const name of ['Fourteen Buses', 'Low Tide']) {
-    await page.getByRole('button', { name: /^where to/i }).click();
-    await page.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+    await goTo(page, name, 'Jumps');
     await page.getByRole('button', { name: /^launch/i }).click();
     await phase(page, 'racing');
     await fastForward(page, 60 * 60);
@@ -181,8 +188,7 @@ async function checkSurvival({ page, issues }) {
 
 /** The tricycle, picked by clicking and ridden into the bumps far too fast: somebody has to come off. */
 async function checkRides({ page, issues }) {
-  await page.getByRole('button', { name: /^where to/i }).click();
-  await page.getByRole('button', { name: /^write-off ridge/i }).click();
+  await goTo(page, 'Write-Off Ridge');
   await page.getByRole('radio', { name: /tricycle/i }).click();
   await page.getByRole('button', { name: /^launch/i }).click();
   await phase(page, 'racing');
@@ -211,11 +217,7 @@ async function checkRides({ page, issues }) {
 
 /** Another way down, picked by clicking: driven, remembered, and gone from memory afterwards. */
 async function checkCourses({ page, issues }) {
-  const pick = async (name) => {
-    await page.getByRole('button', { name: /^where to/i }).click();
-    await page.getByRole('button', { name: new RegExp(`^${name}`) }).click();
-  };
-  await pick('Cold Shoulder Pass');
+  await goTo(page, 'Cold Shoulder Pass');
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${shots}/course-garage.png` });
   await page.getByRole('button', { name: /^launch/i }).click();
@@ -408,8 +410,9 @@ try {
       guard('leak check', checkLeaks(browser)),
     ]);
   }
+  if (part === 'jumps') await onOnePage({ survival: checkSurvival, rides: checkRides });
   // Alone on the GPU, otherwise the numbers mean nothing.
-  if (part !== 'play') await guard('frame rate in the snow', checkFrameRate(browser, { width: 1920, height: 1080 }, 14, 'chase', null, 'cold_shoulder'));
+  if (['all', 'fps', 'snow'].includes(part)) await guard('frame rate in the snow', checkFrameRate(browser, { width: 1920, height: 1080 }, 14, 'chase', null, 'cold_shoulder'));
   if (part === 'all' || part === 'fps') {
     await guard('frame rate 720p', checkFrameRate(browser, { width: 1280, height: 720 }, 14, 'cockpit'));
     await guard('frame rate 1080p', checkFrameRate(browser, { width: 1920, height: 1080 }, 18));

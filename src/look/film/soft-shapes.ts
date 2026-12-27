@@ -150,3 +150,31 @@ export function sharpen(root: THREE.Object3D): void {
 const sharpenOne = (object: THREE.Object3D): void => {
   if (object instanceof THREE.Mesh) shapeUp(object.geometry, false);
 };
+
+/** What is too thin to draw from afar: -1 for the gaps between panels, metres across for a thin dark lip such as a roof's. 0 for everything else. */
+export function thinStrips(geometry: THREE.BufferGeometry, color: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): Float32Array<ArrayBuffer> {
+  const position = geometry.getAttribute('position');
+  const { index } = geometry;
+  const widths = new Float32Array(position.count);
+  const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const total = index ? index.count : position.count;
+  for (let i = 0; i < total; i += 3) {
+    const [p, q, r] = index ? [index.getX(i), index.getX(i + 1), index.getX(i + 2)] : [i, i + 1, i + 2];
+    // The black of a gap, or the grey of a cabin. Grilles and trim are neither: they are meant to stay dark.
+    const tone = Math.max(color.getX(p), color.getY(p), color.getZ(p));
+    if (tone < 0.003) {
+      widths[p] = widths[q] = widths[r] = -1;
+      continue;
+    }
+    if (tone < 0.0125 || tone > 0.015) continue;
+    a.fromBufferAttribute(position, p);
+    b.fromBufferAttribute(position, q).sub(a);
+    c.fromBufferAttribute(position, r).sub(a);
+    const longest = Math.max(b.length(), c.length(), b.distanceTo(c));
+    const width = b.cross(c).length() / Math.max(longest, 1e-6);
+    if (width > THIN_M || longest < width * 3) continue;
+    for (const corner of [p, q, r]) widths[corner] = Math.max(widths[corner]!, width);
+  }
+  return widths;
+}
+const THIN_M = 0.016;

@@ -2,7 +2,7 @@ import type { WeatherConditions } from './conditions.ts';
 
 /** Something that waits on the mountain until the car is near. */
 export interface EventClock {
-  readonly kind: 'snow' | 'water' | 'wind';
+  readonly kind: 'snow' | 'water' | 'wind' | 'bolt';
   /** Seconds since it broke loose, or negative while it is still up there. */
   time: number;
   advance(dt: number, carS: number, speed: number): void;

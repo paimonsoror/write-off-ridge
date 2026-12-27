@@ -45,11 +45,11 @@
   line-height: 1.2;
   color: var(--ink);
 
-  /* Two rings, one light and one dark, so focus shows on every colour of the page. */
+  /* A blue ring, with a white one inside it for dark places. Whatever is picked has its own shadow, so the blue is the outline. */
   :focus-visible {
-    outline: 0.2em solid #fff;
-    outline-offset: 0;
-    box-shadow: 0 0 0 0.42em var(--pen);
+    outline: 0.22em solid var(--pen);
+    outline-offset: 0.2em;
+    box-shadow: 0 0 0 0.2em #fff;
   }
   small {
     font-size: 0.9em;

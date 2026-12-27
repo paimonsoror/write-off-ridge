@@ -69,13 +69,16 @@
     outline: 0.2em solid var(--color-pen);
     outline-offset: 0.15em;
   }
+  .screen:focus {
+    outline: 0;
+  }
 
   kbd {
     display: inline-block;
     min-width: 1.7em;
     padding: 0.22em 0.4em 0.1em;
     font: inherit;
-    font-size: 0.82em;
+    font-size: max(12px, 0.82em);
     font-weight: 700;
     line-height: 1.2;
     text-align: center;
@@ -595,7 +598,8 @@
     }
   }
   .dial-number {
-    font-size: 17px;
+    /* In units of the dial: 11 px on the smallest screen. */
+    font-size: 20.5px;
     font-weight: 700;
     text-anchor: middle;
   }

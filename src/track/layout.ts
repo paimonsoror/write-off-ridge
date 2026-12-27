@@ -10,6 +10,7 @@ import type {
   Vec3,
 } from '../shared/contract.ts';
 import { Centerline, frameRotation } from './centerline.ts';
+import { bridgeColliders } from './bridge.ts';
 import { BARRIER_HALF_THICKNESS, LEAD_IN_M, RAIL_LATERAL, ROAD_HALF, ROAD_WIDTH, RUN_OUT_M } from './course-plan.ts';
 import type { CoursePlan, PropPlan } from './course-plan.ts';
 import type { CourseSpec } from './course-spec.ts';
@@ -21,19 +22,22 @@ import {
   PLOUGH,
   POLE,
   POT,
-  PROP_SHAPES,
   SNOWBALL_RADIUS,
   SNOWMAN,
   SNOWED_CAR,
+  TRACTOR,
   barrierHull,
   bumpHull,
   hull,
+  propShape,
   rampHulls,
   rampStart,
   washboardLength,
   washboardMesh,
 } from './hazard-shapes.ts';
 import type { PlacedShape } from './hazard-shapes.ts';
+import { TOILET, TRAMPOLINE } from './models/blown-shapes.ts';
+import { SHEEP } from './models/sheep-shape.ts';
 import { createConditions } from '../weather/conditions.ts';
 import type { WeatherConditions } from '../weather/conditions.ts';
 import { clamp, createRng, hash2 } from './rng.ts';
@@ -150,6 +154,7 @@ export function createTrackLayout(seed = 1, spec: CourseSpec = COAST): CourseLay
     endS: lengthM + RUN_OUT_M + 60,
     heading: plan.heading,
     grade: plan.grade,
+    bank: plan.bank,
     steps: [...plan.gaps, ...plan.drops].sort((a, b) => a.s0 - b.s0),
   });
   const terrain = new TerrainGrid(line, plan, spec.land);
@@ -340,7 +345,8 @@ function buildPalms(spec: CourseSpec, plan: CoursePlan, line: Centerline, terrai
     }
     s += rng.range(16, 46);
   }
-  return palms;
+  const { trees = 1 } = spec.plants;
+  return trees < 1 ? palms.filter((_, i) => hash2(i, 63, plan.seed) < trees) : palms;
 }
 
 // ------------------------------------------------------------------ colliders
@@ -381,6 +387,11 @@ function buildColliders(course: Course): ColliderSpec[] {
     if (kind === 'car') {
       const { halfWidth, halfHeight, halfLength } = SNOWED_CAR;
       add({ type: 'box', halfExtents: { x: halfWidth, y: halfHeight, z: halfLength } }, line.point(s, lateral, halfHeight), 'metal', frameRotation(line.frame(s)));
+      continue;
+    }
+    if (kind === 'tractor') {
+      const { halfWidth, halfHeight, halfLength } = TRACTOR;
+      add({ type: 'box', halfExtents: { x: halfWidth, y: halfHeight - 0.1, z: halfLength } }, line.point(s, lateral, halfHeight + 0.1), 'metal', frameRotation(line.frame(s)));
       continue;
     }
     const rotation = uprightRotation(line.frame(s));
@@ -461,6 +472,8 @@ function buildColliders(course: Course): ColliderSpec[] {
     const { shape, position, rotation } = idolCollider(idol);
     add(shape, position, 'rock', rotation);
   }
+
+  if (course.spec.land.bridge) colliders.push(...bridgeColliders(line, course.spec.land.bridge));
 
   addEndWalls(line, course.endWallS, add);
   return colliders;
@@ -657,16 +670,17 @@ function railMesh(line: Centerline, run: RailRun): ColliderSpec['shape'] {
 
 /** The public layout has no names for what only one course has. The view goes by the plan. */
 const PUBLIC_KIND: Readonly<Record<PropPlan['kind'], DynamicPropSpec['kind']>> = {
-  barrel: 'barrel', cone: 'cone', crate: 'crate', snowman: 'barrel', snowball: 'barrel', gate_pole: 'cone', duck: 'cone', coin: 'cone', pot: 'barrel',
+  barrel: 'barrel', cone: 'cone', crate: 'crate', snowman: 'barrel', snowball: 'barrel', gate_pole: 'cone', duck: 'cone', coin: 'cone', pot: 'barrel', sheep: 'sheep', trampoline: 'barrel', toilet: 'crate',
 };
 /** Room each takes up on the road, as half a side. */
 const PROP_SIZE: Readonly<Record<PropPlan['kind'], number>> = {
-  barrel: BARREL_RADIUS, cone: BARREL_RADIUS, crate: 0.6, snowman: SNOWMAN[0][1], snowball: SNOWBALL_RADIUS, gate_pole: POLE.half * 2, duck: DUCK.body[1][0], coin: COIN_RADIUS, pot: POT.radius,
+  barrel: BARREL_RADIUS, cone: BARREL_RADIUS, crate: 0.6, snowman: SNOWMAN[0][1], snowball: SNOWBALL_RADIUS, gate_pole: POLE.half * 2, duck: DUCK.body[1][0], coin: COIN_RADIUS, pot: POT.radius, sheep: SHEEP.halfWidth,
+  trampoline: TRAMPOLINE.radius, toilet: TOILET.halfLength,
 };
 
 function buildProps(plan: CoursePlan, line: Centerline, terrain: TerrainGrid): DynamicPropSpec[] {
   return plan.props.map((prop, id) => {
-    const { shape, massKg, standHeight } = PROP_SHAPES[prop.kind];
+    const { shape, massKg, standHeight } = propShape(prop);
     const ledge = prop.ledge === undefined ? null : terrain.ledge(prop.s, prop.ledge);
     return {
       id,
@@ -706,7 +720,8 @@ function buildObstacles(plan: CoursePlan): ObstacleInfo[] {
   }
   for (const p of plan.patches) add(p.kind, p.s - p.halfLength, p.halfLength * 2, p.lateral, p.halfWidth);
   for (const p of plan.parked) {
-    if (p.kind === 'car') add('barrier', p.s - SNOWED_CAR.halfLength, SNOWED_CAR.halfLength * 2, p.lateral, SNOWED_CAR.halfWidth, true);
+    if (p.kind === 'tractor') add('barrier', p.s - TRACTOR.halfLength, TRACTOR.halfLength * 2, p.lateral, TRACTOR.halfWidth, true);
+    else if (p.kind === 'car') add('barrier', p.s - SNOWED_CAR.halfLength, SNOWED_CAR.halfLength * 2, p.lateral, SNOWED_CAR.halfWidth, true);
     else add('barrier', p.s - PLOUGH.halfLength, PLOUGH.halfLength * 2 + PLOUGH.blade, p.lateral, PLOUGH.bladeHalfWidth, true);
   }
   // Angled walls become a run of short slices, so their footprint in (distance, lateral) is tight.

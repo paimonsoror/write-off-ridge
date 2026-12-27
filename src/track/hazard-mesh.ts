@@ -3,11 +3,12 @@ import type { Vec3 } from '../shared/contract.ts';
 import type { Centerline } from './centerline.ts';
 import { ROAD_HALF } from './course-plan.ts';
 import type { ParkedPlan, RampPlan } from './course-plan.ts';
-import { PLOUGH, SINK, SNOWED_CAR, barrierCorners, bumpStations, rampStart, rampStations, washboardStations } from './hazard-shapes.ts';
+import { PLOUGH, SINK, SNOWED_CAR, TRACTOR, barrierCorners, bumpStations, rampStart, rampStations, washboardStations } from './hazard-shapes.ts';
 import type { Station } from './hazard-shapes.ts';
 import { sceneryMaterial } from './materials.ts';
 import { PILLAR_SINK, RAIL_BOTTOM, RAIL_THICKNESS, RAIL_TOP, pillarRotation, railLateral } from './layout.ts';
 import type { Course } from './layout.ts';
+import { buildMasonry } from './masonry.ts';
 import { createRng, lerp } from './rng.ts';
 import { InstanceField, SpanBuilder, rgb, scaleRgb } from './span-mesh.ts';
 import type { InstanceItem, Rgb, SpanMesh, Uv } from './span-mesh.ts';
@@ -40,7 +41,7 @@ export function buildHazardMeshes(course: Course, anisotropy: number): HazardMes
   const decals = new SpanBuilder();
   const { line, plan } = course;
 
-  for (const ramp of plan.ramps) addRamp(ramps, line, ramp);
+  for (const ramp of plan.ramps) if (ramp.isDrawn !== false) addRamp(ramps, line, ramp);
   for (const bump of plan.bumps) {
     bumps.span(bump.s, bump.s + bump.length);
     addProfile(bumps, line, bumpStations(bump), bump.lateral - bump.halfWidth, bump.lateral + bump.halfWidth);
@@ -53,8 +54,9 @@ export function buildHazardMeshes(course: Course, anisotropy: number): HazardMes
     barriers.span(barrier.s0, barrier.s1);
     addBarrier(barriers, barrierCorners(line, barrier));
   }
-  addRails(steel, course);
-  for (const parked of plan.parked) (parked.kind === 'car' ? addSnowedCar : addPlough)(steel, line, parked);
+  const { masonry } = course.spec.land;
+  if (!masonry) addRails(steel, course);
+  for (const parked of plan.parked) (parked.kind === 'car' ? addSnowedCar : parked.kind === 'tractor' ? addTractor : addPlough)(steel, line, parked);
   addDecals(decals, course);
 
   const textures = {
@@ -83,6 +85,7 @@ export function buildHazardMeshes(course: Course, anisotropy: number): HazardMes
     }),
   };
 
+  const old = masonry && buildMasonry(course, masonry);
   return {
     spans: [
       ramps.build(materials.ramp, { shadowRange: SHADOW_M }),
@@ -91,8 +94,9 @@ export function buildHazardMeshes(course: Course, anisotropy: number): HazardMes
       steel.build(materials.steel, { shadowRange: SHADOW_M }),
       decals.build(materials.decal),
     ],
-    fields: buildPillars(course, materials.pillar),
+    fields: old?.fields ?? buildPillars(course, materials.pillar),
     dispose: () => {
+      old?.dispose();
       for (const texture of Object.values(textures)) texture.dispose();
       for (const material of Object.values(materials)) material.dispose();
     },
@@ -311,6 +315,36 @@ function addSnowedCar(out: SpanBuilder, line: Centerline, { s, lateral }: Parked
   box(w * 0.36, 1.0, -l * 0.7, 0.13, 0.09, 0.04, rgb(0xffe14a));
 }
 
+/** Coming the other way, very slowly: it stopped some time ago. Whoever drives it sits on the seat. */
+function addTractor(out: SpanBuilder, line: Centerline, { s, lateral }: ParkedPlan): void {
+  const { halfWidth: w, halfLength: l, lights } = TRACTOR;
+  const box = boxesAt(out, line.frame(s), line.point(s, lateral));
+  const [red, dark, tire, cream, lamp, steel] = [rgb(0xd8341f), rgb(0x2c2f36), rgb(0x23252b), rgb(0xf3e6c4), rgb(0xfffbe0), rgb(0x9aa0a6)];
+  out.span(s - l, s + l);
+  // Its nose points up the course, so ahead is behind.
+  box(0, 0.95, -0.75, 0.42, 0.36, 0.95, red);
+  box(0, 0.9, -l + 0.06, 0.36, 0.3, 0.05, cream);
+  for (let i = -2; i <= 2; i++) box(i * 0.13, 0.9, -l + 0.02, 0.02, 0.28, 0.03, dark);
+  box(0, 0.62, 0.1, 0.3, 0.2, 1.5, dark);
+  for (const side of [-1, 1]) {
+    // Two boxes, tall and long, pass for a wheel at this distance.
+    for (const [ry, rz] of [[0.86, 0.5], [0.5, 0.86]] as const) {
+      box(side * (w - 0.2), 0.88, 0.95, 0.2, ry * 0.95, rz * 0.95, tire);
+      box(side * (w - 0.32), 0.44, -1.15, 0.13, ry * 0.5, rz * 0.5, tire);
+    }
+    box(side * (w - 0.2), 1.72, 0.95, 0.24, 0.06, 0.82, red);
+    box(side * (w - 0.01), 0.88, 0.95, 0.03, 0.26, 0.26, cream);
+  }
+  for (const [x, y] of lights) {
+    box(x, y, -l + 0.14, 0.17, 0.17, 0.16, red);
+    box(x, y, -l - 0.03, 0.14, 0.14, 0.03, lamp);
+  }
+  box(0.2, 1.72, -1.05, 0.05, 0.42, 0.05, steel);
+  box(0, 1.28, 0.55, 0.34, 0.06, 0.4, dark);
+  box(0, 1.5, 0.98, 0.34, 0.28, 0.06, dark);
+  box(0, 1.42, -0.02, 0.24, 0.24, 0.03, dark);
+}
+
 /** Seen mostly from behind, in the last second before you join it. Stays inside its two colliders. */
 function addPlough(out: SpanBuilder, line: Centerline, { s, lateral }: ParkedPlan): void {
   const f = line.frame(s);
@@ -421,7 +455,7 @@ function addDecals(out: SpanBuilder, course: Course): void {
   for (const p of plan.pillars) if (Math.abs(p.lateral) < 7 && rng.chance(0.42)) skid(p.s - p.size, p.lateral, rng.range(14, 28));
   for (const n of plan.narrows) skid(n.s - 4, n.lateral + rng.range(-1, 1), rng.range(18, 30));
   // Landing marks.
-  for (const r of plan.ramps) skid(r.lip + rng.range(36, 60), r.lateral + rng.range(-0.6, 0.6), rng.range(10, 18));
+  for (const r of plan.ramps) if (r.isDrawn !== false) skid(r.lip + rng.range(36, 60), r.lateral + rng.range(-0.6, 0.6), rng.range(10, 18));
 
   // Black and yellow along every edge the road falls away from, with bars that close up toward it:
   // from the driver's seat the void itself is hidden until far too late.
@@ -441,6 +475,7 @@ function addDecals(out: SpanBuilder, course: Course): void {
   for (const m of plan.roadMarks) if (m.text === 'slow') strip(m.text, m.s, m.s + m.length, at(m.lateral), m.halfWidth, { color });
   for (const r of plan.ramps) {
     const start = rampStart(r);
+    if (r.isDrawn === false) continue;
     for (const back of [15, 27]) {
       if (plan.ramps.some((o) => o !== r && Math.abs(o.lateral - r.lateral) < 3 && o.lip > start - back - 6 && o.lip < start)) continue;
       strip('arrow', start - back, start - back + 5.5, at(r.lateral), 0.8, { color });

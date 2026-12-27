@@ -120,7 +120,10 @@ function buildLattice(
   }
   let previous = -Infinity;
   terrain.rows.forEach((row, i) => {
-    if (row.sink > 0 || (row.s - previous < 15 && i < terrain.rows.length - 1)) return;
+    const isOpen = terrain.isOpen(row.s);
+    // Both sides of where a bridge begins or ends belong in the lattice.
+    const isEdge = [i - 1, i + 1].some((n) => terrain.rows[n] !== undefined && terrain.isOpen(terrain.rows[n]!.s) !== isOpen);
+    if (row.sink > 0 || (row.s - previous < (terrain.capeAt(row.s) < 1 ? 3 : 15) && i < terrain.rows.length - 1 && !isEdge)) return;
     previous = row.s;
     const f = line.frame(row.s);
     const left = at(i, 0);
@@ -129,10 +132,10 @@ function buildLattice(
       s: row.s,
       center: f.position,
       heading: line.heading(row.s),
-      left: { x: left.x - f.right.x * 7, y: left.y + 7 * 0.32 * capRise(row.s, lengthM) - 0.9, z: left.z - f.right.z * 7 },
-      right: { x: right.x - f.right.x * 1.4, y: right.y + 1.2, z: right.z - f.right.z * 1.4 },
+      left: isOpen ? left : { x: left.x - f.right.x * 7, y: left.y + 7 * 0.32 * capRise(row.s, lengthM) - 0.9, z: left.z - f.right.z * 7 },
+      right: isOpen ? right : { x: right.x - f.right.x * 1.4, y: right.y + 1.2, z: right.z - f.right.z * 1.4 },
       isBeyond: false,
-      isOpen: terrain.isOpen(row.s),
+      isOpen,
     });
   });
   const endLeft = at(terrain.rows.length - 1, 0);
@@ -153,21 +156,25 @@ function buildLattice(
   for (const row of flankRows) {
     if (row.isOpen) {
       const under = (x: number): Vec3 => ({ x, y: sea - 0.6, z: row.center.z });
-      lefts.push(leftSteps.map((distance) => under(row.left.x - distance)));
-      rights.push(rightSteps.map((t) => under(row.right.x + t * 130)));
+      // The first point is the edge of the deck, so that the cape closes up against it.
+      lefts.push(leftSteps.map((distance, k) => (k === 0 ? row.left : under(row.left.x - distance * 0.5))));
+      rights.push(rightSteps.map((t, k) => (k === 0 ? row.right : under(row.right.x + t * 110))));
       continue;
     }
-    const back = 1 - smoothstep((row.s - lengthM + 500) / 620);
+    const cape = row.isBeyond ? 1 : terrain.capeAt(row.s);
+    const back = (1 - smoothstep((row.s - lengthM + 500) / 620)) * cape;
     lefts.push(leftSteps.map((distance, k) => {
       if (k === 0) return row.left;
-      const x = row.left.x - distance * lerp(0.6, 1, back);
+      // A cape is narrow at its tip.
+      const x = row.left.x - distance * lerp(cape < 1 ? lerp(0.1, 0.6, cape) : 0.6, 1, back);
       const n = noise2(x / 74, row.left.z / 74, seed + 61) * 15 + noise2(x / 29, row.left.z / 29, seed + 62) * 5;
       const ridge = Math.sin(Math.min(1, distance / 330) * Math.PI * 0.62) * land.ridge;
       const crag = land.peaks === 0 ? 0 : land.peaks * peak(x / 105, row.left.z / 105, seed + 68) * Math.min(1, distance / 120);
       const y = row.left.y + (ridge + crag + n * Math.min(1, distance / 50)) * back - (1 - back) * (distance / 380) * (row.left.y - sea + 6);
       return { x, y: Math.max(y, sea - 4), z: row.left.z + noise2(k * 3, row.s / 20, seed) * 5 };
     }));
-    const reach = lerp(980, 130, clamp(row.s / terrainEnd, 0, 1) ** 0.8);
+    const fullReach = lerp(980, 130, clamp(row.s / terrainEnd, 0, 1) ** 0.8);
+    const reach = cape < 1 ? lerp(40, fullReach, cape) : fullReach;
     rights.push(rightSteps.map((t, k) => {
       if (k === 0) return row.right;
       const x = row.right.x + t * reach;

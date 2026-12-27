@@ -47,6 +47,12 @@ class ModelBuilder {
     });
   }
 
+  /** A triangle to be seen from both sides. */
+  blade([a, b, c]: readonly [THREE.Vector3, THREE.Vector3, THREE.Vector3], [ca, cb, cc]: readonly [Rgb, Rgb, Rgb]): void {
+    this.tri([a, b, c], [ca, cb, cc]);
+    this.tri([a, c, b], [ca, cc, cb]);
+  }
+
   /** A lumpy ball of leaves with soft shading: normals run smoothly over it, colours from underneath to the top. */
   puff(center: THREE.Vector3, size: THREE.Vector3, under: Rgb, top: Rgb, detail: number, key: number): void {
     const ball = detail > 0 ? new THREE.IcosahedronGeometry(1, detail) : new THREE.SphereGeometry(1, 6, 4).toNonIndexed();
@@ -158,19 +164,19 @@ function palmGeometry(detail: 'near' | 'far'): THREE.BufferGeometry {
 }
 
 /**
- * A fir under fresh snow: skirts of needles with ragged hems, white wherever the sky can see.
+ * A fir, under fresh snow unless it has colours of its own: skirts of needles with ragged hems, white wherever the sky can see.
  * As tall as a palm when it stands by the road; `wood` is the small one the mountainside is full of.
  */
-function pineGeometry(detail: 'near' | 'far' | 'wood' | 'farWood'): THREE.BufferGeometry {
+function pineGeometry(detail: 'near' | 'far' | 'wood' | 'farWood', crown?: PlantSpec['crown']): THREE.BufferGeometry {
   const model = new ModelBuilder();
   const isWood = detail === 'wood' || detail === 'farWood';
   const [tiers, points] = detail === 'near' ? [6, 9] : detail === 'far' ? [4, 6] : detail === 'wood' ? [3, 4] : [3, 3];
   const height = isWood ? 2.3 : PALM_HEIGHT;
   const width = isWood ? 0.72 : 2;
   const bark = rgb(0x5e3f2c);
-  const needle = rgb(0x1f6f5c);
-  const under = rgb(0x123f46);
-  const snow = rgb(0xffffff);
+  const needle = crown ? mixRgb(rgb(crown[0]), rgb(crown[1]), 0.35) : rgb(0x1f6f5c);
+  const under = rgb(crown?.[0] ?? 0x123f46);
+  const snow = rgb(crown?.[1] ?? 0xffffff);
   if (!isWood) {
     for (let k = 0; k < 5; k++) {
       const at = (n: number, y: number, r: number): THREE.Vector3 => new THREE.Vector3(Math.cos(n * 1.257) * r, y, -Math.sin(n * 1.257) * r);
@@ -256,20 +262,21 @@ function jungleGeometry(detail: 'near' | 'far', [under, top]: readonly [number, 
       const [px, pz] = [x + Math.cos(a) * r * 0.75, z + Math.sin(a) * r * 0.75];
       const long = 1.2 + 2.8 * hash2(i, n, 48);
       const [w, vine] = [0.09, mixRgb(dark, light, 0.3)];
-      model.tri([V(px - w, y, pz), V(px + w, y, pz), V(px + 0.05, y - long, pz)], [vine, vine, dark], 0.3);
+      model.blade([V(px - w, y, pz), V(px + w, y, pz), V(px + 0.05, y - long, pz)], [vine, vine, dark]);
       // A few leaves on the way down, each at its own angle.
       for (let leaf = 1; leaf < 4; leaf++) {
         const [ly, turn] = [y - (long * leaf) / 4, leaf * 2.1 + n];
         const tip = V(px + Math.cos(turn) * 0.26, ly - 0.16, pz + Math.sin(turn) * 0.26);
-        model.tri([V(px, ly + 0.09, pz), V(px, ly - 0.09, pz), tip], [vine, vine, light], 0.4);
+        model.blade([V(px, ly + 0.09, pz), V(px, ly - 0.09, pz), tip], [vine, vine, light]);
       }
     }
   });
   return model.build();
 }
 
-function treeGeometry({ tree, crown = [0x2c7a34, 0x86cc4a] }: PlantSpec, detail: 'near' | 'far'): THREE.BufferGeometry {
-  if (tree === 'pine') return pineGeometry(detail);
+function treeGeometry({ tree, crown: ownCrown }: PlantSpec, detail: 'near' | 'far'): THREE.BufferGeometry {
+  if (tree === 'pine') return pineGeometry(detail, ownCrown);
+  const crown = ownCrown ?? [0x2c7a34, 0x86cc4a];
   if (tree === 'palm') return palmGeometry(detail);
   return tree === 'blossom' ? blossomGeometry(detail, crown) : jungleGeometry(detail, crown);
 }
@@ -353,7 +360,7 @@ function placed(position: THREE.Vector3, rng: Rng, scale: number, tilt = 0): THR
 }
 
 const NEAR_PALMS_M = 150;
-/** A fir is all needles: far more of it to draw, and it looks the same from further off. */
+/** A fir is all needles and a round crown all bumps: far more of them to draw, and they look the same from further off. */
 const NEAR_FIRS_M = 85;
 const NEAR_BUSHES_M = 95;
 const NEAR_TREES_M = 190;
@@ -375,7 +382,7 @@ export class Foliage {
   constructor(course: Course, trees: readonly InstanceItem[]) {
     const { terrain, plan } = course;
     const { plants } = course.spec;
-    const leaf = sceneryMaterial({ name: 'leaf', vertexColors: true, side: THREE.DoubleSide }, (shader) => {
+    const swaying = (shader: THREE.WebGLProgramParametersWithUniforms): void => {
       shader.uniforms.windTime = this.time;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nuniform float windTime;')
@@ -389,20 +396,24 @@ export class Foliage {
             transformed.z += cos(windTime * 1.1 + windPhase + position.x * 0.7) * bend * 0.7;
           #endif`,
         );
-    });
+    };
+    const leaf = sceneryMaterial({ name: 'leaf', vertexColors: true, side: THREE.DoubleSide }, swaying);
+    // Round, closed crowns, and not a frond among them.
+    const crown = sceneryMaterial({ name: 'crown', vertexColors: true }, swaying);
     const solid = sceneryMaterial({ name: 'plant', vertexColors: true });
-    this.materials = [leaf, solid];
+    this.materials = [leaf, crown, solid];
+    const wood = plants.tree === 'palm' || plants.tree === 'pine' ? leaf : crown;
 
     const palms = palmItems(course);
-    this.nearPalmsM = plants.tree === 'pine' ? NEAR_FIRS_M : NEAR_PALMS_M;
-    this.nearPalms = new InstanceField(treeGeometry(plants, 'near'), leaf, palms, { cast: true, receive: false });
-    this.farPalms = new InstanceField(treeGeometry(plants, 'far'), leaf, palms);
+    this.nearPalmsM = plants.tree === 'palm' ? NEAR_PALMS_M : NEAR_FIRS_M;
+    this.nearPalms = new InstanceField(treeGeometry(plants, 'near'), wood, palms, { cast: true, receive: false });
+    this.farPalms = new InstanceField(treeGeometry(plants, 'far'), wood, palms);
     const bushes = bushItems(terrain, plan, plants);
     this.nearBushes = new InstanceField(bushGeometry('near'), solid, bushes, { receive: true });
     this.farBushes = new InstanceField(bushGeometry('far'), solid, bushes);
     const isFir = plants.woods === 'pine';
-    this.nearTrees = new InstanceField(isFir ? pineGeometry('wood') : bushGeometry('tree'), solid, trees);
-    this.farTrees = new InstanceField(isFir ? pineGeometry('farWood') : bushGeometry('farTree'), solid, trees);
+    this.nearTrees = new InstanceField(isFir ? pineGeometry('wood', plants.crown) : bushGeometry('tree'), solid, trees);
+    this.farTrees = new InstanceField(isFir ? pineGeometry('farWood', plants.crown) : bushGeometry('farTree'), solid, trees);
     this.rocks = new InstanceField(rockGeometry(), solid, rockItems(terrain, plan, plants), { receive: true });
     this.tufts = new InstanceField(tuftGeometry(...plants.tufts), leaf, tuftItems(terrain, plan), { receive: true });
     for (const field of this.fields()) this.root.add(field.mesh);
@@ -464,7 +475,8 @@ function palmItems(course: Course): InstanceItem[] {
     const rotation = new THREE.Quaternion().setFromAxisAngle(up, lean).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -rng.range(0, isPine ? 0.05 : 0.22)));
     items.push({ s, matrix: new THREE.Matrix4().compose(p.clone(), rotation, new THREE.Vector3(scale, scale, scale)), color: scaleRgb([1, 1, 0.94], rng.range(0.78, 1.05)) });
   }
-  return items;
+  const { trees = 1 } = course.spec.plants;
+  return trees < 1 ? items.filter((_, i) => i < course.palms.length || hash2(i, 62, course.plan.seed) < trees) : items;
 }
 
 function bushItems(terrain: TerrainGrid, plan: CoursePlan, plants: PlantSpec): InstanceItem[] {

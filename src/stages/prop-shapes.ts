@@ -1,7 +1,8 @@
 import type { ColliderShape, DynamicPropSpec } from '../shared/contract.ts';
 import { PROP_SHAPES } from '../track/hazard-shapes.ts';
 
-export type PropKind = DynamicPropSpec['kind'];
+/** Sheep only live on the downhill courses. */
+export type PropKind = Exclude<DynamicPropSpec['kind'], 'sheep'>;
 
 export interface PropShape {
   shape: Exclude<ColliderShape, { type: 'trimesh' }>;

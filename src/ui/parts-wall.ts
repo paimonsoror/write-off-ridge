@@ -49,7 +49,7 @@ export function createPartsWall({ onFit, onPoint }: Actions): PartsWall {
       for (const type of ['pointerleave', 'blur']) button.addEventListener(type, () => onPoint(null));
       return { id: part.id, el: button };
     });
-    const row = choices<string | null>(h('div', { class: 'parts' }, ...choice.map((item) => item.el)), label, choice, (id) => onFit(slot, id));
+    const row = choices<string | null>(h('div', { class: 'parts' }, h('b', {}, label), ...choice.map((item) => item.el)), label, choice, (id) => onFit(slot, id));
     return { id: slot, el, row, parts, current };
   });
   const mark = (): void => {

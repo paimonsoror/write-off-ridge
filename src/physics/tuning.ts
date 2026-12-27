@@ -1,4 +1,4 @@
-import type { SurfaceKind, CarModelId } from '../shared/contract.ts';
+import type { CarModelId, DynamicPropSpec, SurfaceKind } from '../shared/contract.ts';
 
 /**
  * Every balance number in the physics module. Units are SI unless a name says otherwise.
@@ -516,6 +516,8 @@ export const CABIN_SHAPES: Readonly<Record<CarModelId, CabinShape>> = {
 
 /** BALANCE. m of water, from the bottom of the tires up, that floats a vehicle: up to half its body, within these. */
 export const FLOAT_DRAFT = [0.6, 0.9] as const;
+/** The first of it, m, only wets the wheels, and a flooded road drives as `gripAt` and `dragAt` say. */
+export const FLOAT_WADE = 0.25;
 /** The floats sit this far out, as a share of half the width and length, and never closer than this to the middle, m: a rider's legs. */
 export const FLOAT_SPREAD = 0.85;
 export const FLOAT_LENGTH = 0.8;
@@ -562,6 +564,41 @@ export const PROP_FRICTION = 0.6;
 export const PROP_RESTITUTION = 0.25;
 export const PROP_LINEAR_DAMPING = 0.15;
 export const PROP_ANGULAR_DAMPING = 0.4;
+/** What it is like to run into one. */
+export interface PropNature {
+  restitution: number;
+  /** Air drag, and drag on turning, 1/s. */
+  damping: number;
+  spinDamping: number;
+  /** Centre of mass below the middle, as a share of half the height. */
+  ballast: number;
+  /** Hops back onto its feet when it has come to rest. */
+  getsUp: boolean;
+  /** Share of a prop's damage that hitting it does. */
+  harm: number;
+}
+export const PLAIN_PROP: PropNature = { restitution: PROP_RESTITUTION, damping: PROP_LINEAR_DAMPING, spinDamping: PROP_ANGULAR_DAMPING, ballast: 0, getsUp: false, harm: 1 };
+/** BALANCE. A sheep bounces off like a cushion, rolls to a stop, and gets up. */
+export const PROP_NATURES: Partial<Record<DynamicPropSpec['kind'], PropNature>> = {
+  sheep: { restitution: 0.75, damping: 0.8, spinDamping: 0.8, ballast: 0.6, getsUp: true, harm: 0 },
+};
+/** BALANCE. Getting up. */
+export const GET_UP = {
+  /** m/s: slower than this it has come to rest. */
+  speed: 1.5,
+  /** s it lies there first; everyone takes their own time. */
+  wait: [0.4, 1.1],
+  /** m/s upward, for one on its side a little and one on its back. It turns over in the air. */
+  hop: [1.3, 2.8],
+  /** Cosine of its tilt: a hop turns it as far as this, and this will do for standing. */
+  upright: 0.995,
+  standing: 0.93,
+  /** Standing, it stops rocking at this rate, 1/s, and after this long, s, it sleeps. */
+  steady: 10,
+  settle: 0.8,
+  /** After this many hops in one place it stays as it is: on a steep bank, or under a truck. */
+  tries: 4,
+} as const;
 /** Of a ball the weather has thrown, 1/s: it should run away down the mountain, not settle like a barrel. */
 export const BALL_DAMPING = 0.02;
 /** Depth that floats a prop, as a share of its height, and its drag up and down in the water, 1/s. */

@@ -57,6 +57,27 @@ export const LOCAL_ADVICE: Readonly<Record<string, Readonly<Record<string, strin
     'The Crevasses': 'Cross the crevasses fast and straight. They are all deep.',
     'The Ice Palace': 'The columns are only ice, but so is the floor. Slow down before you go in.',
   },
+  rainbows_end: {
+    'Puddle Lane': 'Tires float on deep water. Be straight before the puddle, and brake after it.',
+    'Stepping Stones': 'The ramps line up. Pick a lane and stay in it, streams and all.',
+    'Duck Crossing': 'The ducks have right of way, and the gaps without water are the good ones.',
+    'The Pot of Gold': 'The last ramp on the left goes to the gold. The one on the right just goes.',
+  },
+  monsoon_gorge: {
+    'Standing Water': 'Where the water is right across, be straight before you are in it.',
+    'Temple of Excess': 'The easy gaps have a pool in front of them. Take the others.',
+    'The Washouts': 'There is a river in every hole. The steepest ramp clears it with the most to spare.',
+    'Flash Flood': 'Nobody steers in the flood. Let go, float, and drive when the wheels touch.',
+  },
+  pea_soup_pass: {
+    'Standing Stones': 'The stones come out of the fog one row at a time. Slow down until you can see two.',
+    'The Bog': 'You see the ramp before you see why it is there. Take it at speed.',
+    'Counting Sheep': 'Eight sheep clear the road. The ninth lands on it, so leave him some room.',
+  },
+  gale_force: {
+    'Missing Sections': 'In the air the wind moves you a lane over. Take the ramp on the side it blows from.',
+    'The Budget Ran Out': 'The last gap is the widest. Take the ramp on the windy side, and all the speed you have.',
+  },
 };
 
 /** Hotter than this, they no longer hold a heavy on a steep stretch. One hard stop stays well below it. */

@@ -55,13 +55,14 @@ export const CRAFT_DETAIL: Partial<Record<Role, { color: string; shape: string }
       card = mix(card, vec3(0.93, 0.72, 0.52), own * own * 0.45);
       float edge = smoothstep(0.0, 0.09 + fine, within) * smoothstep(1.0, 0.93 - fine, within);
       float flute = 0.0;
-      if (own > 0.84) {
+      // Only high up: near the road a zigzag passes for a barrier.
+      if (own > 0.84 && sheet > 5.0) {
         // Two layers of fluting between three of liner.
         float layer = fract(within * 2.0);
         float along = vMapUv.x * 190.0 + step(0.5, within) * 1.7;
         flute = smoothstep(0.3, 0.12, abs(layer - 0.5 - 0.3 * sin(along)) / (1.0 + 0.9 * abs(cos(along))));
         flute = max(flute, smoothstep(0.36, 0.42, abs(layer - 0.5)));
-        card = mix(vec3(0.5, 0.32, 0.19), vec3(0.76, 0.54, 0.35), mix(0.8, flute, near * smoothstep(1.4, 0.5, fwidth(along))));
+        card = mix(vec3(0.62, 0.42, 0.27), vec3(0.76, 0.54, 0.35), mix(0.8, flute, near * smoothstep(1.4, 0.5, fwidth(along))));
       }
       diffuseColor.rgb = card * paper(vMapUv * vec2(1.6, 0.8)) * mix(1.0, 0.55 + 0.45 * edge, near);
       filmShade = mix(1.0, 0.7 + 0.3 * edge, near);
@@ -90,11 +91,15 @@ export const CRAFT_DETAIL: Partial<Record<Role, { color: string; shape: string }
       vec2 tuft = an.y > max(an.x, an.z) ? vFilmAt.xz : an.x > an.z ? vFilmAt.zy : vFilmAt.xy;
       vec4 yarn = texture2D(uLeaf, tuft * 0.62);
       float woolly = step(diffuseColor.r, diffuseColor.g);
+      #ifdef FILM_CROWN
+        woolly = max(woolly, step(diffuseColor.g, diffuseColor.b) * step(0.2, diffuseColor.r));
+      #endif
       if (woolly * (0.42 - dot(normalize(vNormal), normalize(vViewPosition))) > yarn.b * 0.8) discard;
       diffuseColor.rgb = mix(crafted(diffuseColor.rgb) * mix(paper(tuft), 0.62 + 0.7 * yarn.b, woolly), SNOW, snowy(diffuseColor.rgb));
       filmShade = mix(1.0, 0.6 + 0.55 * yarn.b, woolly);`,
     shape: 'normal = normalize(normal + vec3(yarn.rg - 0.5, 0.0) * 1.2 * woolly);',
   },
+  lane: { color: '#ifdef USE_MAP\n  diffuseColor *= texture2D(map, vMapUv);\n#endif\ndiffuseColor.rgb *= paper(vFilmAt.xz * 0.7);', shape: '' },
   plain: {
     color: /* glsl */ `
       #ifdef USE_MAP

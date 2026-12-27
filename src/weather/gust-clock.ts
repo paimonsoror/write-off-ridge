@@ -7,7 +7,7 @@ export interface GustPlan {
   s: number;
   /** Socks and flags are up this long before the car arrives, whatever its speed. */
   leadSeconds: number;
-  /** How long it blows at full strength. */
+  /** How long it blows at full strength: long enough for a slow car to get there. The push itself ends with the place. */
   holdSeconds: number;
   /** m/s² on a car in the air, + = to the right. Taller vehicles get up to twice that. */
   push: number;
@@ -15,11 +15,11 @@ export interface GustPlan {
 
 export const GUST_BUILD_S = 0.9;
 export const GUST_FADE_S = 1.8;
-/** It starts this close to the place at the latest, however slowly the car creeps up. */
-const LEAST_AHEAD_M = 40;
-/** It pushes from here before the place to here after it, and dies away over the last few metres. */
+/** It starts at least this far ahead of the car, so that whoever is careful gets the longest look at it. */
+const LEAST_AHEAD_M = 95;
+/** It pushes from here before the place to about where a jump comes down, and dies away over the last few metres. */
 const BEFORE_M = 55;
-const AFTER_M = 80;
+const AFTER_M = 50;
 const EDGE_M = 12;
 
 /** One gust's timetable. Physics and scenery each run their own, off the same car. */

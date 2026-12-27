@@ -23,6 +23,8 @@ uniform vec4 uView;
 uniform float uReach;
 /** Metres past which nobody would notice. */
 uniform float uSight;
+/** x: share of the light the air takes, per metre. */
+uniform vec2 uHaze;
 ${DISTANCE}
 vec3 at(vec2 uv, float z) { return vec3((uv * 2.0 - 1.0 + uView.zw) * uView.xy * z, -z); }
 void main() {
@@ -55,7 +57,8 @@ void main() {
     dark += max(0.0, up) / (dd + 0.02 * reach) * smoothstep(reach * reach * 2.2, reach * reach * 0.4, dd) * reach;
   }
   float open = clamp(1.0 - dark * 0.84, 0.0, 1.0);
-  open = mix(open, 1.0, smoothstep(uSight * 0.55, uSight, z));
+  // Air in between is not in anything's shade.
+  open = mix(1.0, open, exp(-z * uHaze.x) * (1.0 - smoothstep(uSight * 0.55, uSight, z)));
   float pack = clamp(z / 90.0, 0.0, 1.0) * 255.0;
   gl_FragColor = vec4(open, floor(pack) / 255.0, fract(pack), 1.0);
 }`;
@@ -186,7 +189,8 @@ void main() {
   vec3 c = texture2D(tColor, vUv).rgb;
   if (!(dot(c, vec3(1.0)) < 1e4)) c = vec3(0.0);
   // Shade in a crease keeps some of its colour.
-  if (uTouching > 0.0) c *= mix(uShadeTint, vec3(1.0), texture2D(tContact, vUv).r);
+  // Pale things light their own corners.
+  if (uTouching > 0.0) c *= mix(uShadeTint + 0.42 * min(c, 1.0), vec3(1.0), mix(1.0, texture2D(tContact, vUv).r, uTouching));
   if (uSmoky > 0.0) {
     vec4 smoke = texture2D(tSmoke, vUv);
     c = c * (1.0 - smoke.a) + smoke.rgb;
@@ -258,6 +262,8 @@ export class FilmPass {
   /** Extra light on everything, for as long as lightning lasts. */
   flash = 0;
   private exposure = 1;
+  /** How much of the shade where things touch is drawn. 0 also saves the time it takes. */
+  touch = 1;
   /** 0 keeps everything sharp; 1 softens whatever lies outside the range in `focus`. */
   focusing = 0;
   /** Metres: softer nearer than x, softer beyond y and fully soft z further on. w: how soft the near side gets. */
@@ -288,7 +294,7 @@ export class FilmPass {
     const texel = (): THREE.IUniform => ({ value: new THREE.Vector2() });
     const tDepth = (this.tDepth = { value: this.main.depthTexture });
     this.materials = {
-      contact: make('contact', CONTACT, { tDepth, uTexel: texel(), uReach: { value: 0.75 }, uSight: { value: 45 } }),
+      contact: make('contact', CONTACT, { tDepth, uTexel: texel(), uReach: { value: 0.42 }, uSight: { value: 45 }, uHaze: uniforms['uHaze']! }),
       blur: make('contact-blur', CONTACT_BLUR, { tContact: { value: this.contact.texture }, uTexel: texel(), uStep: { value: 1 } }),
       shrink: make('shrink', SHRINK, { tFrom: { value: null }, tSmoke: { value: this.smokeTarget.texture }, uTexel: texel(), uFirst: { value: 1 }, uSmoky: { value: 0 } }),
       spread: make('spread', SPREAD, { tFrom: { value: null }, uTexel: texel(), uShare: { value: 0.5 } }, THREE.NormalBlending),
@@ -431,7 +437,8 @@ export class FilmPass {
     (this.shared.uLens.value as THREE.Vector3).set(1 / far, 1 / near - 1 / far, 0);
     (this.shared.uView.value as THREE.Vector4).set(1 / p.elements[0]!, 1 / p.elements[5]!, p.elements[8]!, p.elements[9]!);
     const m = this.materials;
-    if (this.hasContact) {
+    const touch = this.hasContact ? this.touch : 0;
+    if (touch > 0) {
       m.contact.uniforms['uSight']!.value = this.isStill ? 45 : 30;
       this.draw(renderer, m.contact, this.contact);
       const { tContact, uStep } = m.blur.uniforms;
@@ -462,7 +469,7 @@ export class FilmPass {
 
     m.develop.uniforms['uExposure']!.value = this.exposure * (1 + 0.8 * this.flash);
     m.develop.uniforms['uGlow']!.value = this.hasGlow ? this.glowShare : 0;
-    m.develop.uniforms['uTouching']!.value = this.hasContact ? 1 : 0;
+    m.develop.uniforms['uTouching']!.value = touch;
     m.develop.uniforms['uFocusing']!.value = this.focusing;
     const coarse = m.develop.uniforms['uCoarse']!.value as THREE.Vector2;
     if (this.isQuick) coarse.set(4.4 / this.main.width, 1.8 / this.main.height);
@@ -474,11 +481,11 @@ export class FilmPass {
       source.value = this.main.texture;
       const { uFirst, uSpread } = m.defocus.uniforms;
       uFirst!.value = 1;
-      uSpread!.value = 1.6;
+      uSpread!.value = 0.9;
       this.draw(renderer, m.defocus, this.defocus[1]!);
       source.value = this.defocus[1]!.texture;
       uFirst!.value = 0;
-      uSpread!.value = 2.6;
+      uSpread!.value = 1.4;
       this.draw(renderer, m.defocus, this.defocus[0]!);
     }
     m.develop.uniforms['uLast']!.value = this.main.samples;

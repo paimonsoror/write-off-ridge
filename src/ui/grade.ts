@@ -36,7 +36,6 @@ const WRECK_VERDICTS: readonly { below: number; verdict: string }[] = [
   { below: Infinity, verdict: 'Totaled within sight of the finish.' },
 ];
 
-/** `total` is the figure shown to the player, so the grade never contradicts it. */
 /** What crashed, and who was on it. */
 export interface Party {
   noun: string;
@@ -45,6 +44,7 @@ export interface Party {
 
 export const partyOf = (modelId: VehicleModelId): Party => ({ noun: nounOf(modelId), ...(isRide(modelId) ? { rider: RIDE_CATALOG[modelId].riderName } : {}) });
 
+/** `total` is the figure shown to the player, so the grade never contradicts it. */
 export function gradeRun(outcome: RunOutcome, total: number, courseFraction: number, { noun, rider = 'The rider' }: Party = { noun: 'car' }): Grade {
   switch (outcome) {
     case 'finished': {
@@ -67,7 +67,7 @@ export function gradeRun(outcome: RunOutcome, total: number, courseFraction: num
       return {
         stamp: 'Beyond recovery',
         tone: 'bad',
-        verdict: total < 60 ? 'Last seen heading for the beach.' : 'Recovered, in several trips.',
+        verdict: total < 60 ? 'Last seen heading for the beach.' : 'It is down there in several places.',
       };
     case 'thrown':
       return {

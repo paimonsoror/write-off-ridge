@@ -424,7 +424,7 @@ export interface ColliderSpec {
 /** A knock-about object. Starts asleep. The course uses the first three, survival stages the rest. */
 export interface DynamicPropSpec {
   id: number;
-  kind: 'barrel' | 'cone' | 'crate' | 'car' | 'container' | 'bus' | 'caravan' | 'boat' | 'cabinet';
+  kind: 'barrel' | 'cone' | 'crate' | 'sheep' | 'car' | 'container' | 'bus' | 'caravan' | 'boat' | 'cabinet';
   shape: Exclude<ColliderShape, { type: 'trimesh' }>;
   massKg: number;
   position: Vec3;
@@ -470,7 +470,7 @@ export interface ObstacleInfo {
 export interface RoadConditions {
   /** Grip left, as a share of dry: 1 is dry, 0.1 sheet ice. `speed` in m/s, as deep water only floats a fast tire. */
   gripAt(surface: SurfaceKind, position: Vec3, speed: number): number;
-  /** Extra rolling drag as a share of the load on the wheel: 0 is dry, 0.15 deep snow. */
+  /** Extra rolling drag as a share of the load on the wheel: 0 is dry, 0.15 deep snow. Only asked for wheels on the ground. */
   dragAt(surface: SurfaceKind, position: Vec3): number;
   /** World velocity of the air, m/s. Pushes on everything, most of all on what is off the ground. */
   readonly wind: Vec3;
@@ -493,7 +493,7 @@ export interface RoadConditions {
 }
 
 export interface DeepWater {
-  /** World height of the surface here, or -Infinity where there is none. Moves with `advance`. */
+  /** World height of the surface here, or -Infinity where there is none. Moves with `advance`; cars ride any swell in it. */
   surfaceAt(position: Vec3): number;
   /** Which way and how fast it is running here, m/s, written into `out`. */
   currentAt(position: Vec3, out: Vec3): void;

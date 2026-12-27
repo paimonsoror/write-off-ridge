@@ -104,6 +104,13 @@ const POSTERS: Record<string, Poster> = {
     // With the front of the slide right across the road. Snow looks dirty with strokes on it.
     shadows: 70, loose: 4.44, hatch: 0,
   },
+  // Gone round backwards, over a family that has right of way.
+  rainbows_end: {
+    anchor: 1352,
+    car: { model: 'school_bus', at: [-1.2, 3.5, 12], turn: [-14, 150, 18], velocity: [0, 1, 20], droop: 0.1, lead: 0.6 },
+    camera: { from: [4.4, 1.2, -7], to: [0.1, 2.7, 9], fov: 43, roll: -4 },
+    shadows: 70, hatch: 0.3,
+  },
   forty_cars: {
     car: { model: 'muscle_gt', at: [0.1, -5.4, 45], turn: [-16, 14, 16], velocity: [0, -4, 26], droop: 0.12, lead: 0.6 },
     camera: { from: [1.5, -10.6, 54.4], to: [0.1, -7.5, 41], fov: 64, roll: 5 },

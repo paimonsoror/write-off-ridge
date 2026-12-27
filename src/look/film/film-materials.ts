@@ -1,16 +1,24 @@
 import * as THREE from 'three';
+import { DECAL } from '../../track/textures.ts';
 import { CRAFT_DETAIL, CRAFT_PARS, ENAMEL } from './craft-materials.ts';
 import { LAMBERT_LIGHT, LIGHT_PARS, STANDARD_LIGHT } from './film-light.ts';
 import type { FilmKind } from './moods.ts';
 
 /** What a surface is made of, as far as this look cares. */
-export type Role = 'road' | 'ground' | 'cliff' | 'flank' | 'leaf' | 'bush' | 'plain' | 'body' | 'cloth' | 'cabin' | 'glass';
+export type Role = 'road' | 'ground' | 'cliff' | 'flank' | 'leaf' | 'bush' | 'crown' | 'lane' | 'marks' | 'plain' | 'body' | 'cloth' | 'cabin' | 'glass';
 
 type Shader = THREE.WebGLProgramParametersWithUniforms;
 
 const VERTEX_PARS = 'varying vec3 vFilmAt;';
 /** World position from the view position: works for instances, bones and all. */
 const VERTEX_MAIN = 'vFilmAt = mvPosition.xyz * mat3(viewMatrix) + cameraPosition;';
+
+/** 1 inside any of these pictures on the sheet of road paint. */
+const onSheet = (...keys: (keyof typeof DECAL)[]): string =>
+  keys.map((key) => {
+    const [u0, v0, u1, v1] = DECAL[key].map((n) => n.toFixed(3));
+    return `step(${u0}, vMapUv.x) * step(vMapUv.x, ${u1}) * step(${v0}, vMapUv.y) * step(vMapUv.y, ${v1})`;
+  }).join(' + ');
 
 /** Colour and shape of each kind of scenery. They may change diffuseColor, normal, filmGloss (strength, roughness) and filmShade. */
 const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
@@ -110,17 +118,35 @@ const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
       vec4 leaves = texture2D(uLeaf, tuft * 0.27);
       // Rocks share the bushes' material. They are the ones that are not green.
       float leafy = step(diffuseColor.r, diffuseColor.g);
+      float petals = 0.0;
+      #ifdef FILM_CROWN
+        // Trees in flower are pink. Bark is that colour too, but dark.
+        petals = (1.0 - leafy) * step(diffuseColor.g, diffuseColor.b) * step(0.2, diffuseColor.r);
+        leafy += petals;
+      #endif
       // Ragged at the rim, where leaves stick out.
       if (leafy * (0.5 - dot(normalize(vNormal), normalize(vViewPosition))) > leaves.b * 0.9) discard;
       vec4 bed = texture2D(uRock, tuft * 0.4);
       float white = snowy(diffuseColor.rgb);
       leafy *= 1.0 - white;
-      vec3 green = natural(diffuseColor.rgb);
-      diffuseColor.rgb = mix(green * (0.45 + 0.8 * bed.b), green * mix(vec3(0.3, 0.4, 0.4), vec3(1.6, 1.45, 1.0), leaves.b * 0.75 + leaves.a * 0.3), leafy);
+      vec3 green = mix(natural(diffuseColor.rgb), diffuseColor.rgb, petals);
+      diffuseColor.rgb = mix(green * (0.45 + 0.8 * bed.b), green * mix(mix(vec3(0.3, 0.4, 0.4), vec3(0.62, 0.45, 0.55), petals), mix(vec3(1.6, 1.45, 1.0), vec3(1.3, 1.3, 1.25), petals), leaves.b * 0.75 + leaves.a * 0.3), leafy);
       diffuseColor.rgb = mix(diffuseColor.rgb, SNOW, white);
       filmShade = mix(0.9, 0.35 + 0.8 * leaves.b, leafy);`,
     shape: 'normal = normalize(normal + (1.0 - 0.8 * white) * vec3(mix(bed.rg, leaves.rg, leafy) - 0.5, 0.0) * mix(1.1, 1.7, leafy));',
   },
+  // Warnings stay as painted. Cracks, patches and old skid marks step back: whatever is bold on a road has to be a hazard.
+  marks: {
+    color: /* glsl */ `
+      #ifdef USE_MAP
+        vec4 mark = texture2D(map, vMapUv);
+        mark.a *= 1.0 - 0.66 * min(1.0, ${onSheet('crack', 'crackWide', 'patch', 'resurfaced')}) - 0.45 * (${onSheet('skid')});
+        diffuseColor *= mark;
+      #endif`,
+    shape: '',
+  },
+  // Painted ground that brings its own wet or frosty shine.
+  lane: { color: '#ifdef USE_MAP\n  diffuseColor *= texture2D(map, vMapUv);\n#endif', shape: '' },
   plain: {
     color: /* glsl */ `
       #ifdef USE_MAP
@@ -156,7 +182,8 @@ material.specularF90 = 1.0;
 #endif`;
 
 function applyLambert(shader: Shader, role: Role, isCraft: boolean): void {
-  const { color, shape } = (isCraft ? CRAFT_DETAIL[role] : DETAIL[role]) ?? DETAIL.plain!;
+  const kind = role === 'crown' ? 'bush' : role;
+  const { color, shape } = (isCraft ? CRAFT_DETAIL[kind] : undefined) ?? DETAIL[kind] ?? DETAIL.plain!;
   const f = shader.fragmentShader;
   shader.fragmentShader = f
     .replace('#include <shadowmap_pars_fragment>', `#include <shadowmap_pars_fragment>\n${role === 'road' ? 'uniform sampler2D uFilmRoad;\n' : ''}${LIGHT_PARS}${isCraft ? CRAFT_PARS : ''}`)
@@ -185,12 +212,15 @@ function applyStandard(shader: Shader, role: Role, isCraft: boolean): void {
     .replace('#include <fog_fragment>', '')
     .replace('#include <clearcoat_normal_fragment_begin>', 'vec3 clearcoatNormal = nonPerturbedNormal;');
   if (role === 'body') {
-    f = `uniform vec3 uGapPaint;\n${f}`;
-    // Gaps between panels are 8 mm wide, less when seen from the side. Thinner than a pixel they would break into dashes, so they fade instead.
-    f = f.replace('PhysicalMaterial material;', `{
-  float gap = step(0.94, vSurf.x) * step(max(diffuseColor.r, diffuseColor.g), 0.003);
-  float wide = 0.008 * uPixels / vViewPosition.z * abs(dot(normal, normalize(vViewPosition)));
-  diffuseColor.rgb = mix(diffuseColor.rgb, uGapPaint * mix(0.9, 0.42, smoothstep(0.4, 1.0, wide)), gap * (1.0 - smoothstep(1.3, 3.2, wide)));
+    f = `uniform vec3 uGapPaint;\nvarying float vThin;\n${f}`;
+    // Dark strips thinner than two pixels or so would break into dashes, so they fade into the paint instead.
+    f = f.replace('PhysicalMaterial material;', `if (vThin < 0.0) {
+  // A gap is a groove. How wide its walls are says little, so it goes by distance: about a centimetre across.
+  float wide = 0.01 * uPixels / vViewPosition.z;
+  diffuseColor.rgb = mix(diffuseColor.rgb, uGapPaint * mix(0.92, 0.62, smoothstep(1.0, 4.0, wide)), 1.0 - smoothstep(4.0, 9.0, wide));
+} else if (vThin > 0.0) {
+  float wide = vThin * uPixels / vViewPosition.z * abs(dot(normal, normalize(vViewPosition)));
+  diffuseColor.rgb = mix(diffuseColor.rgb, uGapPaint * mix(0.94, 0.55, smoothstep(0.5, 2.0, wide)), 1.0 - smoothstep(1.8, 3.6, wide));
 }
 PhysicalMaterial material;`);
   }
@@ -216,6 +246,7 @@ export function filmShader(shader: Shader, role: Role, uniforms: Record<string, 
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>\n${VERTEX_PARS}`)
     .replace('#include <project_vertex>', `#include <project_vertex>\n${VERTEX_MAIN}`);
+  if (role === 'body') shader.vertexShader = `attribute float aThin;\nvarying float vThin;\n${shader.vertexShader}`.replace(VERTEX_MAIN, `${VERTEX_MAIN}\nvThin = aThin;`);
   if (role === 'leaf' && !isCraft) {
     shader.vertexShader = `varying vec3 vCorner;\nflat varying float vLeaf;\n${shader.vertexShader}`.replace(
       VERTEX_MAIN,
@@ -224,8 +255,11 @@ export function filmShader(shader: Shader, role: Role, uniforms: Record<string, 
   }
   if (isLambert) applyLambert(shader, role, isCraft);
   else applyStandard(shader, role, isCraft);
+  // For materials that know better how much they shine: after color_fragment they may set filmGloss themselves.
+  shader.fragmentShader = `#define FILM_LOOK\n${shader.fragmentShader}`;
   if (role === 'leaf' && !isCraft) shader.fragmentShader = `#define FILM_LEAF\nvarying vec3 vCorner;\nflat varying float vLeaf;\n${shader.fragmentShader}`;
-  if (role === 'bush') shader.fragmentShader = `#define FILM_BUSH\n${shader.fragmentShader}`;
+  if (role === 'bush' || role === 'crown') shader.fragmentShader = `#define FILM_BUSH\n${role === 'crown' ? '#define FILM_CROWN\n' : ''}${shader.fragmentShader}`;
+  if (role === 'road' || role === 'lane' || role === 'marks') shader.fragmentShader = `#define FILM_ROAD\n${shader.fragmentShader}`;
   if (role === 'cloth') shader.fragmentShader = `#define FILM_CLOTH\n${shader.fragmentShader}`;
 }
 
@@ -237,17 +271,17 @@ export function roleOf(material: THREE.Material, mesh: THREE.Mesh): Role {
     return material.transparent ? 'glass' : 'body';
   }
   const { map, side, transparent, name } = material as THREE.MeshLambertMaterial;
-  if (transparent) return 'plain';
-  if (name === 'road') return map && isPale(map) ? 'plain' : 'road';
   const known = NAMED[name];
   if (known) return known;
+  if (transparent) return 'plain';
+  if (name === 'road') return map && isPale(map) ? 'lane' : 'road';
   const image = map?.image as { width: number; height: number } | undefined;
   if (image) return image.width === 1024 && image.height === 2048 && !isPale(map!) ? 'road' : 'plain';
   return side === THREE.DoubleSide ? 'leaf' : 'plain';
 }
 
 /** Names the track gives its materials. Anything else is judged by its colours. */
-const NAMED: Partial<Record<string, Role>> = { ground: 'ground', cliff: 'cliff', mountain: 'flank', leaf: 'leaf', plant: 'bush' };
+const NAMED: Partial<Record<string, Role>> = { ground: 'ground', plain: 'ground', cliff: 'cliff', mountain: 'flank', leaf: 'leaf', plant: 'bush', crown: 'crown', 'ploughed-lane': 'lane', 'road-paint': 'marks' };
 
 /** Snow on the road? */
 function isPale(map: THREE.Texture): boolean {

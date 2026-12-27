@@ -48,6 +48,7 @@ export function buildTerrainMeshes(course: Course, anisotropy: number): TerrainM
   const dropFace = rgb(paint.dropFace);
   const slope = paint.slope.map((hex) => rgb(hex));
   const strata = paint.strata.map((hex) => rgb(hex));
+  const turf = spec.land.turf && rgb(spec.land.turf.cut);
   /** Beds dip through the road's own descent, so the wall keeps changing colour on the way down. */
   const strataColor = (layer: number, s: number): Rgb => {
     const depth = layer + (seed % 5) + (s + 100) / 330 + hash2(layer, 5, seed + 59) * 0.8;
@@ -136,13 +137,25 @@ export function buildTerrainMeshes(course: Course, anisotropy: number): TerrainM
           const v = (p: Vec3): number => (p.y - frames[i].position.y) / 6 + layer * 0.37;
           const u0 = row.s / 12;
           const u1 = next.s / 12;
-          if (isFace) {
+          if (isFace && turf && layer === 0) {
+            // Peat where the road was cut through, and the turf hanging over it.
+            const tone = (r: number): Rgb => mixRgb(turf, cover[2], 0.12 + 0.2 * noise1(rows[r].s / 9, seed + 60));
+            const [near, far] = [tone(i), tone(i + 1)];
+            cliff.quad(a, b, c, d, [[u0, v(a)], [u0, v(b)], [u1, v(c)], [u1, v(d)]], [near, scaleRgb(near, 0.6), scaleRgb(far, 0.6), far]);
+            const hang = (p: Vec3, r: number): Vec3 => ({ x: p.x + frames[r].right.x * 0.16, y: p.y - 0.25 - 0.65 * hash2(r, 3, seed), z: p.z + frames[r].right.z * 0.16 });
+            const [low, lowNext] = [hang(a, i), hang(d, i + 1)];
+            ground.quad(a, low, lowNext, d, [wallUv(a), wallUv(low), wallUv(lowNext), wallUv(d)], [grassColor(i, column), scaleRgb(cover[0], 0.7), scaleRgb(cover[0], 0.7), grassColor(i + 1, column)]);
+          } else if (isFace && turf) {
+            ground.quad(a, b, c, d, [wallUv(a), wallUv(b), wallUv(c), wallUv(d)], [grassColor(i, column), scaleRgb(grassColor(i, column + 1), 0.8), scaleRgb(grassColor(i + 1, column + 1), 0.8), grassColor(i + 1, column)]);
+          } else if (isFace) {
             const base = strataColor(layer, row.s);
             const tint = scaleRgb(base, 0.9 + 0.2 * hash2(i, layer, seed + 56));
             const foot = scaleRgb(tint, 0.68);
             const footNext = foot;
             cliff.quad(a, b, c, d, [[u0, v(a)], [u0, v(b)], [u1, v(c)], [u1, v(d)]], [tint, foot, footNext, tint]);
             if (isWinter && column > 0) addSnowLip(ground, a, d, frames[i].right, frames[i + 1].right, i * 16 + layer);
+          } else if (turf) {
+            ground.quad(a, b, c, d, [groundUv(a), groundUv(b), groundUv(c), groundUv(d)], [grassColor(i, column), grassColor(i, column + 1), grassColor(i + 1, column + 1), grassColor(i + 1, column)]);
           } else {
             const isGrassy = hash2(Math.floor(i / 3), layer, seed + 57) < paint.ledgeCover;
             const base = isGrassy ? cover[Math.floor(hash2(i, layer, 3) * 3)] : scaleRgb(strataColor(layer + 2, row.s), 1.05);
@@ -163,8 +176,8 @@ export function buildTerrainMeshes(course: Course, anisotropy: number): TerrainM
     });
     const nearBack = back(near, frames[i], 9);
     const farBack = back(far, frames[i + 1], 9);
-    const turf = cover[Math.floor(hash2(i, 1, seed + 58) * 3)];
-    ground.quad(nearBack, near, far, farBack, [groundUv(nearBack), groundUv(near), groundUv(far), groundUv(farBack)], turf);
+    const brink = turf ? grassColor(i, 0) : cover[Math.floor(hash2(i, 1, seed + 58) * 3)];
+    ground.quad(nearBack, near, far, farBack, [groundUv(nearBack), groundUv(near), groundUv(far), groundUv(farBack)], brink);
     const lipNear = { ...near, y: near.y - 0.5 - 0.7 * hash2(i, 2, seed) };
     const lipFar = { ...far, y: far.y - 0.5 - 0.7 * hash2(i + 1, 2, seed) };
     const outward = 0.22;
@@ -172,7 +185,7 @@ export function buildTerrainMeshes(course: Course, anisotropy: number): TerrainM
     lipNear.z += frames[i].right.z * outward;
     lipFar.x += frames[i + 1].right.x * outward;
     lipFar.z += frames[i + 1].right.z * outward;
-    ground.quad(near, lipNear, lipFar, far, [wallUv(near), wallUv(lipNear), wallUv(lipFar), wallUv(far)], scaleRgb(turf, 0.85));
+    ground.quad(near, lipNear, lipFar, far, [wallUv(near), wallUv(lipNear), wallUv(lipFar), wallUv(far)], scaleRgb(brink, 0.85));
   }
 
   const asphalt = isWinter ? snowRoadTexture(anisotropy) : asphaltTexture(anisotropy);

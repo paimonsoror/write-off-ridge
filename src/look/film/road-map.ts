@@ -12,7 +12,7 @@ export function filmRoadTexture(anisotropy: number): THREE.CanvasTexture {
   ctx.fillRect(0, 0, 1024, 2048);
   grain(ctx, rng, 5, 34, 9);
   // Resurfaced strips, a shade apart.
-  for (const [x, y, w, h, tone] of [[258, 300, 252, 620, 'rgba(40,40,44,0.28)'], [770, 1240, 236, 460, 'rgba(120,114,106,0.22)'], [20, 1500, 232, 380, 'rgba(44,43,46,0.22)']] as const) {
+  for (const [x, y, w, h, tone] of [[258, 300, 252, 620, 'rgba(40,40,44,0.11)'], [770, 1240, 236, 460, 'rgba(120,114,106,0.12)'], [20, 1500, 232, 380, 'rgba(44,43,46,0.09)']] as const) {
     ctx.fillStyle = tone;
     ctx.fillRect(x, y, w, h);
   }
@@ -38,18 +38,19 @@ export function filmRoadTexture(anisotropy: number): THREE.CanvasTexture {
       ctx.stroke();
     });
   // Skid marks in pairs, and cracks somebody has poured tar into.
-  for (let i = 0; i < 7; i++) {
+  // All of it faint: anything bold on a road has to be a hazard.
+  for (let i = 0; i < 6; i++) {
     const [x, y, length, drift] = [rng.range(80, 860), rng.range(0, 2048), rng.range(260, 700), rng.range(-60, 60)];
     for (const side of [0, 1.45 * M]) {
       const points = Array.from({ length: 12 }, (_, k): [number, number] => [x + side + drift * (k / 11) ** 2, y + (length * k) / 11]);
-      stroke(points, 11, 'rgba(18,17,18,0.13)');
-      stroke(points, 7, 'rgba(18,17,18,0.16)');
+      stroke(points, 11, 'rgba(18,17,18,0.05)');
+      stroke(points, 7, 'rgba(18,17,18,0.07)');
     }
   }
   for (let i = 0; i < 6; i++) {
     const [x, y] = [rng.range(60, 960), rng.range(0, 2048)];
     const points = wander(rng, x, y, x + rng.range(-150, 150), y + rng.range(120, 340), 13, 12);
-    stroke(points, 6, 'rgba(24,23,24,0.36)');
+    stroke(points, 5, 'rgba(24,23,24,0.16)');
   }
   const paint = (x: number, y: number, w: number, h: number, tone: string): void => {
     ctx.save();

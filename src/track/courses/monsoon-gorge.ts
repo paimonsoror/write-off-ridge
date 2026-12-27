@@ -71,7 +71,7 @@ function planMonsoonGorge(seed: number): CoursePlan {
     [950, [-5.8, -2.2, 6.9]],
     [1080, [-7.2, 1.6, 5.2]],
     [1124, [-4.2, -0.4, 7.2]],
-    [1168, [-7.2, 1.8, 5.4]],
+    [1168, [-7, -3.6, 4.4]],
   ];
   for (const [s, laterals] of rows) for (const lateral of laterals) plan.pillar(s, lateral * m, true);
   plan.water(884, 6 * m, 9, 1.8, 0.08);
@@ -80,9 +80,9 @@ function planMonsoonGorge(seed: number): CoursePlan {
   plan.water(CURTAIN, 0, 11, 9.4, 0.06);
   plan.water(1102, 5.8 * m, 9, 1.9, 0.1);
   plan.water(1146, -6 * m, 8, 1.8, 0.1);
-  plan.gate(1222, 2.8, 6.2);
+  plan.gate(1226, 2.2, 6.8);
   plan.water(1250, -4.8, 11, 3, 0.1);
-  plan.gate(1276, -2.6, 6);
+  plan.gate(1288, -2, 6.6);
   plan.bump(1312, 0.12, 1.8);
 
   // -------------------------------------------------------------- The Washouts
@@ -137,9 +137,10 @@ function planMonsoonGorge(seed: number): CoursePlan {
   plan.drop(2650, 2);
   for (const lateral of [-7.2, -3.8, 3.4, 7]) plan.pillar(2710, lateral * m, true);
   plan.water(2742, 0, 12, 9.4, 0.08);
-  plan.ramp(2796, -4.8, 2.9, 10);
-  plan.ramp(2796, 4.4, 3.3, 6.5);
-  plan.gap(2796, 14, 3, 1.4);
+  plan.ramp(2796, -5.6, 2.2, 10);
+  plan.ramp(2796, 0, 3.2, 6.5);
+  plan.ramp(2796, 5.6, 2.2, 8);
+  plan.gap(2796, 13, 3, 1.3, { landingGrade: 0.1, holdM: 26, easeM: 70 });
   plan.water(2858, -3.6, 9, 3.6, 0.1);
   plan.duck(2857, -4);
 
@@ -254,8 +255,8 @@ export const MONSOON_GORGE: CourseSpec = {
     grip: { asphalt: 0.68, ramp: 0.68, bump: 0.68, concrete: 0.68 },
     drag: {},
     clearedGrip: 1,
-    wind: 4,
-    gust: 9,
+    wind: 3,
+    gust: 6,
     lightningEvery: 6,
   },
   sound: { rain: 1, wind: 0.45, hush: 0.4 },

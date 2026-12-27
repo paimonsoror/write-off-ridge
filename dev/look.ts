@@ -7,7 +7,7 @@
  *   live=1              keep running instead of freezing on the picture
  * `window.__look` stages shots, switches strengths and times the GPU from scripts.
  */
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import { createAutopilot } from '../src/core/autopilot.ts';
 import { Game } from '../src/core/game.ts';
 import type { CameraRig } from '../src/core/camera-rig.ts';
@@ -290,7 +290,21 @@ async function time(frames = 40): Promise<{ gpuMs: number; passes: Record<string
 }
 
 const redraw = (): void => renderer.render(inside.scene, inside.rig.camera);
-const bench = { game, look, stage, run, time, redraw, setLook, shots: Object.keys(SHOTS) };
+/** What is drawn at a pixel of the vehicle: which part, and its colour and surface. */
+function pick(x: number, y: number): unknown {
+  const { width, height } = renderer.domElement;
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2((x / width) * 2 - 1, 1 - (y / height) * 2), inside.rig.camera);
+  return ray.intersectObject(inside.view.root, true).slice(0, 3).map(({ object, face, distance }) => {
+    const { geometry, name } = object as THREE.Mesh<THREE.BufferGeometry>;
+    const of = (key: string): number[] => {
+      const a = geometry.getAttribute(key);
+      return a && face ? Array.from({ length: a.itemSize }, (_, i) => +a.getComponent(face.a, i).toFixed(4)) : [];
+    };
+    return { name, distance: +distance.toFixed(3), color: of('color'), surf: of('aSurf'), normal: face?.normal.toArray().map((v) => +v.toFixed(2)) };
+  });
+}
+const bench = { pick, game, look, stage, run, time, redraw, setLook, shots: Object.keys(SHOTS) };
 Object.assign(window, { __look: bench });
 const label = await stage(params.get('shot') ?? 'chase');
 if (params.get('live') === '1') renderer.setAnimationLoop((t) => inside.frame(t));

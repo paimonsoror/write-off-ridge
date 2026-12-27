@@ -34,6 +34,9 @@ export function createGameUi(container: HTMLElement, callbacks: UiCallbacks): Ga
     current?.remove();
     root.prepend(screen);
     current = screen;
+    // Tab starts from here, and not from wherever the last screen was.
+    screen.tabIndex = -1;
+    screen.focus({ preventScroll: true });
     if (screen !== garage.root && screen !== postRun.root) callbacks.onHeadline(null);
   };
 

@@ -3,6 +3,8 @@ import { Chime } from './chime.ts';
 import { EngineVoice } from './engine-voice.ts';
 import { SoundKit } from './sound-kit.ts';
 import { WeatherVoice } from './weather-voice.ts';
+import { bleat } from './sheep-voice.ts';
+import type { SheepName } from './sheep-voice.ts';
 
 const MASTER_LEVEL = 0.55;
 /** Loudest peak the final stage can still round off instead of chopping. */
@@ -111,6 +113,11 @@ export class GameAudio {
   /** Snow or water coming down, so many metres ahead. */
   slide(distance: number, kind?: 'snow' | 'water'): void {
     if (this.ctx) this.weatherVoice.slide(distance, kind);
+  }
+
+  /** A sheep has an opinion. `side`: -1 from the left, 1 from the right. */
+  baa(who: SheepName, distance: number, side: number): void {
+    if (this.ctx) bleat(this.kit, this.cabin, who, distance, side);
   }
 
   /** Muffle the outside world when the camera is in the driver's seat. */

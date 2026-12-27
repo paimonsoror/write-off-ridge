@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createRenderer } from '../src/core/renderer.ts';
-import { createLook } from '../src/look/index.ts';
+import { STYLES, createLook } from '../src/look/index.ts';
+import type { StyleName } from '../src/look/index.ts';
 import type { ColliderSpec } from '../src/shared/contract.ts';
 import { COURSES, createTrackLayout, createTrackView } from '../src/track/index.ts';
 import { LOOKS } from './track-looks.ts';
@@ -19,7 +20,7 @@ import { LOOKS } from './track-looks.ts';
  *   car    1 = show a car-sized box for scale
  *   drive  km/h: fly the camera along the course and report frame times
  *   hud    0 = hide the read-out
- *   look   0 = plain render, without the ink
+ *   look   0 = plain render, without the ink; or a style: film, inked, refined...
  *   still  1 = draw only when `window.__track.show({ d, x, ... })` is called, with the clock stopped
  * Arrow keys / WASD move, drag looks around, C toggles colliders.
  */
@@ -33,6 +34,8 @@ if (params.get('hud') === '0') info.style.display = 'none';
 
 const renderer = createRenderer(container);
 const look = params.get('look') === '0' ? null : createLook(renderer);
+const style = STYLES[params.get('look') as StyleName] as (typeof STYLES)[StyleName] | undefined;
+if (style) look?.setStyle(style);
 const buildStart = performance.now();
 const wanted = params.get('course') ?? 'coast';
 const spec = [...COURSES, ...LOOKS].find((course) => course.id === wanted);
@@ -46,6 +49,7 @@ const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(view.fog.color, view.fog.near, view.fog.far);
 scene.environment = view.environment;
 scene.add(view.root);
+look?.setSun(view.toSun);
 const camera = new THREE.PerspectiveCamera(num('fov', 62), container.clientWidth / container.clientHeight, 0.1, 3000);
 
 let distance = num('d', 0);

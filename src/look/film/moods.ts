@@ -18,6 +18,8 @@ export interface Mood {
   /** How much cloud, 0..1.5, and how much of it is torn high cirrus. */
   clouds: number;
   cirrus: number;
+  /** How plainly the far headlands show, 0..1. */
+  hills: number;
   sea: { deep: number; shallow: number; glitter: number };
   /** What a mirror sees below the horizon. */
   floor: Tint;
@@ -42,6 +44,7 @@ const COAST_FILM: Mood = {
   },
   clouds: 1,
   cirrus: 0.5,
+  hills: 1,
   sea: { deep: 0x0b6a96, shallow: 0x2cc4bc, glitter: 1 },
   floor: [0x8d7c70, 0.85],
   exposure: 0.72,
@@ -85,6 +88,7 @@ const COAST_TABLE: Mood = {
   },
   clouds: 1,
   cirrus: 0,
+  hills: 1,
   sea: { deep: 0x1f9cc4, shallow: 0x62dcd6, glitter: 0 },
   floor: [0xc9bdb4, 1.0],
   exposure: 0.74,
@@ -173,6 +177,7 @@ function moodFrom(base: Mood, { toSun, sunColor, sunPower, above, below, fillPow
     },
     clouds: (base.clouds + dull * 0.5) * (1 - fog),
     cirrus: (base.cirrus + dull) * (1 - fog),
+    hills: 1 - fog,
     sea: { deep: blend(base.sea.deep, grey, 0.2 + 0.4 * dull), shallow: blend(base.sea.shallow, grey, 0.2 + 0.4 * dull), glitter: base.sea.glitter * share * share },
     floor: own(base.floor, below, 0.3),
     // Eyes get used to the dark, but not so well that it stops being dark.

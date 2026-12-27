@@ -27,10 +27,10 @@ export class Floats {
     const { x: hx, y: hy, z: hz } = p.spec.halfExtents;
     const { at } = this;
     const tall = hy + p.config.rideHeight;
-    const draft = clamp(tall, T.FLOAT_DRAFT[0], T.FLOAT_DRAFT[1]);
+    const draft = clamp(tall, T.FLOAT_DRAFT[0], T.FLOAT_DRAFT[1]) - T.FLOAT_WADE;
     const spread = Math.max(hx * T.FLOAT_SPREAD, T.FLOAT_LEAST_SPREAD);
-    // From a float down to the lowest thing under it: the tires, the roof, or not far when on its side.
-    const below = (u.y > 0 ? tall : hy) * Math.abs(u.y) + hx * (1 - T.FLOAT_SPREAD) * Math.abs(r.y) + hz * (1 - T.FLOAT_LENGTH) * Math.abs(b.y);
+    // From a float down to the lowest thing under it: the axles, the roof, or not far when on its side.
+    const below = (u.y > 0 ? tall - T.FLOAT_WADE : hy) * Math.abs(u.y) + hx * (1 - T.FLOAT_SPREAD) * Math.abs(r.y) + hz * (1 - T.FLOAT_LENGTH) * Math.abs(b.y);
     let share = 0;
     for (let i = 0; i < 4; i++) {
       sim.localToWorld(i % 2 === 0 ? -spread : spread, 0, (i < 2 ? -hz : hz) * T.FLOAT_LENGTH, at);

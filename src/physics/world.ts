@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { CarModelId, ColliderShape, ColliderSpec, DeepWater, DynamicPropSpec, PropState, Quat, SurfaceKind, TrackLayout, Vec3 } from '../shared/contract.ts';
+import { clamp, lerp } from './math.ts';
 import * as T from './tuning.ts';
 import type { Vehicle, VehicleParams } from './vehicle.ts';
 
@@ -29,13 +30,17 @@ function describeShape(shape: ColliderShape): RAPIER.ColliderDesc | null {
   }
 }
 
-function halfHeightOf(shape: ColliderShape): number {
-  if (shape.type === 'box') return shape.halfExtents.y;
-  if (shape.type === 'cylinder') return shape.halfHeight;
+function halfSizeOf(shape: ColliderShape): Vec3 {
+  if (shape.type === 'box') return shape.halfExtents;
+  if (shape.type === 'cylinder') return { x: shape.radius, y: shape.halfHeight, z: shape.radius };
   const points = shape.type === 'hull' ? shape.points : shape.vertices;
-  let most = 0;
-  for (let i = 1; i < points.length; i += 3) most = Math.max(most, Math.abs(points[i]!));
-  return most;
+  const half = { x: 0, y: 0, z: 0 };
+  for (let i = 0; i < points.length; i += 3) {
+    half.x = Math.max(half.x, Math.abs(points[i]!));
+    half.y = Math.max(half.y, Math.abs(points[i + 1]!));
+    half.z = Math.max(half.z, Math.abs(points[i + 2]!));
+  }
+  return half;
 }
 
 export function addStaticCollider(world: RAPIER.World, spec: ColliderSpec): RAPIER.Collider {
@@ -50,17 +55,23 @@ export function addStaticCollider(world: RAPIER.World, spec: ColliderSpec): RAPI
   return world.createCollider(desc);
 }
 
+const STILL: Readonly<Vec3> = { x: 0, y: 0, z: 0 };
 const flow = { velocity: { x: 0, y: 0, z: 0 }, current: { x: 0, y: 0, z: 0 } };
 
 /** A loose object plus the bookkeeping to interpolate it and put it back. */
 export class Prop {
   readonly spec: DynamicPropSpec;
+  readonly nature: T.PropNature;
   readonly colliderHandle: number;
   readonly state: PropState;
   /** Awake during the latest fixed steps; stays set one extra frame to report the final pose. */
   isMoving = false;
   /** As of the last fixed step. */
   readonly velocity: Vec3 = { x: 0, y: 0, z: 0 };
+  /** Seconds it has lain still, seconds left of a hop, and hops since it last moved off. */
+  private stillFor = 0;
+  private hopFor = 0;
+  private hops = 0;
   private readonly bodyHandle: number;
   /** Standing the way it was put. */
   private readonly halfHeight: number;
@@ -73,26 +84,32 @@ export class Prop {
   constructor(world: RAPIER.World, spec: DynamicPropSpec) {
     this.spec = spec;
     const { x, y, z } = spec.position;
+    const nature = (this.nature = T.PROP_NATURES[spec.kind] ?? T.PLAIN_PROP);
+    const half = halfSizeOf(spec.shape);
+    this.halfHeight = half.y;
     const body = world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(x, y, z)
         .setRotation(spec.rotation)
-        .setLinearDamping(T.PROP_LINEAR_DAMPING)
-        .setAngularDamping(T.PROP_ANGULAR_DAMPING)
+        .setLinearDamping(nature.damping)
+        .setAngularDamping(nature.spinDamping)
         .setSleeping(true),
     );
     const desc = describeShape(spec.shape);
     if (!desc) throw new Error(`Degenerate prop shape (${spec.kind} ${spec.id})`);
+    const kg = spec.massKg;
+    if (nature.ballast > 0) {
+      const [xx, yy, zz] = [half.x * half.x, half.y * half.y, half.z * half.z].map((s) => (s * kg) / 5) as [number, number, number];
+      desc.setMassProperties(kg, { x: 0, y: -half.y * nature.ballast, z: 0 }, { x: yy + zz, y: xx + zz, z: xx + yy }, { x: 0, y: 0, z: 0, w: 1 });
+    } else desc.setMass(kg);
     const collider = world.createCollider(
       desc
-        .setMass(spec.massKg)
         .setFriction(T.PROP_FRICTION)
-        .setRestitution(T.PROP_RESTITUTION)
+        .setRestitution(nature.restitution)
         .setCollisionGroups((OBSTACLE_BIT << 16) | 0xffff),
       body,
     );
     this.bodyHandle = body.handle;
-    this.halfHeight = halfHeightOf(spec.shape);
     this.colliderHandle = collider.handle;
     this.position = { x, y, z };
     this.prevPosition = { x, y, z };
@@ -110,6 +127,7 @@ export class Prop {
   bind(world: RAPIER.World): void {
     this.body = world.getRigidBody(this.bodyHandle);
     this.isMoving = false;
+    this.stillFor = this.hopFor = this.hops = 0;
     this.velocity.x = this.velocity.y = this.velocity.z = 0;
     for (const p of [this.position, this.prevPosition, this.state.position]) Object.assign(p, this.spec.position);
     for (const q of [this.rotation, this.prevRotation, this.state.rotation]) Object.assign(q, this.spec.rotation);
@@ -153,6 +171,7 @@ export class Prop {
     if (this.body.isSleeping()) {
       if (!this.isMoving) return;
       this.velocity.x = this.velocity.y = this.velocity.z = 0;
+      this.stillFor = this.hopFor = this.hops = 0;
       Object.assign(this.prevPosition, this.position);
       Object.assign(this.prevRotation, this.rotation);
       return;
@@ -163,7 +182,56 @@ export class Prop {
     this.body.translation(this.position);
     this.body.rotation(this.rotation);
     this.body.linvel(this.velocity);
+    if (this.nature.getsUp) this.getUp(T.FIXED_DT);
     if (this.position.y < this.spec.position.y - T.PROP_MAX_FALL) this.body.sleep();
+  }
+
+  /** Lies there for a moment, then turns over in one hop, the short way round. */
+  private getUp(dt: number): void {
+    const { body, rotation: q, velocity: v } = this;
+    const { speed, wait, hop, upright, standing, steady, settle, tries } = T.GET_UP;
+    const up = 1 - 2 * (q.x * q.x + q.z * q.z);
+    if (this.hopFor > 0) {
+      this.hopFor -= dt;
+      if (up > upright) {
+        this.hopFor = 0;
+        body.setAngvel(STILL, true);
+      }
+      return;
+    }
+    const pace = Math.hypot(v.x, v.y, v.z);
+    if (pace > speed) {
+      this.stillFor = 0;
+      if (pace > speed * 2) this.hops = 0;
+      return;
+    }
+    this.stillFor += dt;
+    if (up > standing) {
+      if (this.stillFor > settle && pace < speed / 4) {
+        body.sleep();
+        return;
+      }
+      const w = body.angvel(flow.velocity), k = 1 - steady * dt;
+      w.x *= k; w.y *= k; w.z *= k;
+      body.setAngvel(w, false);
+      body.setLinvel({ x: v.x * k, y: v.y, z: v.z * k }, false);
+      return;
+    }
+    if (this.hops >= tries || this.stillFor < lerp(wait[0], wait[1], (this.spec.id * 0.618) % 1)) return;
+    const rise = lerp(hop[0], hop[1], (1 - up) / 2);
+    const seconds = (2 * rise) / T.GRAVITY;
+    // About the level axis square to the way it leans; on its back, about its own length.
+    let x = -2 * (q.y * q.z + q.w * q.x), z = 2 * (q.x * q.y - q.w * q.z);
+    if (Math.hypot(x, z) < 0.05) {
+      x = 2 * (q.x * q.z + q.w * q.y);
+      z = 1 - 2 * (q.x * q.x + q.y * q.y);
+    }
+    const rate = Math.acos(clamp(up, -1, 1)) / seconds / Math.hypot(x, z);
+    body.setLinvel({ x: 0, y: rise, z: 0 }, true);
+    body.setAngvel({ x: x * rate, y: 0, z: z * rate }, true);
+    this.hopFor = seconds * 1.3;
+    this.stillFor = 0;
+    this.hops++;
   }
 
   /** Write the interpolated pose; returns false when there is nothing new to show. */

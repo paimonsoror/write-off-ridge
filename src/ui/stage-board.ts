@@ -1,5 +1,5 @@
 import type { StageChoice } from '../shared/contract.ts';
-import { button } from './comic.ts';
+import { button, choices, words } from './comic.ts';
 import { h, LiveText } from './dom.ts';
 import { skySign } from './emblems.ts';
 import { picture, poster } from './pictures.ts';
@@ -18,6 +18,9 @@ interface Poster {
   update(choice: StageChoice): void;
 }
 
+type Page = 'runs' | 'jumps';
+
+/** A way down hangs over its words. A jump is upright, and stands beside them. */
 function createPoster(place: Place, onPick: () => void): Poster {
   const { id, name, facts, brief, sky, jump } = place;
   const best = h('em', { hidden: true });
@@ -25,7 +28,6 @@ function createPoster(place: Place, onPick: () => void): Poster {
   const root = button(
     'poster',
     onPick,
-    h('span', { class: 'poster-text' }, h('strong', {}, name), h('small', {}, facts), ...(sky ? [h('span', { class: 'poster-brief' }, brief)] : [])),
     h(
       'span',
       { class: 'poster-picture', style: sky && `background: ${sky.color}` },
@@ -33,10 +35,16 @@ function createPoster(place: Place, onPick: () => void): Poster {
       ...(sky ? [skySign(sky.sign)] : []),
       picture(poster(id)),
       ...(sky ? [h('span', { class: 'poster-sky' }, skySign(sky.sign))] : []),
-      ...(jump ? [h('span', { class: 'poster-speed' }, 'Minimum ', h('b', {}, String(jump.minimumKmh)), ' km/h'), h('span', { class: 'poster-brief' }, brief)] : []),
       best,
     ),
-    ...(strip ? [strip.root] : []),
+    h(
+      'span',
+      { class: 'poster-text' },
+      h('strong', {}, name),
+      h('small', {}, facts),
+      h('span', {}, brief),
+      ...(jump ? [h('span', { class: 'poster-speed' }, 'Minimum ', h('b', {}, String(jump.minimumKmh)), '\u00a0km/h'), strip!.root] : []),
+    ),
   );
   return {
     root,
@@ -53,14 +61,14 @@ function createPoster(place: Place, onPick: () => void): Poster {
 
 /** From the last poster, Tab goes round to the first button and not out of the page. */
 function keepInside(root: HTMLElement, event: KeyboardEvent): void {
-  const stops = [...root.querySelectorAll('button')];
+  const stops = [...root.querySelectorAll('button')].filter((el) => el.tabIndex === 0 && !el.closest('[hidden]'));
   const [from, to] = event.shiftKey ? [stops[0], stops.at(-1)] : [stops.at(-1), stops[0]];
   if (document.activeElement !== from) return;
   event.preventDefault();
   to!.focus();
 }
 
-/** Arrows go to the nearest poster on that side. */
+/** Arrows go to the next poster along, or to the nearest one in the other row. */
 function walk(posters: readonly HTMLElement[], key: string): void {
   const at = document.activeElement as HTMLElement;
   const index = posters.indexOf(at);
@@ -71,29 +79,50 @@ function walk(posters: readonly HTMLElement[], key: string): void {
   }
   const middle = (el: HTMLElement): number => el.getBoundingClientRect().left + el.offsetWidth / 2;
   const other = posters.filter((el) => el.parentElement !== at.parentElement);
+  if (other.length === 0) return;
   other.reduce((a, b) => (Math.abs(middle(b) - middle(at)) < Math.abs(middle(a) - middle(at)) ? b : a)).focus();
 }
 
-/** A wall of posters, over the whole garage: the ways down above, the jumps under them. Picking one puts it away. */
+/** Up to three hang in one row. More than that take two, the longer one below. */
+function inRows(all: readonly Place[]): (readonly Place[])[] {
+  if (all.length < 4) return [all];
+  const above = Math.floor(all.length / 2);
+  return [all.slice(0, above), all.slice(above)];
+}
+
+/** A wall of posters, over the whole garage: one for the ways down, one for the jumps. Picking a place puts it away. */
 export function createStageBoard(onPick: (id: string | null) => void, onClose: () => void): StageBoard {
   const posters = new Map(PLACES.map((place) => [place.id, createPoster(place, () => onPick(place.id))]));
-  const row = (places: readonly Place[], className: string): HTMLElement => h('div', { class: `posters ${className}` }, ...places.map(({ id }) => posters.get(id)!.root));
+  const wall = (label: string, className: Page, places: readonly Place[]): HTMLElement =>
+    h(
+      'div',
+      { class: `wall ${className}`, role: 'group', 'aria-label': label },
+      ...inRows(places).map((row) => h('div', { class: 'posters' }, ...row.map(({ id }) => posters.get(id)!.root))),
+    );
+  const walls: Readonly<Record<Page, HTMLElement>> = { runs: wall('Downhill', 'runs', RUNS), jumps: wall('Jumps', 'jumps', JUMPS) };
+  let page: Page = 'runs';
   const swept = new LiveText();
+  const tabs = words<Page>('tab', [{ id: 'runs', label: 'Downhill' }, { id: 'jumps', label: 'Jumps' }]);
+  tabs[1]!.el.append(h('small', {}, swept.node));
+  const turnTo = (next: Page): void => {
+    page = next;
+    pages.mark(page);
+    walls.runs.hidden = page !== 'runs';
+    walls.jumps.hidden = page !== 'jumps';
+  };
+  const pages = choices(h('div', { class: 'tabs' }, ...tabs.map(({ el }) => el)), 'Kind of place', tabs, turnTo);
   const root = h(
     'section',
     { class: 'board', 'aria-label': 'Where to', hidden: true },
-    h('header', {}, h('h2', {}, 'Where should we look for you?'), button('board-back', onClose, 'Back to the car', h('kbd', {}, 'Esc'))),
-    h('h3', {}, 'Downhill'),
-    // One or two posters across the page would be all sky, so the words go beside the picture.
-    row(RUNS, RUNS.length < 3 ? 'runs is-wide' : 'runs'),
-    h('h3', {}, 'Jumps, ', swept.node),
-    row(JUMPS, 'jumps'),
+    h('header', {}, h('h2', {}, 'Where should we look for you?'), pages.root, button('board-back', onClose, 'Back to the car', h('kbd', {}, 'Esc'))),
+    walls.runs,
+    walls.jumps,
   );
   root.addEventListener('keydown', (event) => {
     if (event.key === 'Tab') keepInside(root, event);
-    if (event.key.startsWith('Arrow')) {
+    if (event.key.startsWith('Arrow') && walls[page].contains(document.activeElement)) {
       event.preventDefault();
-      walk([...posters.values()].map((card) => card.root), event.key);
+      walk([...walls[page].querySelectorAll<HTMLElement>('.poster')], event.key);
     }
     if (event.key !== 'Escape') return;
     event.stopPropagation();
@@ -104,6 +133,7 @@ export function createStageBoard(onPick: (id: string | null) => void, onClose: (
     open(choice) {
       for (const card of posters.values()) card.update(choice);
       swept.set(`${JUMPS.filter((jump) => jump.best(choice)?.isSwept).length} of ${JUMPS.length} cleared`);
+      turnTo(JUMPS.some(({ id }) => id === choice.selected) ? 'jumps' : 'runs');
       root.hidden = false;
       posters.get(choice.selected)?.root.focus({ preventScroll: true });
     },

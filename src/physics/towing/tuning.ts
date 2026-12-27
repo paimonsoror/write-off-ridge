@@ -40,5 +40,7 @@ export const TRAILER_AXLE_GAP = 1.1;
 /** Loose, below this speed (m/s) for this long, it is parked and costs nothing more. */
 export const PARKED_SPEED = 0.25;
 export const PARKED_SECONDS = 1.5;
+/** Parked, it is set loose again by water up to here: below its middle, as a share of half its height. */
+export const SWEPT_DEPTH = 0.8;
 /** Metres below the ground at which it is forgotten. */
 export const LOST_DEPTH = 60;

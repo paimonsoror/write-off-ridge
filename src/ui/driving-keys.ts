@@ -44,8 +44,13 @@ export function createDrivingKeys(): DrivingKeys {
   const toggle = button('keys-toggle', () => setOpen(Boolean(list.hidden)), 'Controls');
   toggle.setAttribute('aria-controls', list.id);
   setOpen(false);
+  const root = h('div', { class: 'keys' }, toggle, list);
+  // On the page, as nothing in particular has the focus when the list is there by itself.
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && root.isConnected) setOpen(false);
+  });
   return {
-    root: h('div', { class: 'keys' }, toggle, list),
+    root,
     greet: () => setOpen(isFirstVisit()),
     setNitrous(isFitted) {
       nitrous.hidden = !isFitted;

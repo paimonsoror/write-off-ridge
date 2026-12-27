@@ -1,3 +1,4 @@
+import type { BridgeSpec } from './bridge.ts';
 import type { WeatherSound } from '../shared/contract.ts';
 import type { WeatherSpec } from '../weather/patches.ts';
 import type { CoursePlan } from './course-plan.ts';
@@ -14,7 +15,7 @@ export interface CourseSpec {
   readonly place: string;
   readonly forecast: string;
   /** For the menu's pictogram. */
-  readonly sign: 'sun' | 'snow' | 'drizzle' | 'downpour';
+  readonly sign: 'sun' | 'snow' | 'drizzle' | 'downpour' | 'fog' | 'wind' | 'storm';
   readonly lengthM: number;
   /** Winter packs the road with snow, caps everything with it and hangs ice from the arches. */
   readonly season: 'summer' | 'winter';
@@ -49,19 +50,25 @@ export interface LandSpec {
   bank: number;
   /** Stretches with nothing on either side: a deck over the water, with a rail along both edges. A gap in one has no floor. */
   open?: readonly (readonly [number, number])[];
+  /** What carries the deck of an open stretch. */
+  bridge?: BridgeSpec;
   /** Where the road runs under rock, and how deep each arch is along the road. */
   arches: readonly number[];
   archHalfDepth: number;
   /** Water down the cliff. */
   falls: readonly number[];
   /** What is out over the valley. */
-  life: 'bay' | 'balloons' | 'none';
+  life: 'bay' | 'balloons' | 'sails' | 'none';
   /** Arches with a waterfall across the road, by their place in `arches`. */
   curtains?: readonly number[];
   /** Stone faces in the cliff with water coming out of their mouths. */
   idols?: readonly IdolSpec[];
   /** Towers of rock standing in the valley. */
   stacks?: number;
+  /** Heather on earth instead of a cliff: the colour of the cut bank along the road, and how far each step above it lies back, m. */
+  turf?: { cut: number; back: number };
+  /** Dry stone walls where the steel rails would be, and standing stones where the concrete would. */
+  masonry?: { wall: readonly number[]; stone: number };
   /** Where a rainbow comes down, distance and lateral: a real one, that you can reach. */
   rainbow?: readonly [number, number];
 }
@@ -104,6 +111,8 @@ export interface PaintSpec {
 
 export interface PlantSpec {
   tree: 'palm' | 'pine' | 'blossom' | 'jungle';
+  /** Share of the usual number of them. */
+  trees?: number;
   /** A leafy tree's crown, underneath and on top. */
   crown?: readonly [number, number];
   /** Woods on the mountainside. */
@@ -117,6 +126,10 @@ export interface PlantSpec {
 }
 
 export interface SkySpec {
+  /** Nothing to be seen beyond the haze: no water, no hills, no clouds. */
+  isBlind?: boolean;
+  /** Flat land of this colour where the water would be. */
+  plain?: number;
   zenith: number;
   middle: number;
   /** The horizon, and what everything fades to. */
@@ -124,10 +137,12 @@ export interface SkySpec {
   ground: number;
   /** Toward the light. Need not be unit length. */
   sun: readonly [number, number, number];
-  sea: { deep: number; shallow: number };
+  /** `caps`: how much of it is breaking white, 0..1. */
+  sea: { deep: number; shallow: number; caps?: number };
   /** Hills on the horizon; `rise` multiplies their height. */
   headlands: { lit: number; shade: number; rise: number };
-  clouds: { lit: number; shade: number };
+  /** `low` above 0 makes them storm clouds, few and big; `speed` is how fast they cross the road toward the right, m/s. */
+  clouds: { lit: number; shade: number; low?: number; speed?: number };
   rainbow?: boolean;
 }
 

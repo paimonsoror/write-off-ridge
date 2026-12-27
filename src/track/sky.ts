@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import type { SkySpec } from './course-spec.ts';
 import { COAST } from './courses/coast.ts';
+import { sceneryMaterial } from './materials.ts';
 import { createRng, noise1 } from './rng.ts';
+import { stormCloudGeometry } from './storm-clouds.ts';
 
 export const sunDirection = (sky: SkySpec): THREE.Vector3 => new THREE.Vector3(...sky.sun).normalize();
 /** The fine-weather sun and haze, for the survival stages and the menus. */
@@ -23,7 +25,7 @@ const BACKDROP_VERTEX = /* glsl */ `
     #ifdef USE_TINT
       vTint = tint;
     #endif
-    vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
+    vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * mat3(modelMatrix) * position, 1.0);
     gl_Position = p.xyww;
   }
 `;
@@ -90,12 +92,28 @@ const SEA_FRAGMENT = /* glsl */ `
     vec3 reflected = reflect(v, normalize(vec3(w * 0.03, 1.0, w * 0.025)));
     float glint = pow(max(dot(reflected, sunDirection), 0.0), 60.0);
     color += vec3(1.0, 0.9, 0.7) * glint * 0.7 * step(0.45, w);
+    #ifdef CAPS
+      // One crest to a cell at most: it rises, runs a little way and goes under again.
+      vec2 p = vec2(vWorld.x + time * 4.0, vWorld.z) / vec2(26.0, 11.0);
+      vec2 cell = floor(p);
+      float a = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+      float b = fract(a * 57.31);
+      float age = fract(time * (0.16 + 0.1 * b) + a);
+      vec2 q = (fract(p) - vec2(0.3 + 0.4 * b, 0.35 + 0.3 * a)) / vec2(0.3, 0.13);
+      q.y += q.x * q.x * 0.5;
+      float crest = (1.0 - smoothstep(0.55, 1.0, length(q))) * smoothstep(0.0, 0.15, age) * (1.0 - smoothstep(0.3, 0.75, age)) * step(1.0 - CAPS, fract(b * 13.7));
+      // Far out they are too small to see one by one.
+      color = mix(color, mix(shallow, vec3(1.0), 0.75), mix(crest, 0.12 * CAPS, smoothstep(300.0, 1400.0, range)));
+    #endif
     color = mix(color, haze, 1.0 - exp(-range / 3600.0));
     gl_FragColor = vec4(color, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
 `;
+
+/** As far off as clouds are taken to be when they move. */
+const CLOUDS_AWAY_M = 900;
 
 export function backdropMaterial(fragmentShader: string, uniforms: Record<string, THREE.IUniform>, tinted: boolean): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -123,6 +141,9 @@ export class Sky {
   private readonly environmentTarget: THREE.WebGLRenderTarget;
   private readonly sea: THREE.Mesh;
   private readonly seaTime = { value: 0 };
+  private readonly clouds: THREE.Mesh;
+  /** Radians a second. */
+  private readonly drift: number;
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
 
@@ -143,7 +164,10 @@ export class Sky {
     const dome = backdropMesh(new THREE.IcosahedronGeometry(1, 4), skyMaterial, 10);
     const tintMaterial = backdropMaterial(TINT_FRAGMENT, {}, true);
     const islands = backdropMesh(islandGeometry(haze, spec), tintMaterial, 12);
-    const clouds = backdropMesh(cloudGeometry(haze, spec, sun), tintMaterial, 13);
+    const clouds = backdropMesh((spec.clouds.low ?? 0) > 0 ? stormCloudGeometry(haze, spec, sun) : cloudGeometry(haze, spec, sun), tintMaterial, 13);
+
+    this.clouds = clouds;
+    this.drift = -(spec.clouds.speed ?? 0) / CLOUDS_AWAY_M;
 
     // The car reflects sky and clouds above, warm ground below.
     const environmentScene = new THREE.Scene();
@@ -163,6 +187,7 @@ export class Sky {
         sunDirection: { value: sun },
         time: this.seaTime,
       },
+      defines: spec.sea.caps ? { CAPS: spec.sea.caps.toFixed(3) } : {},
       depthWrite: false,
       fog: false,
     });
@@ -172,7 +197,8 @@ export class Sky {
     this.sea.frustumCulled = false;
     this.sea.renderOrder = 11;
 
-    this.root.add(dome, this.sea, islands, clouds);
+    this.root.add(dome);
+    if (!spec.isBlind) this.root.add(spec.plain === undefined ? this.sea : this.land(seaGeometry, seaLevel, spec.plain), islands, clouds);
     if (spec.rainbow) {
       const rainbow = backdropMesh(rainbowGeometry(spec), tintMaterial, 11.5);
       this.root.add(rainbow);
@@ -182,10 +208,23 @@ export class Sky {
     this.materials.push(skyMaterial, tintMaterial, seaMaterial);
   }
 
+  /** It has nothing on it to give away that it moves along. */
+  private land(geometry: THREE.BufferGeometry, level: number, color: number): THREE.Mesh {
+    const material = sceneryMaterial({ name: 'plain', color });
+    this.materials.push(material);
+    const land = new THREE.Mesh(geometry, material);
+    land.position.y = level;
+    land.frustumCulled = false;
+    return land;
+  }
+
   update(dtSeconds: number, focus: { x: number; z: number }): void {
     this.seaTime.value += dtSeconds;
     this.sea.position.x = focus.x;
     this.sea.position.z = focus.z;
+    if (this.drift === 0) return;
+    this.clouds.rotation.y = this.drift * this.seaTime.value;
+    this.clouds.updateMatrix();
   }
 
   dispose(): void {

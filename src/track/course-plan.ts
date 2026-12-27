@@ -1,4 +1,7 @@
 import type { TrackZone } from '../shared/contract.ts';
+import type { SheepName } from './models/sheep.ts';
+import type { GustPlan } from '../weather/gust-clock.ts';
+import type { StrikePlan } from '../weather/strike-clock.ts';
 import type { PatchPlan } from '../weather/patches.ts';
 import type { Key, SurfaceStep } from './centerline.ts';
 import { createRng, lerp } from './rng.ts';
@@ -74,6 +77,8 @@ export interface RampPlan {
   angle: number;
   /** Straight run after the curved entry. */
   straight: number;
+  /** False: solid as ever, but something else lies there to be looked at. */
+  isDrawn?: boolean;
 }
 
 export interface GapPlan extends SurfaceStep {
@@ -106,12 +111,12 @@ export interface NarrowsPlan {
 }
 
 export interface PropPlan {
-  kind: 'barrel' | 'cone' | 'crate' | 'snowman' | 'snowball' | 'gate_pole' | 'duck' | 'coin' | 'pot';
+  kind: 'barrel' | 'cone' | 'crate' | 'snowman' | 'snowball' | 'gate_pole' | 'duck' | 'coin' | 'pot' | 'sheep' | 'trampoline' | 'toilet';
   s: number;
   lateral: number;
   yaw: number;
-  /** Which character it is, where there is more than one. */
-  who?: string;
+  /** Which sheep. */
+  who?: SheepName;
   /** Waits on the cliff instead, on the first ledge above this height. */
   ledge?: number;
   /** Stands on something this high, such as others of its kind. */
@@ -125,9 +130,10 @@ export interface ThrowPlan {
   /** Where it is going to cross the road, and how long before the car gets there it is let go. */
   s: number;
   leadSeconds: number;
-  /** m/s down the course and out over the road. */
+  /** m/s down the course and out over the road, and off the ground if it jumps. */
   along: number;
   across: number;
+  up?: number;
 }
 
 /** A slope that lets go as the car comes by and buries the road. */
@@ -148,16 +154,6 @@ export interface FloodPlan {
   depth: number;
 }
 
-/** One great shove of wind, timed to the car: it builds, holds and dies away. */
-export interface GustPlan {
-  /** Where the car should be when it is at its height. */
-  s: number;
-  leadSeconds: number;
-  holdSeconds: number;
-  /** m/s² across the road, + toward the right. */
-  push: number;
-}
-
 /** The lane the plough has cleared, down to where the driver gave up. */
 export interface ClearedPlan {
   center: readonly Key[];
@@ -167,7 +163,7 @@ export interface ClearedPlan {
 
 /** A vehicle somebody has left standing in the road. Solid. */
 export interface ParkedPlan {
-  kind: 'plough' | 'car';
+  kind: 'plough' | 'car' | 'tractor';
   s: number;
   lateral: number;
 }
@@ -188,6 +184,8 @@ export interface CoursePlan {
   zones: readonly TrackZone[];
   heading: readonly Key[];
   grade: readonly Key[];
+  /** Extra lean of the road: metres it falls per metre toward the right. For where something has given way. */
+  bank?: readonly Key[];
   bumps: readonly BumpPlan[];
   washboards: readonly WashboardPlan[];
   ramps: readonly RampPlan[];
@@ -208,6 +206,7 @@ export interface CoursePlan {
   slides: readonly SlidePlan[];
   floods: readonly FloodPlan[];
   gusts: readonly GustPlan[];
+  strikes: readonly StrikePlan[];
   throws: readonly ThrowPlan[];
   parked: readonly ParkedPlan[];
 }
@@ -234,6 +233,7 @@ export class PlanBuilder {
   readonly slides: SlidePlan[] = [];
   readonly floods: FloodPlan[] = [];
   readonly gusts: GustPlan[] = [];
+  readonly strikes: StrikePlan[] = [];
   readonly throws: ThrowPlan[] = [];
   readonly parked: ParkedPlan[] = [];
   cleared: ClearedPlan | null = null;
@@ -264,13 +264,36 @@ export class PlanBuilder {
     this.drops.push({ s0: s, s1: s + 0.5, drop: height * DIFFICULTY.dropHeight, landingGrade: 0.045, holdM: 12, easeM: 70 });
   }
 
-  prop(kind: PropPlan['kind'], s: number, lateral: number): void {
-    this.props.push({ kind, s, lateral, yaw: this.rng.range(0, Math.PI) });
+  prop(kind: PropPlan['kind'], s: number, lateral: number, yaw = this.rng.range(0, Math.PI)): void {
+    this.props.push({ kind, s, lateral, yaw });
   }
 
   /** A rubber duck, looking up the course at whoever is coming. */
   duck(s: number, lateral: number, yaw = this.rng.range(-0.45, 0.45)): void {
     this.props.push({ kind: 'duck', s, lateral, yaw });
+  }
+
+  /** Somebody woolly, looking up the course at whoever is coming. */
+  sheep(s: number, lateral: number, who: SheepName = 'ewe', yaw = this.rng.range(-0.35, 0.35), lift = 0): void {
+    this.props.push({ kind: 'sheep', s, lateral, yaw, who, ...(lift > 0 && { lift }) });
+  }
+
+  /** One that waits on the bank and jumps the road, `leadSeconds` before the car is under it. */
+  leap(s: number, who: SheepName, leadSeconds: number, across: number, up: number): void {
+    this.throws.push({ prop: this.props.length, s, leadSeconds, along: 0, across, up });
+    this.props.push({ kind: 'sheep', s, lateral: 0, yaw: Math.PI / 2, who, ledge: 1.4 });
+  }
+
+  /** Two abreast, a headlamp each: from up the road, a car. */
+  car(s: number, lateral: number, left: SheepName = 'ewe', right: SheepName = 'ewe'): void {
+    this.sheep(s, lateral - 0.72, left, 0);
+    this.sheep(s + this.rng.range(-0.2, 0.2), lateral + 0.72, right, 0);
+  }
+
+  /** And two on top: something bigger. */
+  lorry(s: number, lateral: number, top: SheepName): void {
+    for (const side of [-0.72, 0.72]) this.sheep(s, lateral + side, 'ewe', 0);
+    for (const side of [-0.72, 0.72]) this.sheep(s, lateral + side, side < 0 ? top : 'ewe', 0, 1.1);
   }
 
   /** Gold coins in a pile. */
@@ -314,9 +337,9 @@ export class PlanBuilder {
   }
 
   /** The finished plan, given what is not collected here. */
-  finish(place: Pick<CoursePlan, 'lengthM' | 'zones' | 'heading' | 'grade' | 'railBreaks' | 'railBreaksLeft'>): CoursePlan {
-    const { seed, bumps, washboards, ramps, gaps, drops, pillars, barriers, narrows, props, roadMarks, patches, cleared, slides, floods, gusts, throws, parked } = this;
-    return { seed, ...place, bumps, washboards, ramps, gaps, drops, pillars, barriers, narrows, props, roadMarks, patches, cleared, slides, floods, gusts, throws, parked };
+  finish(place: Pick<CoursePlan, 'lengthM' | 'zones' | 'heading' | 'grade' | 'bank' | 'railBreaks' | 'railBreaksLeft'>): CoursePlan {
+    const { seed, bumps, washboards, ramps, gaps, drops, pillars, barriers, narrows, props, roadMarks, patches, cleared, slides, floods, gusts, strikes, throws, parked } = this;
+    return { seed, ...place, bumps, washboards, ramps, gaps, drops, pillars, barriers, narrows, props, roadMarks, patches, cleared, slides, floods, gusts, strikes, throws, parked };
   }
 
   /**

@@ -1,5 +1,6 @@
-import type { DynamicPropSpec, StageSpec, SurfaceKind, Vec3 } from '../shared/contract.ts';
+import type { StageSpec, SurfaceKind, Vec3 } from '../shared/contract.ts';
 import type { Profile, ProfilePoint } from './profile.ts';
+import type { PropKind } from './prop-shapes.ts';
 
 /** What a patch of ground looks like, and through SKIN_SURFACE how it drives. */
 export type Skin = 'tarmac' | 'concrete' | 'grass' | 'sand' | 'dirt' | 'rock' | 'cliff';
@@ -48,7 +49,7 @@ export interface Deck {
 }
 
 export interface PropPlan {
-  kind: DynamicPropSpec['kind'];
+  kind: PropKind;
   s: number;
   lateral: number;
   /** Height of its underside above the ground. */

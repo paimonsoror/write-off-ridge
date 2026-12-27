@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SMOOTH, VERTEX } from '../ink-pass.ts';
 import { changeInto } from '../wardrobe.ts';
-import { seaFragment, SKY_FRAGMENT, SPARK_FRAGMENT, SPARK_VERTEX } from './film-backdrop.ts';
+import { clearIce, seaFragment, SKY_FRAGMENT, SPARK_FRAGMENT, SPARK_VERTEX } from './film-backdrop.ts';
 import { filmShader, roleOf } from './film-materials.ts';
 import type { Role } from './film-materials.ts';
 import { FilmPass } from './film-pass.ts';
@@ -12,7 +12,7 @@ import type { FilmKind, Mood, Tint } from './moods.ts';
 import type { FilmStyle } from '../styles.ts';
 import { filmRoadTexture } from './road-map.ts';
 import { SkyPainter } from './sky-painter.ts';
-import { shapeUp } from './soft-shapes.ts';
+import { shapeUp, thinStrips } from './soft-shapes.ts';
 import type { Softness } from './soft-shapes.ts';
 
 const { smoothstep } = THREE.MathUtils;
@@ -22,6 +22,9 @@ const tint = (into: { value: THREE.Color }, [hex, power]: Tint): void => void in
 /** Particle kinds, as in the game's particle pool. */
 const FLAME = 2;
 const SPARK = 1;
+
+/** A box this small holds nothing. */
+const NO_CAR = -1e3;
 
 const FLANK: Softness = { color: true };
 const FAR_BUSH: Softness = { rounds: 0 };
@@ -55,11 +58,12 @@ export class FilmLook {
     uFloor: color(),
     uSeaDeep: color(), uSeaShallow: color(), uGlitter: { value: 1 },
     uShadowStep: { value: 0 }, uPixels: { value: 1 },
+    uCar: { value: new THREE.Matrix4() }, uCarMid: { value: new THREE.Vector3() }, uCarHalf: { value: new THREE.Vector3().setScalar(NO_CAR) },
     uBlaze: { value: new THREE.Vector4(0, -1e4, 0, 1) }, uBlazeColor: color(),
   };
   private readonly sky = {
     uZenith: color(), uMiddle: color(), uLow: color(), uGlow: color(), uCloudLit: color(), uCloudShade: color(), uLand: color(), uLandLit: color(),
-    uClouds: { value: new THREE.Vector2() },
+    uShown: { value: new THREE.Vector3() },
   };
   private readonly roles = new WeakMap<THREE.Material, Role>();
   private readonly gapPaint = new WeakMap<THREE.Material, { value: THREE.Color }>();
@@ -67,9 +71,13 @@ export class FilmLook {
   private readonly pools: THREE.Mesh[] = [];
   private sun: THREE.DirectionalLight | null = null;
   private subject: THREE.Object3D | null = null;
+  private measured: THREE.Object3D | null = null;
   private hasCliff = false;
   private readonly wasAt = new THREE.Vector3();
   private stillFor = 0;
+  /** Metres per second, evened out. */
+  private pace = 0;
+  private lastAt = 0;
   private canFocus = true;
   private readonly toSun = new THREE.Vector3(0.52, 0.72, 0.46).normalize();
   /** The course's light from everywhere. It jumps when lightning strikes. */
@@ -167,7 +175,7 @@ export class FilmLook {
     tint(sky.uCloudShade, mood.sky.cloudShade);
     tint(sky.uLand, mood.sky.land);
     tint(sky.uLandLit, mood.sky.landLit);
-    sky.uClouds.value.set(mood.clouds, mood.cirrus);
+    sky.uShown.value.set(mood.clouds, mood.cirrus, mood.hills);
     this.painter.paint(renderer, this.kind === 'tabletop');
     this.pass.setMood(mood, this.kind!);
   }
@@ -241,6 +249,7 @@ export class FilmLook {
     }
     // Small parts have little paint, and often another colour.
     if (count > 60) paint.value.setRGB(sum.x / count, sum.y / count, sum.z / count);
+    geometry.setAttribute('aThin', new THREE.BufferAttribute(thinStrips(geometry, color), 1));
   }
 
   /** The game's hand-written shaders, recognised by the uniforms they read. */
@@ -250,6 +259,7 @@ export class FilmLook {
     if (has('zenith', 'middle', 'haze', 'ground')) material.fragmentShader = SKY_FRAGMENT;
     else if (has('deep', 'shallow', 'time')) material.fragmentShader = seaFragment(this.kind === 'tabletop');
     else if (has('uAtlas', 'uNear')) Object.assign(material, { vertexShader: SPARK_VERTEX, fragmentShader: SPARK_FRAGMENT });
+    else if (has('ice', 'frost', 'mirrorHaze')) material.fragmentShader = clearIce(material.fragmentShader);
     // Clouds and headlands are in the painted sky already.
     else if ('USE_TINT' in material.defines) material.visible = false;
     // Finished screen colours, brought back to light.
@@ -264,6 +274,36 @@ export class FilmLook {
     this.sun = this.around = this.subject = null;
     this.adopt(scene);
     for (const o of scene.children) if ((o.name.startsWith('car-') || o.name.startsWith('ride-')) && !o.name.includes('effects')) this.subject = o;
+  }
+
+  /** Tell the ground where the vehicle is. Its box is measured once, when it is new. */
+  private standCar(): void {
+    const { subject } = this;
+    const { uCar, uCarMid, uCarHalf } = this.u;
+    if (!subject) {
+      this.measured = null;
+      uCarHalf.value.setScalar(NO_CAR);
+      return;
+    }
+    subject.updateWorldMatrix(true, false);
+    uCar.value.copy(subject.matrixWorld).invert();
+    if (subject === this.measured) return;
+    this.measured = subject;
+    subject.updateWorldMatrix(false, true);
+    const box = new THREE.Box3();
+    const part = new THREE.Box3();
+    const toCar = new THREE.Matrix4();
+    subject.traverseVisible((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const geometry = o.geometry as THREE.BufferGeometry;
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      box.union(part.copy(geometry.boundingBox!).applyMatrix4(toCar.multiplyMatrices(uCar.value, o.matrixWorld)));
+    });
+    if (box.isEmpty()) return;
+    box.getCenter(uCarMid.value);
+    box.getSize(uCarHalf.value).multiplyScalar(0.5);
+    // Mirrors, plough blades and elbows hang over the side, but they shade next to nothing.
+    uCarHalf.value.x = Math.max(0.2, uCarHalf.value.x - 0.08);
   }
 
   /** Aim the game's sun where this look wants it. Whole texels only, so that shadow edges don't crawl. */
@@ -322,11 +362,18 @@ export class FilmLook {
   private focus(camera: THREE.PerspectiveCamera): void {
     const { subject, pass } = this;
     if (!subject) {
+      pass.touch = 1;
       pass.focusing = 0;
       pass.isStill = false;
       return;
     }
     const moved = this.wasAt.distanceTo(subject.position);
+    const now = performance.now();
+    const seconds = (now - this.lastAt) / 1000;
+    this.lastAt = now;
+    if (seconds > 0.001) this.pace += (Math.min(80, moved / seconds) - this.pace) * Math.min(1, seconds * 4);
+    // At speed nobody sees where a post meets the grass, and every millisecond counts. Crashes are slow enough to get it back.
+    pass.touch = 1 - smoothstep(this.pace, 10, 18);
     this.wasAt.copy(subject.position);
     this.stillFor = moved < 0.012 ? Math.min(40, this.stillFor + 1) : 0;
     const distance = this.v.setFromMatrixPosition(camera.matrixWorld).distanceTo(subject.position);
@@ -354,6 +401,7 @@ export class FilmLook {
     else this.u.uFillCliff.value.setScalar(0);
     camera.updateMatrixWorld();
     this.tendFire(camera);
+    this.standCar();
     this.focus(camera);
     const power = this.around?.intensity ?? 1;
     this.calmPower = Math.min(this.calmPower, power);

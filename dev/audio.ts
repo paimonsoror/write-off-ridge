@@ -226,6 +226,7 @@ if (wanted !== null || cars !== null || isRides || isTrucks || isWeather) {
   for (const [name, weather] of Object.entries(WEATHER)) button('#weather', name, () => { sky = sky === weather ? null : weather; audio.start(); audio.setWeather(sky); });
   for (const distance of [80, 500, 1500]) button('#weather', `thunder ${distance} m`, () => { audio.start(); audio.thunder(distance); });
   for (const kind of ['snow', 'water'] as const) button('#weather', kind === 'snow' ? 'avalanche' : 'flash flood', () => { audio.start(); audio.slide(75, kind); });
+  for (const who of ['ewe', 'boss', 'winker', 'lamb', 'shorn'] as const) button('#weather', who, () => { audio.start(); audio.baa(who, 8, 0); });
   const tick = (now: number): void => {
     const t = (now - started) / 1000;
     if (started >= 0 && t < 5) {

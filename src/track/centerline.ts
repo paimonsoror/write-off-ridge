@@ -23,6 +23,8 @@ export interface CenterlineOptions {
   /** Downhill grade as a fraction (0.09 = 9% down). */
   grade: readonly Key[];
   steps: readonly SurfaceStep[];
+  /** Metres the road falls per metre toward the right, on top of the bank of its bends. */
+  bank?: readonly Key[];
 }
 
 const STEP = 0.5;
@@ -50,6 +52,7 @@ export class Centerline {
   readonly startS: number;
   readonly endS: number;
   private readonly steps: readonly SurfaceStep[];
+  private readonly bank: readonly Key[] | undefined;
   private readonly x: Float64Array;
   private readonly y: Float64Array;
   private readonly z: Float64Array;
@@ -60,6 +63,7 @@ export class Centerline {
     this.startS = options.startS;
     this.endS = options.endS;
     this.steps = options.steps;
+    this.bank = options.bank;
     const count = Math.round((options.endS - options.startS) / STEP) + 1;
     this.x = new Float64Array(count);
     this.y = new Float64Array(count);
@@ -150,7 +154,8 @@ export class Centerline {
     };
     const tl = Math.hypot(1, g);
     const tangent = { x: sin / tl, y: -g / tl, z: -cos / tl };
-    const bank = clamp(this.curvature(s) * BANK_GAIN, -BANK_MAX, BANK_MAX);
+    let bank = clamp(this.curvature(s) * BANK_GAIN, -BANK_MAX, BANK_MAX);
+    if (this.bank) bank += sampleKeys(this.bank, s);
     // Horizontal right tilted by the bank, then squared up against the tangent.
     const along = -bank * tangent.y;
     let rx = cos - along * tangent.x;

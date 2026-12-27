@@ -5,8 +5,10 @@ import type { CoursePlan } from '../track/course-plan.ts';
 import { clamp, noise1, smoothstep } from '../track/rng.ts';
 import { patchCover, patchDepth } from './patches.ts';
 import type { PatchPlan, WeatherSpec } from './patches.ts';
+import { GustClock } from './gust-clock.ts';
 import { FloodClock, floodClocks, floodSurface } from './flood-clock.ts';
 import { SlideClock } from './slide-clock.ts';
+import { StrikeClock } from './strike-clock.ts';
 import type { EventClock } from './timeline.ts';
 
 export const ICE_GRIP = 0.13;
@@ -24,6 +26,9 @@ const WIND_ALOFT = 4.5;
 /** Height of the car's middle over the road where the second starts to take over, and has. */
 const ALOFT_FROM_M = 2;
 const ALOFT_AT_M = 3.5;
+/** What is left of a great gust for a car with its wheels on the road, and how soon it gets the rest once they are off. */
+const GUST_ON_ROAD = 0.2;
+const GUST_TAKES_S = 0.12;
 const DRIFT_GRIP = 0.7;
 /** Standing water starts to lift a tire at the first speed and carries it by the second, m/s. */
 export const FLOAT_FROM = 17;
@@ -43,7 +48,12 @@ export interface WeatherConditions extends RoadConditions {
 }
 
 /** A fresh set of clocks for a course: the physics runs one, the scenery another. */
-export const eventClocks = (plan: CoursePlan): (SlideClock | FloodClock)[] => [...plan.slides.map((slide) => new SlideClock(slide)), ...floodClocks(plan)];
+export const eventClocks = (plan: CoursePlan): (SlideClock | FloodClock | GustClock | StrikeClock)[] => [
+  ...plan.slides.map((slide) => new SlideClock(slide)),
+  ...floodClocks(plan),
+  ...plan.gusts.map((gust) => new GustClock(gust)),
+  ...plan.strikes.map((strike) => new StrikeClock(strike)),
+];
 
 /** How hard it is blowing, 0..1, some seconds into a run. Every run has the same gusts. */
 export const gustAt = (seconds: number): number => smoothstep(noise1(seconds / 1.7, 5) * 1.6);
@@ -62,6 +72,9 @@ export function createConditions(spec: WeatherSpec, plan: CoursePlan, line: Cent
   const clocks = eventClocks(plan);
   const slides = clocks.filter((clock) => clock instanceof SlideClock);
   const flood = clocks.find((clock) => clock instanceof FloodClock);
+  const gusts = clocks.filter((clock) => clock instanceof GustClock);
+  const strikes = clocks.filter((clock) => clock instanceof StrikeClock);
+  const push: Vec3 = { x: 0, y: 0, z: 0 };
 
   // Both questions come for the same contact point, one after the other: find it once.
   let lastX = NaN;
@@ -82,23 +95,26 @@ export function createConditions(spec: WeatherSpec, plan: CoursePlan, line: Cent
   let dig = 1;
   let isFresh = true;
   let time = 0;
-  const velocities = plan.throws.map(({ s: at, along, across }): Vec3 => {
+  const velocities = plan.throws.map(({ s: at, along, across, up = 0 }): Vec3 => {
     const [sin, cos] = [Math.sin(line.heading(at)), Math.cos(line.heading(at))];
-    return { x: sin * along + cos * across, y: 0, z: sin * across - cos * along };
+    return { x: sin * along + cos * across, y: up, z: sin * across - cos * along };
   });
   const isThrown = new Uint8Array(plan.throws.length);
   let gust01 = 0;
+  /** Only a wheel on the ground asks for its drag, so silence means the car is in the air. */
+  let isRolling = true;
+  let flying = 0;
   let steps = 0;
   /** Which way the road runs where the last question was asked. */
   const water: DeepWater | null = flood
     ? {
         surfaceAt(position) {
           find(position);
-          return Math.abs(lateral) > FLOOD_HALF_M ? -Infinity : floodSurface(line, flood, s);
+          return Math.abs(lateral) > FLOOD_HALF_M ? -Infinity : floodSurface(line, flood, s, lateral);
         },
         currentAt(position, out) {
           find(position);
-          const { along, across } = flood.runAt(s);
+          const { along, across } = flood.runAt(s, lateral);
           const heading = line.heading(s);
           const [sin, cos] = [Math.sin(heading), Math.cos(heading)];
           out.x = sin * along + cos * across;
@@ -109,6 +125,7 @@ export function createConditions(spec: WeatherSpec, plan: CoursePlan, line: Cent
     : null;
   return {
     ...(water && { water }),
+    ...(gusts.length > 0 && { push }),
     clocks,
     get steps() {
       return steps;
@@ -138,6 +155,7 @@ export function createConditions(spec: WeatherSpec, plan: CoursePlan, line: Cent
       return grip;
     },
     dragAt(surface, position) {
+      isRolling = true;
       find(position);
       let drag = spec.drag[surface] ?? 0;
       if (isLoose(surface)) return drag;
@@ -161,6 +179,21 @@ export function createConditions(spec: WeatherSpec, plan: CoursePlan, line: Cent
       wind.x = (spec.wind + spec.gust * gust01) * (WIND_ON_ROAD + (WIND_ALOFT - WIND_ON_ROAD) * aloft);
       dig = clamp(speed / DIG_FULL_MS, DIG_LEAST, 1);
       flood?.advance(dt, carS, speed);
+      for (const strike of strikes) strike.advance(dt, carS, speed);
+      let across = 0;
+      for (const gust of gusts) {
+        gust.advance(dt, carS, speed);
+        across += gust.pushAt(carS);
+        gust01 = Math.max(gust01, gust.blow);
+      }
+      if (gusts.length > 0) {
+        const heading = line.heading(carS);
+        flying = clamp(flying + (isRolling ? -dt : dt) / GUST_TAKES_S, 0, 1);
+        const share = GUST_ON_ROAD + (1 - GUST_ON_ROAD) * flying;
+        push.x = Math.cos(heading) * across * share;
+        push.z = Math.sin(heading) * across * share;
+        isRolling = false;
+      }
       for (const slide of slides) {
         slide.advance(dt, carS, speed);
         const push = slide.pushAt(carS, line.across(car, carS));
@@ -177,6 +210,9 @@ export function createConditions(spec: WeatherSpec, plan: CoursePlan, line: Cent
     reset() {
       time = 0;
       gust01 = 0;
+      push.x = push.z = 0;
+      flying = 0;
+      isRolling = true;
       isFresh = true;
       lastX = NaN;
       isThrown.fill(0);

@@ -28,7 +28,8 @@ const FRAGMENT = /* glsl */ `
 varying vec2 vUv;
 uniform vec4 uHeaps[${HEAPS.length}];
 uniform vec3 uZenith, uMiddle, uLow, uGlow, uCloudLit, uCloudShade, uLand, uLandLit;
-uniform vec2 uClouds;
+/** How much there is of clouds, cirrus and headlands. */
+uniform vec3 uShown;
 ${SKY_MAP}
 ${AIR}
 float hash(vec2 p) {
@@ -90,7 +91,7 @@ void main() {
   // Torn cloud, very high.
   vec2 high = d.xz / (up + 0.12);
   float streak = fbm(vec2(high.x * 0.9 + high.y * 0.5, high.y * 3.2 - high.x) + fbm(high * 1.7) * 1.4);
-  float veil = smoothstep(0.5, 0.86, streak) * smoothstep(0.1, 0.4, up) * uClouds.y;
+  float veil = smoothstep(0.5, 0.86, streak) * smoothstep(0.1, 0.4, up) * uShown.y;
   color = mix(color, uCloudLit * mix(vec3(0.72, 0.78, 0.95), vec3(1.0), sunSide), veil * 0.5);
 
   // Heaps.
@@ -104,7 +105,7 @@ void main() {
     float t = heap(q, wide, seed);
     float base = smoothstep(-0.2, 0.06, q.y + (fbm(q * 3.0 + seed) - 0.5) * 0.3);
     float ragged = 0.12 + 0.2 * (1.0 - smoothstep(0.0, 0.5, q.y));
-    float cover = smoothstep(0.0, ragged, t) * base * uClouds.x;
+    float cover = smoothstep(0.0, ragged, t) * base * uShown.x;
     if (cover < 0.003) continue;
     const float E = 0.075;
     vec2 slope = vec2(heap(q + vec2(E, 0.0), wide, seed) - t, heap(q + vec2(0.0, E), wide, seed) - t) / E;
@@ -137,7 +138,7 @@ void main() {
     float fold = fbm(vec2(azimuth * scale * 14.0 + elevation * 90.0, elevation * 70.0 + k * 4.0));
     vec3 land = mix(uLand, uLandLit, smoothstep(0.35, 0.65, fold) * (0.35 + 0.65 * sunSide));
     land = mix(land, airColor(d), clamp(0.8 - k * 0.17 + (1.0 - smoothstep(0.0, 0.02, elevation)) * 0.2, 0.0, 0.97));
-    color = mix(color, land, edge);
+    color = mix(color, land, edge * uShown.z);
   }
   // The rim melts into the haze everything else fades to.
   color = mix(airColor(d), color, smoothstep(-0.01, 0.045, d.y) * 0.75 + 0.25 * smoothstep(-0.02, 0.0, d.y));

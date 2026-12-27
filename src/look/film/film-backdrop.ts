@@ -119,6 +119,15 @@ void main() {
   gl_FragColor = vec4((vTint.rgb * vec3(1.0, 0.8, 0.5) * 9.0 + vec3(14.0) * k * k) * k, k * 0.4);
 }`;
 
+/** The game's own ice, deeper and with a bright rim: it has to look like a hole in the snow, not like a stain on it. */
+export const clearIce = (glaze: string): string =>
+  glaze.replace('color = mix(color, fogColor', /* glsl */ `if (vSheet.y <= 0.5) {
+      color = mix(color * vec3(0.3, 0.62, 0.82), ice * vec3(0.1, 0.46, 0.8), 0.55);
+      float lit = smoothstep(0.0, 0.1, vSheet.x) * (1.0 - smoothstep(0.24, 0.5 + range * 0.008, vSheet.x));
+      color = mix(color, vec3(1.45, 1.5, 1.55), lit * 0.9);
+    }
+    color = mix(color, fogColor`);
+
 /** Smoke with a body, lit by the sun and by the fire in it; flames as a ramp of heat. Half size, against the scene's depth. */
 export const SMOKE_FRAGMENT = /* glsl */ `
 uniform sampler2D tDepth;
@@ -159,7 +168,7 @@ void main() {
     float life = clamp(vTint.a * 1.6, 0.0, 1.0);
     float heat = clamp(body * 1.5 + (lick - 0.56) * 2.6, 0.0, 1.0) * smoothstep(0.0, 0.25, body) * life * meets;
     if (heat < 0.01) discard;
-    vec3 fire = vec3(3.2, 0.42, 0.04) * heat + vec3(5.2, 2.5, 0.3) * heat * heat + vec3(5.0, 5.0, 2.6) * heat * heat * heat * heat;
+    vec3 fire = vec3(3.2, 0.42, 0.04) * heat + vec3(4.4, 2.0, 0.16) * heat * heat + vec3(2.2, 2.6, 0.5) * heat * heat * heat * heat;
     // Tissue paper: three sheets, cut with scissors.
     if (uPuffy > 0.5) {
       float cut = heat * 1.5;
@@ -193,6 +202,6 @@ void main() {
   vec3 toFire = uBlazeView.xyz - vSpot.xyz;
   float d = dot(toFire, toFire);
   float near = 1.0 / (1.0 + d * uBlazeView.w * 2.2);
-  light += uBlazeColor * near * near * (0.5 + 0.5 * dot(n, toFire * inversesqrt(d + 1e-3))) * 0.9;
+  light += uBlazeColor * near * near * (0.5 + 0.5 * dot(n, toFire * inversesqrt(d + 1e-3))) * 0.5;
   gl_FragColor = vec4((albedo * light + uBlazeColor * near * near * near * 0.02) * cover, cover);
 }`;

@@ -256,7 +256,7 @@ export class Trailer {
   /** Parked, and then the water came. */
   private isSweptAway(): boolean {
     const water = this.track.conditions?.water;
-    if (!water || water.surfaceAt(this.position) < this.position.y) return false;
+    if (!water || water.surfaceAt(this.position) < this.position.y - this.spec!.halfExtents.y * W.SWEPT_DEPTH) return false;
     this.isParked = false;
     this.stillFor = 0;
     this.shell.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);

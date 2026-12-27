@@ -3,7 +3,8 @@ import { createAutopilot } from '../src/core/autopilot.ts';
 import { CameraRig } from '../src/core/camera-rig.ts';
 import { createRenderer } from '../src/core/renderer.ts';
 import { RunJudge } from '../src/core/run-judge.ts';
-import { createLook } from '../src/look/index.ts';
+import { STYLES, createLook } from '../src/look/index.ts';
+import type { StyleName } from '../src/look/index.ts';
 import { createPhysics } from '../src/physics/index.ts';
 import type { DriverInput, VehicleModelId } from '../src/shared/contract.ts';
 import { clampConfig, stockConfig } from '../src/shared/vehicle-catalog.ts';
@@ -16,7 +17,7 @@ import { LOOKS } from './track-looks.ts';
  *   course  id (cold_shoulder); car: model id (muscle_gt)
  *   from    metres down the course to start at, `at` metres right of the middle, already doing `kmh`
  *   auto    cruising speed in km/h: let the robot drive. Otherwise arrow keys or WASD, space for the handbrake
- *   look    0 = plain render, without the ink
+ *   look    0 = plain render, without the ink; or a style: film, inked, refined...
  *   still   1 = stopped clock; `window.__drive.show({ from, at, kmh, auto, seconds })` runs ahead and draws one picture
  * R starts over.
  */
@@ -31,6 +32,8 @@ const spec = [...COURSES, ...LOOKS].find((course) => course.id === wanted);
 if (!spec) throw new Error(`no course called ${wanted}`);
 const renderer = createRenderer(container);
 const look = params.get('look') === '0' ? null : createLook(renderer);
+const style = STYLES[params.get('look') as StyleName] as (typeof STYLES)[StyleName] | undefined;
+if (style) look?.setStyle(style);
 const track = createTrackLayout(1, spec);
 const view = createTrackView(track, renderer);
 const physics = await createPhysics(track);

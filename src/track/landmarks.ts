@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { addBridge } from './bridge-mesh.ts';
 import type { Vec3 } from '../shared/contract.ts';
 import { sceneryMaterial } from './materials.ts';
 import { addIdol, idolSpout } from './idols.ts';
@@ -38,12 +39,15 @@ export function buildLandmarks(course: Course, seaLevel: number, rockMaterial: T
 
   const group = new THREE.Group();
   const paint = sceneryMaterial({ name: 'landmark', vertexColors: true });
-  const boats = (course.spec.land.life === 'bay' ? boatField(course, seaLevel) : new SpanBuilder()).build(paint, { receive: false });
+  const boats = (course.spec.land.life === 'bay' || course.spec.land.life === 'sails' ? boatField(course, seaLevel) : new SpanBuilder()).build(paint, { receive: false });
   boats.setWindow(-Infinity, 0, Infinity);
   const stacks = (course.spec.land.stacks ? stackField(course, seaLevel, course.spec.land.stacks) : new SpanBuilder()).build(rockMaterial, { receive: false });
   stacks.setWindow(-Infinity, 0, Infinity);
-  const balloons = (course.spec.land.life === 'none' ? new SpanBuilder() : balloonField(course)).build(paint, { receive: false });
+  const balloons = (course.spec.land.life === 'none' || course.spec.land.life === 'sails' ? new SpanBuilder() : balloonField(course)).build(paint, { receive: false });
   balloons.setWindow(-Infinity, 0, Infinity);
+  const { bridge } = course.spec.land;
+  const steel = new SpanBuilder();
+  if (bridge) addBridge(steel, course, bridge);
   const drift = new THREE.Group();
   drift.add(balloons.root);
   for (const child of balloons.root.children) child.matrixAutoUpdate = true;
@@ -51,7 +55,7 @@ export function buildLandmarks(course: Course, seaLevel: number, rockMaterial: T
 
   let time = 0;
   return {
-    spans: [rock.build(rockMaterial, { shadowRange: 120 }), water.build(waterMaterial)],
+    spans: [rock.build(rockMaterial, { shadowRange: 120 }), water.build(waterMaterial), ...(bridge ? [steel.build(paint, { shadowRange: 110 })] : [])],
     group,
     update(dtSeconds) {
       time += dtSeconds;

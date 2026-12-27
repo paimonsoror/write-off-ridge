@@ -16,6 +16,8 @@ export interface Surroundings {
   surfaceOf(handle: number): SurfaceKind;
   /** Velocity of a loose object, or null for something that doesn't move. */
   velocityOf(other: RAPIER.Collider): Vec3 | null;
+  /** How much of the usual damage hitting it does. */
+  harmOf(handle: number): number;
   ignores(other: RAPIER.Collider): boolean;
 }
 
@@ -124,7 +126,7 @@ export class ShellContacts {
           hit.normal.x = n.x; hit.normal.y = n.y; hit.normal.z = n.z;
           hit.isProp = isProp;
           hit.other = other.handle;
-          hit.damageShare = 1;
+          hit.damageShare = isProp ? this.around.harmOf(other.handle) : 1;
           hit.wheelIndex = wheelIndex;
           hit.surface = isProp ? 'prop' : this.around.surfaceOf(other.handle);
         }

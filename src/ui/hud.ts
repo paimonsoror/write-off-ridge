@@ -455,9 +455,11 @@ export function createHud(callbacks: UiCallbacks): Hud {
       shownNeedle = deg;
       needle.style.transform = `rotate(${deg}deg)`;
     }
-    if (frame.gear !== shownGear) {
-      shownGear = frame.gear;
-      gear.set(frame.gear < 0 ? 'R' : frame.gear === 0 ? 'N' : String(frame.gear));
+    // Held on the brakes at the start line it is ready to reverse, but it isn't going anywhere yet.
+    const inGear = frame.gear < 0 && Math.abs(frame.speedKmh) < 1 ? 0 : frame.gear;
+    if (inGear !== shownGear) {
+      shownGear = inGear;
+      gear.set(inGear < 0 ? 'R' : inGear === 0 ? 'N' : String(inGear));
     }
     const revs = Math.round(Math.min(1, Math.max(0, frame.rpm01)) * 120);
     if (revs !== shownRpm) {

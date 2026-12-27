@@ -381,6 +381,11 @@ export class Game {
         if (this.phase !== 'summary') this.audio.thunder(meters);
       };
       this.visited.view.onSlide = (meters, kind) => this.audio.slide(meters, kind);
+      this.visited.view.onBaa = (at, who) => {
+        const seen = new THREE.Vector3().copy(at as THREE.Vector3).applyMatrix4(this.rig.camera.matrixWorldInverse);
+        const distance = seen.length();
+        this.audio.baa(who, distance, seen.x / Math.max(1, distance));
+      };
     }
     this.setCourse(this.visited);
     this.ensureView(this.config);

@@ -5,7 +5,7 @@ import { MOUTH } from '../track/idols.ts';
 import type { Course } from '../track/layout.ts';
 import { duckGeometry } from '../track/props.ts';
 import { createRng, lerp } from '../track/rng.ts';
-import { DEEP_S, DRAIN_S, FLOOD_MS, FRONT_M, MOUTH_M, PERIOD_S, RIVER_BELOW_M } from './flood-clock.ts';
+import { DEEP_S, DRAIN_S, FLOOD_MS, FRONT_M, MOUTH_M, PERIOD_S, RIVER_BELOW_M, SWELL_DEEP_M, SWELL_M } from './flood-clock.ts';
 import type { FloodClock } from './flood-clock.ts';
 import { Powder } from './powder.ts';
 import { MIRROR_GLSL, mirrorUniforms } from './wet.ts';
@@ -25,7 +25,8 @@ const VERTEX = /* glsl */ `
   attribute vec4 flow;
   attribute vec2 kind;
   uniform float burst;
-  uniform float time;
+  /** What the physics counts, so that a car rides the waves you see. */
+  uniform float waves;
   varying vec3 vAt;
   varying vec2 vRoad;
   varying float vFill;
@@ -46,7 +47,7 @@ const VERTEX = /* glsl */ `
     // kind: 0 on the road, 1 over the pit, 2 out of the mouth; then how far along that jet.
     float fill = fillAt(flow.x);
     vec3 at = position;
-    float swell = sin(flow.x * 0.42 - time * 5.1 + flow.y * 0.5) * 0.5 + sin(flow.x * 0.9 + flow.y * 1.3 - time * 7.7) * 0.3 + sin(flow.y * 1.9 + time * 3.3) * 0.2;
+    float swell = sin(flow.x * 0.42 - waves * 5.1 + flow.y * 0.5) * 0.5 + sin(flow.x * 0.9 + flow.y * 1.3 - waves * 7.7) * 0.3 + sin(flow.y * 1.9 + waves * 3.3) * 0.2;
     float level = flow.z * fill;
     vOut = kind.y;
     if (kind.x > 1.5) {
@@ -61,7 +62,7 @@ const VERTEX = /* glsl */ `
         vFill = smoothstep(0.02, 0.2, level);
         if (level < 0.02) level = -0.6;
       }
-      at.y += level + swell * (0.05 + 0.13 * fill) + smoothstep(${float(FRONT_M)}, 0.0, vLead) * fill * 0.5;
+      at.y += level + swell * (${float(SWELL_M)} + ${float(SWELL_DEEP_M)} * fill) + smoothstep(${float(FRONT_M)}, 0.0, vLead) * fill * 0.5;
     }
     vDepth = flow.z * fill;
     vEdge = flow.w;
@@ -157,6 +158,7 @@ export class Flood {
       fogColor: { value: new THREE.Color(sky.haze) },
       fogRange: { value: new THREE.Vector2(light.fogNear, light.fogFar) },
       burst: { value: -1 },
+      waves: { value: 0 },
       time: { value: 0 },
     };
     const material = new THREE.ShaderMaterial({ name: 'flood', vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms, transparent: true, side: THREE.DoubleSide });
@@ -251,6 +253,7 @@ export class Flood {
     const { uniforms } = this.surface.material;
     const burst = clock.time < 0 ? -1 : clock.burst;
     uniforms.burst!.value = burst;
+    uniforms.waves!.value = clock.time;
     uniforms.time!.value = seconds % 600;
     this.showSpray(burst);
     this.showDucks(burst, seconds);

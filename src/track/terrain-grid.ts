@@ -45,6 +45,8 @@ export const VERGE_LATERAL = RAIL_LATERAL + 0.55;
 /** Where the deck of an open stretch ends, a hand's breadth outside its rails, and how thick it is. */
 export const DECK_HALF = VERGE_LATERAL + 0.35;
 export const DECK_THICK = 1.2;
+/** Over this much road the land comes down to a cape where a bridge starts, and climbs again after it. */
+const CAPE_M = 80;
 
 /** What the cells between this row and the next are. */
 export type Strip = 'road' | 'pit' | 'drop' | 'beyond';
@@ -108,6 +110,13 @@ export class TerrainGrid {
     return this.land.open?.some(([from, to]) => s >= from && s <= to) ?? false;
   }
 
+  /** How far the land has thinned out before a bridge takes over: 1 is the full mountain, 0 the tip of the cape. */
+  capeAt(s: number): number {
+    let cape = 1;
+    for (const [from, to] of this.openStretches) cape = Math.min(cape, smoothstep(Math.max(from - s, s - to, 0) / CAPE_M));
+    return cape;
+  }
+
   /** The four corners of cell (row, column), counter-clockwise seen from outside, or null if it is empty. */
   cell(row: number, column: number): Cell | null {
     const { strip, sink } = this.rows[row];
@@ -138,6 +147,7 @@ export class TerrainGrid {
       const outside = Math.max(gap.s0 - s, s - gap.s1, 0);
       width = Math.min(width, lerp(0.9, 8, smoothstep((outside - 3) / 22)));
     }
+    for (const [from, to] of this.openStretches) width = Math.min(width, lerp(1.4, 8, smoothstep(Math.max(from - s, s - to) / 50)));
     return VERGE_LATERAL + width;
   }
 
@@ -199,13 +209,15 @@ export class TerrainGrid {
     // Cliff: stacked beds, each a steep face with a small ledge above. Big folds vary over tens
     // of metres, facets vary per row.
     const taper = 1 - 0.94 * smoothstep((s - this.plan.lengthM - 20) / 170);
-    const scale = taper * this.land.cliffHeight * (1 + 0.32 * noise1(s / 88, seed + 41) + 0.12 * noise1(s / 27, seed + 42));
+    const cape = this.capeAt(s);
+    const scale = (cape < 1 ? lerp(0.05, 1, cape) : 1) * taper * this.land.cliffHeight * (1 + 0.32 * noise1(s / 88, seed + 41) + 0.12 * noise1(s / 27, seed + 42));
     const fold = 2.4 * (1 + noise1(s / 44, seed + 43)) + 1.1 * (1 + noise1(s / 15, seed + 44));
     let out = -foot;
     let height = this.land.bank;
     for (let layer = 0; layer < CLIFF_LAYERS; layer++) {
       const bottomColumn = COL_CLIFF_BASE - layer * 2;
       if (layer > 0) {
+        if (this.land.turf) out += this.land.turf.back * (0.7 + 0.6 * hash2(i >> 2, layer + 60, seed));
         out += 0.25 + (0.4 + 1.5 * hash2(layer, 77, seed)) * (0.4 + 0.9 * hash2(i, layer + 20, seed)) + fold * LAYER_FOLD[layer];
         set(bottomColumn, -out, height + 0.15);
       }

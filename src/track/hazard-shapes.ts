@@ -1,6 +1,9 @@
 import type { ColliderShape, Vec3 } from '../shared/contract.ts';
 import type { Centerline } from './centerline.ts';
 import { BARRIER_HALF_THICKNESS, BARRIER_HEIGHT, COIN_THICK, DIFFICULTY } from './course-plan.ts';
+import { TOILET, TRAMPOLINE, trampolinePoints } from './models/blown-shapes.ts';
+import { SHEEP } from './models/sheep-shape.ts';
+import type { SheepName } from './models/sheep.ts';
 import type { BarrierPlan, BumpPlan, PropPlan, RampPlan, WashboardPlan } from './course-plan.ts';
 
 /** A point on a hazard's side profile: height above the road at a distance. */
@@ -236,6 +239,18 @@ export const POT = { halfHeight: 0.72, radius: 1.02 } as const;
 /** Side of the cauldron, [radius, height] from the middle, bottom to top. */
 export const POT_SIDE = [[0.55, -0.72], [0.9, -0.42], [1.02, -0.02], [0.92, 0.36], [0.8, 0.5], [0.96, 0.62]] as const;
 
+/** An egg around the wool and the legs, cut flat where the hooves are: wide enough for it to find its feet again. */
+function sheepHull(): Float32Array {
+  const { halfHeight: floor, halfWidth, halfLength } = SHEEP;
+  const deep = floor / 0.85;
+  const points: number[] = [];
+  const egg = ballPoints(28, 1);
+  for (let i = 0; i < egg.length; i += 3) points.push(egg[i]! * halfWidth, Math.max(-floor, egg[i + 1]! * (egg[i + 1]! < 0 ? deep : floor)), egg[i + 2]! * halfLength * 0.92);
+  const flat = Math.sqrt(1 - 0.85 ** 2);
+  for (let i = 0; i < 10; i++) points.push(Math.cos(i * 0.6283) * halfWidth * flat, -floor, Math.sin(i * 0.6283) * halfLength * 0.92 * flat);
+  return new Float32Array(points);
+}
+
 function duckHull(): Float32Array {
   const [middle, half] = DUCK.body;
   const points: number[] = [];
@@ -278,7 +293,24 @@ export const PROP_SHAPES: Readonly<Record<PropPlan['kind'], PropShape>> = {
   duck: { shape: { type: 'hull', points: duckHull() }, massKg: 7, standHeight: DUCK.halfHeight },
   coin: { shape: { type: 'cylinder', halfHeight: COIN_THICK / 2, radius: COIN_RADIUS }, massKg: 3, standHeight: COIN_THICK / 2 },
   pot: { shape: { type: 'hull', points: potHull() }, massKg: 170, standHeight: POT.halfHeight },
+  sheep: { shape: { type: 'hull', points: sheepHull() }, massKg: 15, standHeight: SHEEP.halfHeight },
+  trampoline: { shape: { type: 'hull', points: new Float32Array(trampolinePoints()) }, massKg: TRAMPOLINE.massKg, standHeight: TRAMPOLINE.radius },
+  toilet: { shape: { type: 'box', halfExtents: { x: TOILET.halfWidth, y: TOILET.halfHeight, z: TOILET.halfLength } }, massKg: TOILET.massKg, standHeight: TOILET.halfHeight },
 };
+
+/** As in `FLOCK`. */
+export const SHEEP_SIZE: Readonly<Record<SheepName, number>> = { ewe: 1, boss: 1.22, winker: 1, lamb: 0.66, shorn: 0.98 };
+
+/** The body of one prop, which for a sheep depends on who it is. */
+export function propShape({ kind, who }: PropPlan): PropShape {
+  const base = PROP_SHAPES[kind];
+  const size = who ? SHEEP_SIZE[who] : 1;
+  if (size === 1 || base.shape.type !== 'hull') return base;
+  return { shape: { type: 'hull', points: base.shape.points.map((v) => v * size) }, massKg: base.massKg * size ** 3, standHeight: base.standHeight * size };
+}
+
+/** A tractor with its lights on and nobody you would expect at the wheel: half its size. */
+export const TRACTOR = { halfWidth: 1.05, halfHeight: 0.95, halfLength: 1.75, seat: 1.32, lights: [[-0.5, 1.12, 1.76], [0.5, 1.12, 1.76]] } as const;
 
 /** A car somebody left in the road before it snowed. */
 export const SNOWED_CAR = { halfWidth: 0.92, halfHeight: 0.74, halfLength: 2.1 } as const;

@@ -1,15 +1,17 @@
 import type { TrackZone } from '../../shared/contract.ts';
 import type { GustPlan } from '../../weather/gust-clock.ts';
+import { TOLL } from '../bridge.ts';
 import type { BridgeSpec } from '../bridge.ts';
 import type { Key } from '../centerline.ts';
-import { PlanBuilder, RUN_OUT_M } from '../course-plan.ts';
-import type { CoursePlan } from '../course-plan.ts';
+import { BARRIER_HALF_THICKNESS, PlanBuilder, RUN_OUT_M } from '../course-plan.ts';
+import type { CoursePlan, ThrowPlan } from '../course-plan.ts';
 import type { CourseSpec } from '../course-spec.ts';
 import { INK, NAVY, PAPER, RED, YELLOW } from '../sign-colors.ts';
 
 const LENGTH_M = 2950;
 /** The deck leaves the headland here and reaches the island there. */
 const OPEN: readonly [number, number] = [330, 2470];
+const TOLL_AT = 380;
 /** Take-off edges of the jumps over missing deck. */
 const FIRST = 930;
 const SECOND = 1090;
@@ -28,60 +30,80 @@ const ZONES: readonly TrackZone[] = [
   { id: 'run_out', name: 'Finish', startM: LENGTH_M, endM: LENGTH_M + RUN_OUT_M },
 ];
 
-/** An S over the approach, a dead straight kilometre between the towers, and swings through the roadworks. */
+/** An S over the approach, dead straight between the towers, and swings through the roadworks. */
 const HEADING: readonly Key[] = [
   [-80, 0], [70, 0], [210, 13], [310, 13], [440, -5], [560, -12], [700, 0], [1790, 0], [1890, 11], [1985, 11], [2110, -9],
   [2200, -13], [2310, -3], [2520, -3], [2650, 11], [2800, 2], [2950, 2], [3160, 8],
 ];
 
 const GRADE: readonly Key[] = [
-  [-80, 0.045], [0, 0.05], [130, 0.09], [300, 0.075], [460, 0.095], [640, 0.085], [900, 0.08], [1240, 0.085], [1350, 0.075],
-  [1700, 0.08], [1830, 0.1], [2000, 0.075], [2150, 0.1], [2290, 0.08], [2380, 0.07], [2560, 0.075], [2700, 0.1], [2820, 0.07],
+  [-80, 0.045], [0, 0.05], [130, 0.09], [300, 0.075], [460, 0.095], [640, 0.07], [735, 0.045],
+  // Over a tower and down into the sag, twice.
+  [800, 0.125], [880, 0.12], [1110, 0.06], [1205, 0.04], [1285, 0.12], [1375, 0.115], [1560, 0.07], [1680, 0.045],
+  [1760, 0.115], [1830, 0.1], [2000, 0.075], [2150, 0.09], [2290, 0.07], [2380, 0.07], [2560, 0.075], [2700, 0.1], [2820, 0.07],
   [2930, 0.04], [3050, 0.025], [3170, 0.025],
 ];
 
+/** The deck leans where a rope has gone, and level again before anything you have to jump. */
+const BANK: readonly Key[] = [[-80, 0], [1160, 0], [1206, 0.055], [1232, 0.055], [1290, 0], [1725, 0], [1770, -0.04], [1800, 0], [3170, 0]];
+
 /**
- * Every gust, in order. In a jump of 1.3 s, 4.5 carries a car one lane and a bus nearly two.
+ * Every gust, in order. In a jump of 1.3 s, 4 carries a car one lane and a bus nearly two.
  * The first is only there to be looked at.
  */
 export const GUSTS: readonly GustPlan[] = [
-  { s: 214, leadSeconds: 3.5, holdSeconds: 3.5, push: 3 },
-  { s: 520, leadSeconds: 4, holdSeconds: 4, push: -3.5 },
-  { s: FIRST, leadSeconds: 4.2, holdSeconds: 5, push: 3.4 },
-  { s: SECOND, leadSeconds: 4.2, holdSeconds: 5, push: -4.2 },
-  { s: VAN_JUMP, leadSeconds: 4.6, holdSeconds: 5.4, push: 4.6 },
-  { s: ZIG, leadSeconds: 4, holdSeconds: 4.6, push: 4 },
-  { s: ZAG, leadSeconds: 3.4, holdSeconds: 4.8, push: -4.4 },
-  { s: 1980, leadSeconds: 4, holdSeconds: 4, push: -3 },
-  { s: 2206, leadSeconds: 4, holdSeconds: 4, push: 3.6 },
-  { s: LAST, leadSeconds: 4.8, holdSeconds: 6, push: 5 },
+  { s: 214, leadSeconds: 3.5, holdSeconds: 9, push: 3 },
+  { s: 520, leadSeconds: 4, holdSeconds: 9, push: -3.5 },
+  { s: FIRST, leadSeconds: 4.2, holdSeconds: 9, push: 3 },
+  { s: SECOND, leadSeconds: 4.2, holdSeconds: 9, push: -3.6 },
+  { s: VAN_JUMP, leadSeconds: 4.6, holdSeconds: 9, push: 3.7 },
+  { s: ZIG, leadSeconds: 4, holdSeconds: 9, push: 3.4 },
+  { s: ZAG, leadSeconds: 3.4, holdSeconds: 9, push: -3.4 },
+  { s: 1980, leadSeconds: 4, holdSeconds: 9, push: -3 },
+  { s: 2206, leadSeconds: 4, holdSeconds: 9, push: 3.6 },
+  { s: LAST, leadSeconds: 4.8, holdSeconds: 9, push: 2.7 },
 ];
+
+/** Stands at the rail until you are near, then leaves with the wind. */
+function blow(plan: PlanBuilder, kind: 'trampoline' | 'toilet', s: number, lateral: number, how: Omit<ThrowPlan, 'prop' | 's'>): void {
+  plan.throws.push({ prop: plan.props.length, s, ...how });
+  plan.prop(kind, s, lateral, Math.PI / 2);
+}
 
 function planGaleForce(seed: number): CoursePlan {
   const plan = new PlanBuilder(seed);
+  plan.gusts.push(...GUSTS);
 
   // -------------------------------------------------------------- Small Craft Warning
   for (const lateral of [-5.6, -4.8, -4]) plan.prop('cone', 206, lateral);
 
   // -------------------------------------------------------------- The Toll Plaza
   // Three lanes: CARS, CASH and REGRET.
-  for (const lateral of [-2.72, 2.72]) plan.barriers.push({ s0: 366, lateral0: lateral, s1: 392, lateral1: lateral });
-  for (const lateral of [-5.4, 0, 5.4]) plan.narrows.push({ s: 366, length: 26, lateral, halfWidth: 2.3 });
+  for (const island of TOLL.islands) {
+    for (const side of [-1, 1]) {
+      const lateral = island + side * (TOLL.islandHalf - BARRIER_HALF_THICKNESS);
+      plan.barriers.push({ s0: TOLL_AT - TOLL.halfLength, lateral0: lateral, s1: TOLL_AT + TOLL.halfLength, lateral1: lateral });
+    }
+  }
+  for (const [lateral, halfWidth] of [[-5.8, 2.15], [0, 1.96], [5.8, 2.15]] as const) plan.narrows.push({ s: TOLL_AT - TOLL.halfLength, length: TOLL.halfLength * 2, lateral, halfWidth });
   plan.bump(430, 0.09, 1.5);
   plan.bump(478, 0.11, 1.6);
   // Loose things on the lee side, waiting for the first real gust.
   for (const [s, lateral] of [[512, 4.4], [514, 5.6], [517, 4.9], [521, 6.2]] as const) plan.prop('cone', s, lateral);
+  // Somebody's garden is missing this. It comes with the gust, from the right.
+  blow(plan, 'trampoline', 552, 7.4, { leadSeconds: 2.3, along: 1.5, across: -7.5, up: 0 });
   plan.bump(534, 0.12, 1.7);
   plan.washboard(586, 9, 0.06, 3.9, 4);
-  plan.gate(640, -2.6, 6.4);
+  // Wide: a wheel lost here means limping to a ramp you can't climb, and that is no way to go.
+  plan.gate(640, -2.1, 7.8);
   plan.prop('barrel', 668, 1.2);
   plan.prop('barrel', 668.6, 2.2);
   plan.bump(724, 0.13, 1.7);
 
   // -------------------------------------------------------------- Missing Sections
   // The gentle ramp is always upwind. It just never looks like it.
-  plan.ramp(FIRST, -4.6, 3.3, 6);
-  plan.ramp(FIRST, 4.6, 3.3, 9);
+  plan.ramp(FIRST, -4.05, 3.95, 6);
+  plan.ramp(FIRST, 4.05, 3.95, 9);
   plan.gap(FIRST, 10, 3, 0.9);
 
   plan.ramp(SECOND, -5.35, 2.5, 10.5);
@@ -89,43 +111,49 @@ function planGaleForce(seed: number): CoursePlan {
   plan.ramp(SECOND, 5.35, 2.5, 6);
   plan.gap(SECOND, 14, 3, 1.2);
 
-  plan.ramp(VAN_JUMP, -5.35, 2.5, 7.5);
+  plan.ramp(VAN_JUMP, -5.35, 2.5, 7);
   plan.ramp(VAN_JUMP, 0, 2.6, 9);
   plan.ramp(VAN_JUMP, 5.35, 2.5, 12);
   plan.gap(VAN_JUMP, 16, 3, 1.6);
   // Straight ahead of the ramp to take. By the time you are down you are beside it.
   plan.park(VAN_JUMP + 49, -5.5);
-  for (const [ahead, lateral] of [[46, 5.2], [46.6, 6.3], [48, 5.7]] as const) plan.prop('crate', VAN_JUMP + ahead, lateral);
+  // What was in it. Nothing on the other side: that is where you are going to be.
+  for (const [ahead, lateral] of [[45, -7.2], [45.6, -6], [53.5, -6.6]] as const) plan.prop('crate', VAN_JUMP + ahead, lateral);
 
-  plan.ramp(ZIG, -4.6, 3.3, 7);
-  plan.ramp(ZIG, 4.6, 3.3, 10);
+  plan.ramp(ZIG, -4.05, 3.95, 7);
+  plan.ramp(ZIG, 4.05, 3.95, 10);
   plan.gap(ZIG, 11, 3, 1);
-  plan.ramp(ZAG, -4.6, 3.3, 10.5);
-  plan.ramp(ZAG, 4.6, 3.3, 7);
+  plan.ramp(ZAG, -4.05, 3.95, 10.5);
+  plan.ramp(ZAG, 4.05, 3.95, 7);
   plan.gap(ZAG, 13, 3, 1.2);
+
+  // Make up your mind.
+  for (const lip of [FIRST, ZIG, ZAG, LAST]) for (const back of [15, 19, 23]) plan.prop('cone', lip - back, 0);
 
   // -------------------------------------------------------------- Men at Work
   // Where the two halves meet. The surveyors were not speaking.
   plan.drop(1808, 1.9);
-  for (const lateral of [-7, 0.8, 4.4]) plan.pillar(1868, lateral, false);
-  for (const lateral of [-4.2, -0.6, 7.2]) plan.pillar(1910, lateral, false);
+  for (const lateral of [-7, -3.3, 4.9]) plan.pillar(1868, lateral, false);
+  for (const lateral of [-5.4, -1.4, 7.2]) plan.pillar(1910, lateral, false);
   plan.gate(1958, 2.8, 6);
   for (const [s, lateral] of [[1970, -4], [1973, -5.4], [1977, -4.6]] as const) plan.prop('cone', s, lateral);
   plan.bump(1996, 0.13, 1.7);
   plan.gate(2044, -2.8, 6);
   for (const lateral of [-7.2, -3.4, 4.2, 7.4]) plan.pillar(2090, lateral, false);
   plan.corridor(2122, 2142, 2172, -1.4, 6);
+  // Occupied.
+  blow(plan, 'toilet', 2232, -7.6, { leadSeconds: 1.7, along: 3, across: 13.5, up: 6.4 });
   plan.drop(2212, 1.5);
 
   // -------------------------------------------------------------- The Budget Ran Out
   plan.bump(2300, 0.1, 1.6);
-  plan.ramp(LAST, -4.9, 2.9, 8, 3);
-  plan.ramp(LAST, 4.7, 3.1, 11, 3);
-  plan.gap(LAST, 18, 3, 2, { landingGrade: 0.14, holdM: 46, easeM: 75 });
+  plan.ramp(LAST, -4.05, 3.95, 7, 3);
+  plan.ramp(LAST, 4.05, 3.95, 11, 3);
+  plan.gap(LAST, 18, 3, 2, { landingGrade: 0.09, holdM: 34, easeM: 60 });
 
   // The island, where nothing blows. It has other ideas.
-  plan.gate(2572, 2.8, 5.8);
-  for (const lateral of [-7.2, -3.2, 3.6, 7.2]) plan.pillar(2640, lateral, true);
+  plan.gate(2604, 2.4, 6.8);
+  for (const lateral of [-7.2, -3.2, 3.6, 7.2]) plan.pillar(2656, lateral, true);
   plan.drop(2700, 1.8);
   plan.gate(2776, -2.6, 5.6);
   plan.washboard(2816, 11, 0.07, 0, 8);
@@ -139,9 +167,10 @@ function planGaleForce(seed: number): CoursePlan {
     zones: ZONES,
     heading: HEADING,
     grade: GRADE,
-    // On the lee side of every jump worth the name, so that being wrong goes somewhere.
-    railBreaks: [[560, 576], [FIRST + 26, FIRST + 44], [VAN_JUMP + 24, VAN_JUMP + 46], [ZIG + 22, ZIG + 40], [2226, 2244], [LAST + 28, LAST + 56]],
-    railBreaksLeft: [[SECOND + 24, SECOND + 46], [ZAG + 24, ZAG + 44], [2010, 2026]],
+    bank: BANK,
+    // On the lee side, where you come down if you were wrong. None after the big jump: a bus on the right ramp is still sliding there.
+    railBreaks: [[560, 572], [FIRST + 22, FIRST + 36], [2230, 2242], [LAST + 36, LAST + 50]],
+    railBreaksLeft: [[SECOND + 24, SECOND + 36], [2010, 2022]],
   });
 }
 
@@ -149,16 +178,20 @@ function planGaleForce(seed: number): CoursePlan {
 export const BRIDGE: BridgeSpec = {
   towers: [775, 1250, 1725],
   anchors: [610, 1895],
-  tollAt: 379,
+  tollAt: TOLL_AT,
+  snapped: [[1216, 1]],
   paint: {
-    tower: 0xf0592e,
-    towerShade: 0xc23f22,
-    cable: 0xf7c9a4,
-    girder: 0x8a4a4a,
-    truss: 0xd84e2a,
+    jersey: 0xf6efdd,
+    stripe: 0x274a78,
+    skin: 0xeeb088,
+    oilskin: 0xffc21f,
+    beard: 0xf7f2e8,
+    cable: 0xf6e7c8,
+    girder: 0x2f4a68,
+    truss: 0xffb81c,
     concrete: 0xd9cfc4,
     pier: 0xb9b2b4,
-    rust: 0x9a4a2c,
+    rust: 0xb0532c,
     lamp: 0xfff0c0,
   },
 };
@@ -169,7 +202,7 @@ export const GALE_FORCE: CourseSpec = {
   name: 'Gale Force Bridge',
   place: 'Open sea crossing',
   forecast: 'Force nine, gusting to funny',
-  sign: 'sun',
+  sign: 'wind',
   lengthM: LENGTH_M,
   season: 'summer',
   brief: 'Take the ramp the wind is coming from. Trust it. It has done this before.',
@@ -181,10 +214,11 @@ export const GALE_FORCE: CourseSpec = {
     peaks: 30,
     bank: 0.12,
     open: [OPEN],
+    bridge: BRIDGE,
     arches: [],
     archHalfDepth: 4.5,
     falls: [150],
-    life: 'bay',
+    life: 'sails',
   },
   paint: {
     cover: [0x7fae4e, 0xa9c457, 0x5f9950],
@@ -212,6 +246,7 @@ export const GALE_FORCE: CourseSpec = {
   },
   plants: {
     tree: 'pine',
+    crown: [0x3f7a4c, 0x86ad54],
     woods: 'round',
     woodColors: [0x5f9450, 0x7fae4e, 0x4f8650, 0x9cbd5a],
     bushes: [0x5f9450, 0x84ae4c, 0x4a7f4c, 0xc9b85a],
@@ -220,15 +255,15 @@ export const GALE_FORCE: CourseSpec = {
     tufts: [0x8f9a4a, 0xf0e29a],
   },
   sky: {
-    zenith: 0x33507f,
-    middle: 0x7ea3b8,
-    haze: 0xffe3ae,
+    zenith: 0x1e2c42,
+    middle: 0x46637a,
+    haze: 0xe9d6ac,
     ground: 0x9a8f8a,
     // Low, from the left and behind: long shadows of cables across the road.
     sun: [-0.62, 0.42, 0.56],
-    sea: { deep: 0x14607a, shallow: 0x5cc4b8 },
+    sea: { deep: 0x14607a, shallow: 0x5cc4b8, caps: 0.7 },
     headlands: { lit: 0xd8b99a, shade: 0x6f7f9c, rise: 0.8 },
-    clouds: { lit: 0xffe9c8, shade: 0x66758f },
+    clouds: { lit: 0xb9b4b2, shade: 0x353f54, low: 1, speed: 14 },
   },
   light: { sun: 0xffdfa8, sunPower: 4, above: 0xbcd2ea, below: 0xb8a48e, fillPower: 1.6, fogNear: 220, fogFar: 2600 },
   signs: {

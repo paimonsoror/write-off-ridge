@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { MONSOON_GORGE } from '../track/courses/monsoon-gorge.ts';
 import { createTrackLayout } from '../track/layout.ts';
-import { DEEP_S, DRAIN_S, FLOOD_MS, FLOOD_WARN_S, FRONT_M, FloodClock, PERIOD_S, RIVER_BELOW_M } from './flood-clock.ts';
+import { DEEP_S, DRAIN_S, FLOOD_MS, FLOOD_WARN_S, FRONT_M, FloodClock, PERIOD_S, RIVER_BELOW_M, SWELL_DEEP_M, SWELL_M } from './flood-clock.ts';
 import { Timeline } from './timeline.ts';
 
 const STEP = 1 / 120;
@@ -58,7 +58,7 @@ describe('the flash flood', () => {
       // Its very toe is too shallow to count as water.
       if (b > 0) steepest = Math.max(steepest, (a - b) / 0.5);
     }
-    assert.ok(steepest > 0 && steepest < (flood.depth * 1.35) / FRONT_M, `${steepest}`);
+    assert.ok(steepest > 0 && steepest < flood.depth / FRONT_M + (SWELL_M + SWELL_DEEP_M) * 0.6, `${steepest}`);
     assert.equal(depthAt(front + 3), -Infinity);
     assert.equal(depthAt(front - 25, 13), -Infinity);
     const at = line.point(front - 25, 0);
@@ -69,17 +69,28 @@ describe('the flash flood', () => {
     assert.ok(along > 20 && Math.abs(Math.hypot(out.x, out.y, out.z) - along) < 0.5, `${along}`);
   });
 
+  it('runs back toward the middle of the road from both sides', () => {
+    run(25, 3);
+    const s = flood.s + 40;
+    const { right } = line.frame(s);
+    const out = { x: 0, y: 0, z: 0 };
+    for (const lateral of [-7, 7]) {
+      water.currentAt(line.point(s, lateral), out);
+      assert.ok((out.x * right.x + out.z * right.z) * Math.sign(lateral) < -1.5, `${lateral}`);
+    }
+  });
+
   it('leaves a river in the pit before and after, running toward the valley', () => {
     const middle = (pit.s0 + pit.s1) / 2;
     conditions.reset!();
     const out = { x: 0, y: 0, z: 0 };
-    assert.ok(Math.abs(depthAt(middle) + RIVER_BELOW_M) < 1e-6);
+    assert.ok(Math.abs(depthAt(middle) + RIVER_BELOW_M) <= SWELL_M);
     assert.equal(depthAt(pit.s0 - 3), -Infinity);
     water.currentAt(line.point(middle, 0), out);
     const { right } = line.frame(middle);
     assert.ok(out.x * right.x + out.z * right.z > 2);
     run(25, (middle - flood.s) / FLOOD_MS + DEEP_S + DRAIN_S + 0.2);
-    assert.ok(Math.abs(depthAt(middle) + RIVER_BELOW_M) < 1e-6);
+    assert.ok(Math.abs(depthAt(middle) + RIVER_BELOW_M) <= SWELL_M);
   });
 
   it('comes again, so that nobody has to stay in the pit', () => {

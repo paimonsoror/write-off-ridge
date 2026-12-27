@@ -109,7 +109,12 @@ export function buildSignage(course: Course, anisotropy: number): Signage {
     const b = basisFrom(board.position, uprightOf(board.rotation));
     const { halfWidth, halfHeight, centerHeight, postOffset, postHalf } = BILLBOARD;
     out.board(b, `billboard-${board.art}`, 0, centerHeight, 0.1, halfWidth, halfHeight);
-    for (const side of [-1, 1]) {
+    if (course.terrain.isOpen(board.s)) {
+      // Nothing to stand on out here, so it hangs off the edge of the deck.
+      const root = -5.2 + 0.85;
+      out.block(b, root, (centerHeight + halfHeight) / 2 - 0.4, -0.3, postHalf * 1.4, (centerHeight + halfHeight) / 2 + 0.4, postHalf * 1.4, STEEL_DARK);
+      for (const [y0, x, y1] of [[-0.6, postOffset, centerHeight], [centerHeight, halfWidth, centerHeight], [centerHeight + halfHeight, postOffset, centerHeight + 0.3]] as const) out.strut(b, [root, y0, -0.3], [x, y1, -0.2], 0.09, STEEL_DARK);
+    } else for (const side of [-1, 1]) {
       out.block(b, side * postOffset, (centerHeight + halfHeight - 4) / 2, -0.12, postHalf, (centerHeight + halfHeight + 4) / 2, postHalf, TIMBER);
       out.strut(b, [side * postOffset, centerHeight, -0.2], [side * postOffset, -0.6, -2], 0.09, TIMBER);
     }

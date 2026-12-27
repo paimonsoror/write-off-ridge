@@ -107,7 +107,7 @@ function planColdShoulder(seed: number): CoursePlan {
 
   plan.ramp(1786, -4.4, 3.4, 11.5);
   plan.ramp(1786, 4.4, 3.4, 8);
-  plan.gap(1786, 18, 4.2, 2);
+  plan.gap(1786, 16, 4.2, 1.6, { landingGrade: 0.11, holdM: 34, easeM: 80 });
   plan.ice(1880, 0, 16, 3.4);
   plan.prop('snowman', 1918, -5.4);
   plan.prop('snowman', 1919, -4.2);

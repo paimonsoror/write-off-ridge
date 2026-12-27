@@ -12,6 +12,7 @@ import type { CourseSpec } from './course-spec.ts';
 import { Sky, sunDirection } from './sky.ts';
 import type { InstanceField, SpanMesh } from './span-mesh.ts';
 import { buildTerrainMeshes } from './terrain-mesh.ts';
+import { Woolly } from './woolly.ts';
 
 /** Metres of course kept drawable behind and ahead of the car. */
 const WINDOW_BACK_M = 90;
@@ -37,6 +38,7 @@ export function createTrackView(layout: TrackLayout, renderer: THREE.WebGLRender
   const landmarks = buildLandmarks(course, sea, terrain.rock);
   const foliage = new Foliage(course, terrain.trees);
   const props = new Props(layout.props, course.plan.props);
+  const woolly = course.plan.props.some((p) => p.kind === 'sheep') ? new Woolly(layout.props, course) : null;
   const weather = buildWeather(course, conditions, anisotropy);
   const sun = new Sun(spec);
 
@@ -44,22 +46,32 @@ export function createTrackView(layout: TrackLayout, renderer: THREE.WebGLRender
   const fields: InstanceField[] = hazards.fields;
   root.add(sky.root, terrain.flank.root, landmarks.group, foliage.root, props.root, sun.root);
   if (weather) root.add(weather.root);
+  if (woolly) root.add(woolly.root);
   for (const span of spans) root.add(span.root);
   for (const field of fields) root.add(field.mesh);
 
+  // Past where the fog closes there is nothing to draw.
+  const sight = Math.min(WINDOW_AHEAD_M, spec.light.fogFar * 1.2 + 40);
   let windowAt = NaN;
   const setWindow = (distance: number): void => {
     windowAt = distance;
     const from = distance - WINDOW_BACK_M;
-    const to = distance + WINDOW_AHEAD_M;
+    const to = distance + sight;
     for (const span of spans) span.setWindow(from, distance, to);
     for (const field of fields) field.setWindow(from, to);
     foliage.setWindow(from, distance, to);
   };
 
-  const lightning = weather?.lightning ?? null;
-  if (lightning) lightning.onStrike = (distance) => view.onLightning?.(distance);
-  if (weather) weather.onSlide = (distance, kind) => view.onSlide?.(distance, kind);
+  if (weather) {
+    weather.onThunder = (distance) => view.onLightning?.(distance);
+    weather.onSlide = (distance, kind) => view.onSlide?.(distance, kind);
+  }
+  const light = (): void => {
+    const flash = weather?.flash ?? null;
+    if (flash !== null) sun.flash(flash);
+  };
+
+  if (woolly) woolly.flock.onBaa = (at, who) => view.onBaa?.(at, who);
 
   const start = layout.spawn.position;
   setWindow(0);
@@ -78,20 +90,25 @@ export function createTrackView(layout: TrackLayout, renderer: THREE.WebGLRender
       foliage.update(dtSeconds);
       landmarks.update(dtSeconds);
       weather?.update(dtSeconds, distanceMeters, vehicle);
-      if (lightning) sun.flash(lightning.flash);
+      woolly?.update(weather?.elapsed ?? 0, focus);
+      light();
     },
-    syncProps: (moved) => props.sync(moved),
+    syncProps(moved) {
+      props.sync(moved);
+      woolly?.sync(moved);
+    },
     resetProps() {
       props.reset();
+      woolly?.reset();
       weather?.reset();
-      if (lightning) sun.flash(0);
+      light();
     },
     ...(weather?.moments && {
       moments: {
         history: weather.moments.history,
         seek(seconds: number, history: readonly number[]) {
           weather.moments?.seek(seconds, history);
-          if (lightning) sun.flash(lightning.flash);
+          light();
         },
       },
     }),
@@ -103,6 +120,7 @@ export function createTrackView(layout: TrackLayout, renderer: THREE.WebGLRender
       landmarks.dispose();
       foliage.dispose();
       props.dispose();
+      woolly?.dispose();
       weather?.dispose();
       sun.dispose();
       for (const span of spans) span.dispose();

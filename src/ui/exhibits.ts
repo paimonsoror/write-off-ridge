@@ -5,17 +5,24 @@ import { group } from './format.ts';
 import { picture, portrait } from './pictures.ts';
 import { incidentText } from './stunts.ts';
 
-/** For hits, dearest last to be laughed at. */
-const BILLS: readonly string[] = ['The expensive bit', 'Also expensive', 'This did not help'];
+/** Totaled-% points from which a hit counts as expensive. */
+const DEAR = 5;
+
+/** Only the dearest hit of the whole run is *the* expensive bit. */
+function bill({ rank, points = 0 }: Evidence): string {
+  if (rank === 0) return 'The expensive bit';
+  return points >= DEAR ? 'Also expensive' : 'This did not help';
+}
 
 /** What it shows, and what that was worth. */
-function describe({ kind, stunt, points = 0, amount = 0 }: Evidence, { stunts, stage }: RunSummary, bill: number): readonly [caption: string, worth: string] {
+function describe(photo: Evidence, { stunts, stage }: RunSummary): readonly [caption: string, worth: string] {
+  const { kind, stunt, points = 0, amount = 0 } = photo;
   const report = stage?.report;
   switch (kind) {
     case 'stunt':
       return [incidentText(stunts[stunt!]!), `${group(Math.round(stunts[stunt!]!.points))} pts`];
     case 'hit':
-      return [BILLS[bill] ?? 'And again', `${points.toFixed(1)}%`];
+      return [bill(photo), `${points.toFixed(1)}%`];
     case 'flight':
       return ['As planned', `${Math.round(report?.lipKmh ?? 0)} km/h`];
     case 'landing':
@@ -37,10 +44,5 @@ function exhibit(shot: Node, caption: string, worth: string, tag: string): HTMLE
 export function exhibits(summary: RunSummary, count: number): HTMLElement[] {
   const photos = (summary.evidence ?? []).slice(0, count);
   if (photos.length === 0) return [exhibit(picture(portrait(summary.config.modelId)), 'Nobody took a photograph', 'File copy', 'Exhibit A')];
-  let bills = 0;
-  return photos.map((photo, i) => {
-    const [caption, worth] = describe(photo, summary, bills);
-    if (photo.kind === 'hit') bills++;
-    return exhibit(photo.picture, caption, worth, `Exhibit ${'ABC'[i]}`);
-  });
+  return photos.map((photo, i) => exhibit(photo.picture, ...describe(photo, summary), `Exhibit ${'ABC'[i]}`));
 }

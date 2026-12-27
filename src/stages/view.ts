@@ -160,7 +160,7 @@ class Props {
           else if (aPart > 1.5 && aPart < 2.5) vMapUv = PLATE + (vMapUv - PLATE) * aTint.w + aShift.zw;`)
         .replace('#include <color_vertex>', '#include <color_vertex>\nif (aPart > 2.5) vColor.rgb *= aTint.rgb;');
     });
-    for (const kind of new Set(specs.map((spec) => spec.kind))) {
+    for (const kind of new Set(plan.props.map((prop) => prop.kind))) {
       const draw = MODELS[kind];
       if (!draw) continue;
       const builder = new ModelBuilder();

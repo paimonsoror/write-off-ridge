@@ -19,6 +19,9 @@ uniform vec3 uBlazeColor;
 uniform float uPixels;
 /** Depth units per texel of the shadow map, for each metre the ground runs away from the light. */
 uniform float uShadowStep;
+/** The space of whatever is being driven, the middle of its box there, and half the box's size. */
+uniform mat4 uCar;
+uniform vec3 uCarMid, uCarHalf;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 ${SKY_MAP}
 ${AIR}
@@ -87,6 +90,18 @@ vec3 filmFire(vec3 w) {
   return uBlazeColor * near * near * (0.35 + 0.65 * max(0.0, dot(w, to) * inversesqrt(d + 1e-4)));
 }
 
+/** How much of the sky the vehicle hides from the ground right under it, 0 to 1. The camera can't see down there, so the box has to tell. */
+float underCar(out float aside) {
+  aside = 99.0;
+  if (vViewPosition.z > 70.0) return 0.0;
+  vec3 q = abs((uCar * vec4(vFilmAt, 1.0)).xyz - uCarMid) - uCarHalf;
+  aside = length(max(q.xz, 0.0));
+  float out0 = max(q.x, max(q.y, q.z));
+  if (out0 > 0.9) return 0.0;
+  float side = length(max(q.xz, 0.0)) + min(max(q.x, q.z), 0.0);
+  return (1.0 - smoothstep(-0.42, 0.26, side)) * (1.0 - smoothstep(0.04, 0.9, q.y)) * smoothstep(-0.4, -0.15, out0);
+}
+
 /** 1 where something was painted snow, in light or in shade: pale, and never warmer than white. */
 float snowy(vec3 c) {
   return smoothstep(0.3, 0.46, min(c.r, min(c.g, c.b))) * (1.0 - smoothstep(0.02, 0.1, c.r - c.b));
@@ -128,7 +143,14 @@ export const LAMBERT_LIGHT = /* glsl */ `
   vec3 w = toWorld(normal);
   vec3 toSun = directionalLights[0].direction;
   float slant = dot(normal, toSun);
-  vec3 sun = directionalLights[0].color * filmShadow(slant);
+  float aside;
+  float under = underCar(aside);
+  float reached = filmShadow(slant);
+  #ifdef FILM_ROAD
+    // The car's own shadow tells how high it flies. All others only get in the way of seeing what lies on the road.
+    reached = mix(reached, mix(0.55, 1.0, reached), smoothstep(1.0, 3.2, aside));
+  #endif
+  vec3 sun = directionalLights[0].color * reached * (1.0 - 0.6 * under);
   vec3 albedo = diffuseColor.rgb;
   #ifdef FILM_LEAF
     // Leaves are lit from both sides, and glow when the sun is behind them.
@@ -140,14 +162,14 @@ export const LAMBERT_LIGHT = /* glsl */ `
   #ifdef FILM_BUSH
     reflectedLight.directDiffuse += sun * RECIPROCAL_PI * albedo * vec3(0.9, 1.0, 0.4) * 0.22 * smoothstep(-0.6, 0.4, slant);
   #endif
-  reflectedLight.indirectDiffuse += (filmFill(w) + filmFire(w)) * RECIPROCAL_PI * albedo * filmShade;
+  reflectedLight.indirectDiffuse += (filmFill(w) * (1.0 - 0.9 * under) + filmFire(w) * 0.5) * RECIPROCAL_PI * albedo * filmShade;
   if (filmGloss.x > 0.0) {
     float facing = 1.0 - max(0.0, dot(normal, view));
     float f = facing * facing;
     f = 0.03 + 0.55 * f * f * facing;
     vec3 half0 = normalize(toSun + view);
     reflectedLight.directSpecular += sun * max(slant, 0.0) * filmLobe(max(0.0, dot(normal, half0)), filmGloss.y) * filmGloss.x;
-    reflectedLight.indirectSpecular += filmMirror(toWorld(reflect(-view, normal)), filmGloss.y) * f * filmGloss.x;
+    reflectedLight.indirectSpecular += filmMirror(toWorld(reflect(-view, normal)), filmGloss.y) * f * filmGloss.x * (1.0 - under);
   }
 }
 `;
@@ -176,7 +198,8 @@ vec3 irradiance = vec3(0.0);
   float nh = max(0.0, dot(normal, half0));
   vec3 fill = filmFill(w) * 1.3;
   irradiance = fill;
-  vec3 fire = filmFire(w);
+  // A car in flames keeps its own colour, or it would melt into the firelit rock behind it.
+  vec3 fire = filmFire(w) * 0.5;
   vec3 bounce = toWorld(reflect(-view, normal));
   vec3 base = mix(material.specularColor, material.diffuseColor, material.metalness);
   #ifdef FILM_CLOTH
@@ -199,6 +222,8 @@ vec3 irradiance = vec3(0.0);
     float rim = facing * facing * facing * (0.35 + 0.65 * smoothstep(-0.4, 0.5, dot(w, normalize(vec3(uSunDir.x, 0.75, uSunDir.z)))));
     // Under a weak sun the sky draws it instead: in fog or at night the car needs its outline most.
     reflectedLight.directSpecular += max(directionalLights[0].color, uFillAbove) * rim * (0.05 + 0.16 * material.diffuseColor) * filmShade;
+    // Against a fire it stands out by a cold edge.
+    reflectedLight.directSpecular += uFillAbove * facing * facing * facing * min(0.2, fire.r * 0.03);
   #endif
   #ifdef USE_CLEARCOAT
     vec3 coat = geometryClearcoatNormal;

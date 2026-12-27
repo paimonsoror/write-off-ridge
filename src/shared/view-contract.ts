@@ -66,6 +66,8 @@ export interface TrackView {
   onLightning?: (distanceMeters: number) => void;
   /** Set by the game. Called once in a run as something big breaks loose, with how far off it is: time for a rumble. */
   onSlide?: (distanceMeters: number, kind: 'snow' | 'water') => void;
+  /** Set by the game. Somebody woolly was hit half a second ago and has an opinion. At most one every three seconds, and none in replays. */
+  onBaa?: (at: Vec3, who: 'ewe' | 'boss' | 'winker' | 'lamb' | 'shorn') => void;
   /** Weather that moves, for replays and photographs. Absent on courses without any. */
   readonly moments?: {
     /** When each thing broke loose, in seconds of `update` since the last `resetProps`; Infinity if it never did. */

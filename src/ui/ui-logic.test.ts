@@ -4,7 +4,13 @@ import type { DamageZone, ModLoadout, RunSummary, StuntEvent, TunableKey, Vehicl
 import { findMod, MODS, sanitizeMods, SLOT_LABELS } from '../mods/index.ts';
 import { CONFIG_LIMITS, MOD_SLOTS } from '../shared/contract.ts';
 import { isRide, limitsOf, LINEUP, stockConfig, VEHICLE_ORDER } from '../shared/vehicle-catalog.ts';
-import { courseById } from '../track/courses/index.ts';
+import { COAST } from '../track/courses/coast.ts';
+import { COLD_SHOULDER } from '../track/courses/cold-shoulder.ts';
+import { GALE_FORCE } from '../track/courses/gale-force.ts';
+import { COURSES } from '../track/courses/index.ts';
+import { MONSOON_GORGE } from '../track/courses/monsoon-gorge.ts';
+import { PEA_SOUP_PASS } from '../track/courses/pea-soup-pass.ts';
+import { RAINBOWS_END } from '../track/courses/rainbows-end.ts';
 import { BUILDS, matchBuild, withPart } from './builds.ts';
 import { shownTenths, splitBreakdown } from './breakdown.ts';
 import { group, lapTime, metres } from './format.ts';
@@ -193,7 +199,10 @@ test('where no slider helps, the tip is about that stretch of road', () => {
   assert.match(tip('cold_shoulder', 'Avalanche Country', stockConfig('86_coupe')), /tire grip/);
   assert.match(tip('coast', 'Bumps'), /brake earlier/);
   for (const [id, stretches] of Object.entries(LOCAL_ADVICE)) {
-    const zones = courseById(id).plan(1).zones.map((zone) => zone.name);
+    // The advice is there before the course is on the menu.
+    const course = [...COURSES, COAST, COLD_SHOULDER, RAINBOWS_END, MONSOON_GORGE, PEA_SOUP_PASS, GALE_FORCE].find((spec) => spec.id === id);
+    assert.ok(course, `no course called ${id}`);
+    const zones = course.plan(1).zones.map((zone) => zone.name);
     for (const [name, advice] of Object.entries(stretches)) {
       assert.ok(zones.includes(name), `${id} has no ${name}`);
       assert.doesNotMatch(advice, /%/);

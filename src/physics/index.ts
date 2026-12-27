@@ -114,13 +114,16 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
     this.propById = new Map(props.map((prop) => [prop.spec.id, prop]));
     this.sim = new Vehicle((collider) => surfaces.get(collider.handle) ?? 'asphalt', track.conditions);
     const surfaceOf = (handle: number): SurfaceKind => surfaces.get(handle) ?? 'asphalt';
+    const harmOf = (handle: number): number => propByCollider.get(handle)?.nature.harm ?? 1;
     this.contacts = new ShellContacts({
       surfaceOf,
+      harmOf,
       velocityOf: (other) => propByCollider.get(other.handle)?.velocity ?? this.trailer.velocityOf(other),
       ignores: (other) => this.ride.doll.owns(other),
     });
     this.trailer = new Trailer(track, {
       surfaceOf,
+      harmOf,
       velocityOf: (other) => propByCollider.get(other.handle)?.velocity ?? this.ownVelocity(other),
       ignores: () => false,
     });

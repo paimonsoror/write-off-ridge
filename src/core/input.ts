@@ -53,8 +53,9 @@ export class KeyboardInput {
             break;
           case 'Enter':
           case 'NumpadEnter':
-            // A focused button already turns Enter into a click.
-            if (e.target instanceof HTMLButtonElement) return;
+            // A focused button already turns Enter into a click. On a choice that is made that does nothing, so go on.
+            if (e.target instanceof HTMLButtonElement && e.target.getAttribute('aria-checked') !== 'true') return;
+            e.preventDefault();
             actions.onConfirm();
             break;
         }

@@ -4,9 +4,11 @@ import { COIN_THICK } from './course-plan.ts';
 import type { PropPlan } from './course-plan.ts';
 import { BARREL_HALF_HEIGHT, BARREL_RADIUS, COIN_RADIUS, CONE_HALF_BASE, CONE_HALF_HEIGHT, CRATE_HALF, DUCK, POLE, POT_SIDE, SNOWBALL_RADIUS, SNOWMAN, SNOWMAN_HALF_HEIGHT } from './hazard-shapes.ts';
 import { sceneryMaterial } from './materials.ts';
+import { toiletGeometry, trampolineGeometry } from './models/blown.ts';
 import { hash2 } from './rng.ts';
 
-type Kind = PropPlan['kind'];
+/** Sheep are drawn elsewhere. */
+type Kind = Exclude<PropPlan['kind'], 'sheep'>;
 const MODELS: Readonly<Record<Kind, () => THREE.BufferGeometry>> = {
   barrel: barrelGeometry,
   cone: coneGeometry,
@@ -17,6 +19,8 @@ const MODELS: Readonly<Record<Kind, () => THREE.BufferGeometry>> = {
   duck: duckGeometry,
   coin: coinGeometry,
   pot: potGeometry,
+  trampoline: trampolineGeometry,
+  toilet: toiletGeometry,
 };
 /** Drawn even when a course has none, so that every course costs the same to switch to. */
 const ALWAYS: readonly Kind[] = ['barrel', 'cone', 'crate'];

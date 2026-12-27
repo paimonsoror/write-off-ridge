@@ -165,7 +165,7 @@ export class DamageModel {
       let points = 0;
       let severityDv = hit.dv;
       if (hit.isProp) {
-        points = T.PROP_SCALE * above(hit.dv, T.PROP_DEADZONE) * this.pointScale;
+        points = T.PROP_SCALE * above(hit.dv, T.PROP_DEADZONE) * this.pointScale * hit.damageShare;
         severityDv = hit.dv * 3;
       } else if (this.isUnderbody(hit)) {
         points = underDv > 0 ? (underGain * hit.dv) / underDv : 0;
