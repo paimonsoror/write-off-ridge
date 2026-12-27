@@ -138,7 +138,7 @@ export class Trailer {
 
   /** Its share of the coming fixed step's forces. */
   drive(dt: number): void {
-    if (!this.spec || this.isParked) return;
+    if (!this.spec || (this.isParked && !this.isSweptAway())) return;
     const { sim, tractor, input } = this;
     this.savePrevious();
     // The pedal stops both. The handbrake only locks the tractor, which is how to fold them up.
@@ -251,6 +251,16 @@ export class Trailer {
     const [a, b, c, d] = this.sim.wheels;
     if (a.isDetached !== c.isDetached) a.isDetached = c.isDetached = true;
     if (b.isDetached !== d.isDetached) b.isDetached = d.isDetached = true;
+  }
+
+  /** Parked, and then the water came. */
+  private isSweptAway(): boolean {
+    const water = this.track.conditions?.water;
+    if (!water || water.surfaceAt(this.position) < this.position.y) return false;
+    this.isParked = false;
+    this.stillFor = 0;
+    this.shell.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+    return true;
   }
 
   private park(dt: number): void {

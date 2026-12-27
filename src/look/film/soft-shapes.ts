@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 /** A mesh's own corners, and rounded ones for looks without facets. */
 interface Shape {
-  attributes: Record<string, THREE.BufferAttribute | THREE.InterleavedBufferAttribute>;
+  attributes: readonly (readonly [name: string, attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute])[];
   index: THREE.BufferAttribute | null;
 }
 interface Shapes {
@@ -107,7 +107,7 @@ function inflate(geometry: THREE.BufferGeometry, normals: THREE.BufferAttribute,
     faces = finer;
   }
   const flat = (list: readonly THREE.Vector3[]): THREE.BufferAttribute => new THREE.BufferAttribute(Float32Array.from(list.flatMap((v) => v.toArray())), 3);
-  return { attributes: { position: flat(points), normal: flat(ups), color: flat(shades) }, index: new THREE.BufferAttribute(Uint16Array.from(faces), 1) };
+  return { attributes: [['position', flat(points)], ['normal', flat(ups)], ['color', flat(shades)]], index: new THREE.BufferAttribute(Uint16Array.from(faces), 1) };
 }
 
 export interface Softness {
@@ -117,25 +117,36 @@ export interface Softness {
   rounds?: number;
 }
 
+/** Snow has rounded everything off already, and a forest of firs is a lot of triangles. */
+function isSnowed(geometry: THREE.BufferGeometry): boolean {
+  const color = geometry.getAttribute('color');
+  let white = 0;
+  for (let i = 0; i < color.count; i += 3) if (Math.min(color.getX(i), color.getY(i), color.getZ(i)) > 0.4) white++;
+  return white * 3 > color.count * 0.12;
+}
+
 /** Give a mesh rounded shading, or its own facets back. */
-export function shapeUp(geometry: THREE.BufferGeometry, isSoft: boolean, { color = false, rounds }: Softness = {}): void {
+export function shapeUp(geometry: THREE.BufferGeometry, isSoft: boolean, softness?: Softness): void {
   let known = shapes.get(geometry);
   if (!known) {
     if (!isSoft) return;
+    const { color = false, rounds } = softness ?? {};
     const softened = soften(geometry, color);
     const canInflate = rounds !== undefined && !geometry.index && geometry.getAttribute('position').count < 4000;
-    const soft = canInflate ? inflate(geometry, softened['normal']!, rounds) : { attributes: softened, index: geometry.index };
-    known = { soft, hard: { attributes: Object.fromEntries(Object.keys(soft.attributes).map((name) => [name, geometry.getAttribute(name)])), index: geometry.index } };
+    const soft = canInflate ? inflate(geometry, softened['normal']!, isSnowed(geometry) ? 0 : rounds) : { attributes: Object.entries(softened), index: geometry.index };
+    known = { soft, hard: { attributes: soft.attributes.map(([name]) => [name, geometry.getAttribute(name)] as const), index: geometry.index } };
     shapes.set(geometry, known);
   }
   const { attributes, index } = isSoft ? known.soft : known.hard;
-  for (const [name, attribute] of Object.entries(attributes)) if (geometry.getAttribute(name) !== attribute) geometry.setAttribute(name, attribute);
+  for (const [name, attribute] of attributes) if (geometry.getAttribute(name) !== attribute) geometry.setAttribute(name, attribute);
   if (geometry.index !== index) geometry.setIndex(index);
 }
 
 /** Everything under `root` gets its own facets back. */
 export function sharpen(root: THREE.Object3D): void {
-  root.traverse((object) => {
-    if (object instanceof THREE.Mesh) shapeUp(object.geometry, false);
-  });
+  root.traverse(sharpenOne);
 }
+
+const sharpenOne = (object: THREE.Object3D): void => {
+  if (object instanceof THREE.Mesh) shapeUp(object.geometry, false);
+};

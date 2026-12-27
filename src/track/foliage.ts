@@ -47,6 +47,27 @@ class ModelBuilder {
     });
   }
 
+  /** A lumpy ball of leaves with soft shading: normals run smoothly over it, colours from underneath to the top. */
+  puff(center: THREE.Vector3, size: THREE.Vector3, under: Rgb, top: Rgb, detail: number, key: number): void {
+    const ball = detail > 0 ? new THREE.IcosahedronGeometry(1, detail) : new THREE.SphereGeometry(1, 6, 4).toNonIndexed();
+    const source = ball.getAttribute('position');
+    const p = new THREE.Vector3();
+    for (let i = 0; i < source.count; i++) {
+      p.fromBufferAttribute(source, i);
+      const lump = 1 + 0.13 * Math.sin(p.x * 5 + key) * Math.cos(p.z * 6 + p.y * 4 + key);
+      this.positions.push(center.x + p.x * size.x * lump, center.y + p.y * size.y * lump, center.z + p.z * size.z * lump);
+      const n = new THREE.Vector3(p.x / size.x, p.y / size.y + 0.25 / size.y, p.z / size.z).normalize();
+      this.normals.push(n.x, n.y, n.z);
+      this.colors.push(...mixRgb(under, top, Math.min(1, Math.max(0, 0.5 + 0.62 * p.y + 0.12 * Math.sin(p.x * 9 + p.z * 7 + key)))));
+    }
+  }
+
+  /** A round limb between two points, thinner at the far end. */
+  limb(from: THREE.Vector3, to: THREE.Vector3, r0: number, r1: number, sides: number, color: Rgb): void {
+    const at = (p: THREE.Vector3, r: number, k: number): THREE.Vector3 => new THREE.Vector3(p.x + Math.cos((k / sides) * Math.PI * 2) * r, p.y, p.z - Math.sin((k / sides) * Math.PI * 2) * r);
+    for (let k = 0; k < sides; k++) this.quad(at(from, r0, k), at(from, r0, k + 1), at(to, r1, k + 1), at(to, r1, k), color);
+  }
+
   quad(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, color: Rgb, top: Rgb = color): void {
     this.tri([a, b, c], [color, color, top]);
     this.tri([a, c, d], [color, top, top]);
@@ -140,22 +161,23 @@ function palmGeometry(detail: 'near' | 'far'): THREE.BufferGeometry {
  * A fir under fresh snow: skirts of needles with ragged hems, white wherever the sky can see.
  * As tall as a palm when it stands by the road; `wood` is the small one the mountainside is full of.
  */
-function pineGeometry(detail: 'near' | 'far' | 'wood'): THREE.BufferGeometry {
+function pineGeometry(detail: 'near' | 'far' | 'wood' | 'farWood'): THREE.BufferGeometry {
   const model = new ModelBuilder();
-  const [tiers, points] = detail === 'near' ? [6, 9] : detail === 'far' ? [4, 6] : [3, 4];
-  const height = detail === 'wood' ? 2.3 : PALM_HEIGHT;
-  const width = detail === 'wood' ? 0.72 : 2;
+  const isWood = detail === 'wood' || detail === 'farWood';
+  const [tiers, points] = detail === 'near' ? [6, 9] : detail === 'far' ? [4, 6] : detail === 'wood' ? [3, 4] : [3, 3];
+  const height = isWood ? 2.3 : PALM_HEIGHT;
+  const width = isWood ? 0.72 : 2;
   const bark = rgb(0x5e3f2c);
   const needle = rgb(0x1f6f5c);
   const under = rgb(0x123f46);
   const snow = rgb(0xffffff);
-  if (detail !== 'wood') {
+  if (!isWood) {
     for (let k = 0; k < 5; k++) {
       const at = (n: number, y: number, r: number): THREE.Vector3 => new THREE.Vector3(Math.cos(n * 1.257) * r, y, -Math.sin(n * 1.257) * r);
       model.quad(at(k, -0.3, 0.26), at(k + 1, -0.3, 0.26), at(k + 1, 2.4, 0.2), at(k, 2.4, 0.2), bark);
     }
   }
-  const first = detail === 'wood' ? 0.02 : 0.15;
+  const first = isWood ? 0.02 : 0.15;
   for (let i = 0; i < tiers; i++) {
     const t = i / tiers;
     const [hem, top] = [height * (first + (1 - first) * t), height * Math.min(1, first + (1 - first) * (t + 1.75 / tiers))];
@@ -170,6 +192,11 @@ function pineGeometry(detail: 'near' | 'far' | 'wood'): THREE.BufferGeometry {
       return new THREE.Vector3(Math.cos(a) * r, hem + drop, -Math.sin(a) * r);
     };
     for (let n = 0; n < points * 2; n++) {
+      if (detail === 'farWood') {
+        // A few pixels tall: needles running into snow say enough.
+        model.tri([rim(n, 1), rim(n + 1, 1), peak], [needle, needle, snow], 0.3);
+        continue;
+      }
       // Snow to three quarters of the way out, needles showing at the hem.
       const [a, b, c, d] = [rim(n, 1), rim(n + 1, 1), rim(n + 1, 0.74), rim(n, 0.74)];
       model.tri([a, b, c], [needle, needle, needle], 0.3);
@@ -181,11 +208,77 @@ function pineGeometry(detail: 'near' | 'far' | 'wood'): THREE.BufferGeometry {
   return model.build();
 }
 
+const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
+
+/** A cherry in full flower, leaning a little over the drop. */
+function blossomGeometry(detail: 'near' | 'far', [under, top]: readonly [number, number]): THREE.BufferGeometry {
+  const model = new ModelBuilder();
+  const isNear = detail === 'near';
+  const bark = rgb(0x5a3a48);
+  const sides = isNear ? 7 : 4;
+  const fork = V(0.55, 2.7, 0);
+  model.limb(V(0, -0.3, 0), V(0.2, 1.3, 0.05), 0.42, 0.27, sides, bark);
+  model.limb(V(0.2, 1.3, 0.05), fork, 0.27, 0.21, sides, bark);
+  const clouds: [number, number, number, number][] = [[0.7, 5.5, 0, 2], [2.4, 4.6, 0.7, 1.5], [-1.1, 4.7, 0.6, 1.55], [0.9, 4.5, -1.7, 1.45], [0.3, 4.4, 1.9, 1.35], [1.7, 6.3, -0.6, 1.25], [-0.4, 6.4, 0.5, 1.2]];
+  const [dark, light] = [rgb(under), rgb(top)];
+  clouds.slice(0, isNear ? 7 : 4).forEach(([x, y, z, r], i) => {
+    if (isNear && i > 0 && i < 5) model.limb(fork, V(x, y - r * 0.3, z), 0.15, 0.06, 4, bark);
+    const k = isNear ? 1 : 1.12;
+    model.puff(V(x, y, z), V(r * k, r * 0.78 * k, r * k), dark, light, isNear ? 2 : 0, i * 2.1);
+  });
+  return model.build();
+}
+
+/** Something from before the road: roots like fins, a crown like a table, and creepers hanging off it. */
+function jungleGeometry(detail: 'near' | 'far', [under, top]: readonly [number, number]): THREE.BufferGeometry {
+  const model = new ModelBuilder();
+  const isNear = detail === 'near';
+  const bark = rgb(0x5d5a48);
+  const [dark, light] = [rgb(under), rgb(top)];
+  const sides = isNear ? 8 : 4;
+  model.limb(V(0, -0.4, 0), V(0.1, 2.2, 0), 0.5, 0.33, sides, bark);
+  model.limb(V(0.1, 2.2, 0), V(0.35, 7.4, 0), 0.33, 0.22, sides, bark);
+  if (isNear) {
+    for (let k = 0; k < 5; k++) {
+      const a = k * 1.257 + 0.3;
+      const foot = V(Math.cos(a) * 1.35, -0.4, Math.sin(a) * 1.35);
+      const [heel, crest] = [V(Math.cos(a) * 0.2, -0.4, Math.sin(a) * 0.2), V(Math.cos(a) * 0.28, 1.7, Math.sin(a) * 0.28)];
+      model.tri([heel, foot, crest], [bark, bark, bark]);
+      model.tri([foot, heel, crest], [bark, bark, bark]);
+    }
+  }
+  const clouds: [number, number, number, number][] = [[0.35, 8.3, 0, 2.5], [2.6, 7.6, 0.8, 1.8], [-1.9, 7.7, 0.7, 1.8], [0.8, 7.5, -2.2, 1.7], [-0.2, 7.4, 2.3, 1.7], [0.6, 5.2, 0.9, 1]];
+  clouds.slice(0, isNear ? 6 : 4).forEach(([x, y, z, r], i) => {
+    model.puff(V(x, y, z), V(r, r * 0.42, r), dark, light, isNear ? 2 : 0, i * 1.7);
+    if (!isNear) return;
+    for (let n = 0; n < 6; n++) {
+      const a = n * 1.1 + i;
+      const [px, pz] = [x + Math.cos(a) * r * 0.75, z + Math.sin(a) * r * 0.75];
+      const long = 1.2 + 2.8 * hash2(i, n, 48);
+      const [w, vine] = [0.09, mixRgb(dark, light, 0.3)];
+      model.tri([V(px - w, y, pz), V(px + w, y, pz), V(px + 0.05, y - long, pz)], [vine, vine, dark], 0.3);
+      // A few leaves on the way down, each at its own angle.
+      for (let leaf = 1; leaf < 4; leaf++) {
+        const [ly, turn] = [y - (long * leaf) / 4, leaf * 2.1 + n];
+        const tip = V(px + Math.cos(turn) * 0.26, ly - 0.16, pz + Math.sin(turn) * 0.26);
+        model.tri([V(px, ly + 0.09, pz), V(px, ly - 0.09, pz), tip], [vine, vine, light], 0.4);
+      }
+    }
+  });
+  return model.build();
+}
+
+function treeGeometry({ tree, crown = [0x2c7a34, 0x86cc4a] }: PlantSpec, detail: 'near' | 'far'): THREE.BufferGeometry {
+  if (tree === 'pine') return pineGeometry(detail);
+  if (tree === 'palm') return palmGeometry(detail);
+  return tree === 'blossom' ? blossomGeometry(detail, crown) : jungleGeometry(detail, crown);
+}
+
 /** A few squashed blobs, dark underneath and bright on top. */
-function bushGeometry(detail: 'near' | 'far' | 'tree'): THREE.BufferGeometry {
+function bushGeometry(detail: 'near' | 'far' | 'tree' | 'farTree'): THREE.BufferGeometry {
   const model = new ModelBuilder();
   const rng = createRng(33);
-  const source = new THREE.IcosahedronGeometry(1, detail === 'far' ? 0 : 1).getAttribute('position');
+  const source = new THREE.IcosahedronGeometry(1, detail.startsWith('far') ? 0 : 1).getAttribute('position');
   const low = rgb(0x8a8a8a);
   const high = rgb(0xffffff);
   const blobs =
@@ -260,7 +353,10 @@ function placed(position: THREE.Vector3, rng: Rng, scale: number, tilt = 0): THR
 }
 
 const NEAR_PALMS_M = 150;
+/** A fir is all needles: far more of it to draw, and it looks the same from further off. */
+const NEAR_FIRS_M = 85;
 const NEAR_BUSHES_M = 95;
+const NEAR_TREES_M = 190;
 
 export class Foliage {
   readonly root = new THREE.Group();
@@ -269,10 +365,12 @@ export class Foliage {
   private readonly farPalms: InstanceField;
   private readonly nearBushes: InstanceField;
   private readonly farBushes: InstanceField;
-  private readonly trees: InstanceField;
+  private readonly nearTrees: InstanceField;
+  private readonly farTrees: InstanceField;
   private readonly rocks: InstanceField;
   private readonly tufts: InstanceField;
   private readonly time = { value: 0 };
+  private readonly nearPalmsM: number;
 
   constructor(course: Course, trees: readonly InstanceItem[]) {
     const { terrain, plan } = course;
@@ -296,20 +394,22 @@ export class Foliage {
     this.materials = [leaf, solid];
 
     const palms = palmItems(course);
-    const isPine = plants.tree === 'pine';
-    this.nearPalms = new InstanceField(isPine ? pineGeometry('near') : palmGeometry('near'), leaf, palms, { cast: true, receive: false });
-    this.farPalms = new InstanceField(isPine ? pineGeometry('far') : palmGeometry('far'), leaf, palms);
+    this.nearPalmsM = plants.tree === 'pine' ? NEAR_FIRS_M : NEAR_PALMS_M;
+    this.nearPalms = new InstanceField(treeGeometry(plants, 'near'), leaf, palms, { cast: true, receive: false });
+    this.farPalms = new InstanceField(treeGeometry(plants, 'far'), leaf, palms);
     const bushes = bushItems(terrain, plan, plants);
     this.nearBushes = new InstanceField(bushGeometry('near'), solid, bushes, { receive: true });
     this.farBushes = new InstanceField(bushGeometry('far'), solid, bushes);
-    this.trees = new InstanceField(plants.woods === 'pine' ? pineGeometry('wood') : bushGeometry('tree'), solid, trees);
+    const isFir = plants.woods === 'pine';
+    this.nearTrees = new InstanceField(isFir ? pineGeometry('wood') : bushGeometry('tree'), solid, trees);
+    this.farTrees = new InstanceField(isFir ? pineGeometry('farWood') : bushGeometry('farTree'), solid, trees);
     this.rocks = new InstanceField(rockGeometry(), solid, rockItems(terrain, plan, plants), { receive: true });
     this.tufts = new InstanceField(tuftGeometry(...plants.tufts), leaf, tuftItems(terrain, plan), { receive: true });
     for (const field of this.fields()) this.root.add(field.mesh);
   }
 
   private fields(): InstanceField[] {
-    return [this.nearPalms, this.farPalms, this.nearBushes, this.farBushes, this.trees, this.rocks, this.tufts];
+    return [this.nearPalms, this.farPalms, this.nearBushes, this.farBushes, this.nearTrees, this.farTrees, this.rocks, this.tufts];
   }
 
   update(dtSeconds: number): void {
@@ -317,11 +417,12 @@ export class Foliage {
   }
 
   setWindow(from: number, focus: number, to: number): void {
-    this.nearPalms.setWindow(from, focus + NEAR_PALMS_M);
-    this.farPalms.setWindow(focus + NEAR_PALMS_M, focus + 1400);
+    this.nearPalms.setWindow(from, focus + this.nearPalmsM);
+    this.farPalms.setWindow(focus + this.nearPalmsM, focus + 1400);
     this.nearBushes.setWindow(from, focus + NEAR_BUSHES_M);
     this.farBushes.setWindow(focus + NEAR_BUSHES_M, focus + 1100);
-    this.trees.setWindow(from, to);
+    this.nearTrees.setWindow(from, focus + NEAR_TREES_M);
+    this.farTrees.setWindow(focus + NEAR_TREES_M, to);
     this.rocks.setWindow(from, focus + 260);
     this.tufts.setWindow(focus - 30, focus + 130);
   }
@@ -334,8 +435,8 @@ export class Foliage {
 
 function palmItems(course: Course): InstanceItem[] {
   const rng = createRng(course.plan.seed + 600);
-  // Palms bend over the drop. Firs stand up straight.
-  const isPine = course.spec.plants.tree === 'pine';
+  // Palms bend over the drop. Everything else stands up straight, more or less.
+  const isPine = course.spec.plants.tree !== 'palm';
   const items: InstanceItem[] = course.palms.map((palm) => {
     const scale = palm.height / PALM_HEIGHT;
     const yaw = new THREE.Quaternion().setFromAxisAngle(up, palm.leanYaw);
@@ -350,6 +451,7 @@ function palmItems(course: Course): InstanceItem[] {
   const { terrain } = course;
   const p = new THREE.Vector3();
   for (let row = 2; row < terrain.rows.length - 2; row++) {
+    if (terrain.isOpen(terrain.rows[row].s)) continue;
     const { s } = terrain.rows[row];
     const onSlope = hash2(row, 60, course.plan.seed) < 0.24;
     const onTop = hash2(row, 61, course.plan.seed) < 0.16;
@@ -377,6 +479,7 @@ function bushItems(terrain: TerrainGrid, plan: CoursePlan, plants: PlantSpec): I
     items.push({ s: terrain.rows[row].s, matrix: placed(p, rng, size, 0.15), color });
   };
   for (let row = 1; row < terrain.rows.length - 2; row++) {
+    if (terrain.isOpen(terrain.rows[row].s)) continue;
     const { s, strip } = terrain.rows[row];
     if (strip === 'drop') continue;
     const density = 0.5 + 0.5 * noise1(s / 31, plan.seed + 71);
@@ -396,6 +499,7 @@ function rockItems(terrain: TerrainGrid, plan: CoursePlan, plants: PlantSpec): I
   const items: InstanceItem[] = [];
   const p = new THREE.Vector3();
   for (let row = 1; row < terrain.rows.length - 2; row++) {
+    if (terrain.isOpen(terrain.rows[row].s)) continue;
     const { s, strip } = terrain.rows[row];
     if (strip !== 'road') continue;
     // Small stones at the foot of the cliff: too low to matter to a car.
@@ -416,6 +520,7 @@ function tuftItems(terrain: TerrainGrid, plan: CoursePlan): InstanceItem[] {
   const items: InstanceItem[] = [];
   const p = new THREE.Vector3();
   for (let row = 1; row < terrain.rows.length - 2; row++) {
+    if (terrain.isOpen(terrain.rows[row].s)) continue;
     const { s, strip } = terrain.rows[row];
     if (strip === 'pit' || strip === 'drop') continue;
     for (let i = 0; i < 9; i++) {

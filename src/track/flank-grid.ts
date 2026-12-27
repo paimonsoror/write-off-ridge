@@ -19,6 +19,8 @@ export interface FlankRow {
   right: Vec3;
   /** No detailed terrain here, so the strip between the two edges is part of the flank too. */
   isBeyond: boolean;
+  /** Under a bridge: only water. */
+  isOpen: boolean;
 }
 
 /**
@@ -50,6 +52,7 @@ export class FlankGrid {
     this.rights.flat().forEach((p, i) => vertices.set([p.x - position.x, p.y - position.y, p.z - position.z], i * 3));
     const indices: number[] = [];
     for (let row = 0; row < this.rights.length - 1; row++) {
+      if (this.rows[row]!.isOpen && this.rows[row + 1]!.isOpen) continue;
       for (let k = 0; k < columns - 1; k++) {
         const a = row * columns + k;
         const d = a + columns;
@@ -71,6 +74,7 @@ export class FlankGrid {
       else high = mid;
     }
     for (let row = Math.max(0, low - 1); row <= Math.min(rows.length - 2, low + 1); row++) {
+      if (rows[row]!.isOpen && rows[row + 1]!.isOpen) continue;
       const near = rights[row]!;
       const next = rights[row + 1]!;
       for (let k = 0; k < near.length - 1; k++) {
@@ -112,7 +116,7 @@ function buildLattice(
   const last = line.frame(terrainEnd);
   for (const [k, rise] of [[260, 150], [170, 104], [95, 62], [38, 34], [3, 20]]) {
     const center = { x: first.position.x - first.tangent.x * k, y: first.position.y + rise, z: first.position.z - first.tangent.z * k };
-    flankRows.push({ s: TERRAIN_START - k, center, heading: 0, left: { ...center, x: center.x - 24, y: center.y + 3 }, right: { ...center, x: center.x + 24, y: center.y - 8 }, isBeyond: true });
+    flankRows.push({ s: TERRAIN_START - k, center, heading: 0, left: { ...center, x: center.x - 24, y: center.y + 3 }, right: { ...center, x: center.x + 24, y: center.y - 8 }, isBeyond: true, isOpen: false });
   }
   let previous = -Infinity;
   terrain.rows.forEach((row, i) => {
@@ -128,6 +132,7 @@ function buildLattice(
       left: { x: left.x - f.right.x * 7, y: left.y + 7 * 0.32 * capRise(row.s, lengthM) - 0.9, z: left.z - f.right.z * 7 },
       right: { x: right.x - f.right.x * 1.4, y: right.y + 1.2, z: right.z - f.right.z * 1.4 },
       isBeyond: false,
+      isOpen: terrain.isOpen(row.s),
     });
   });
   const endLeft = at(terrain.rows.length - 1, 0);
@@ -138,7 +143,7 @@ function buildLattice(
       y: Math.max(lerp(p.y - 0.8, sea, t), sea - 3),
       z: p.z + last.tangent.z * k,
     });
-    flankRows.push({ s: terrainEnd + k, center: shift(last.position, 0), heading: line.heading(terrainEnd), left: shift(endLeft, -k * 0.5), right: shift(endRight, k * 0.2), isBeyond: true });
+    flankRows.push({ s: terrainEnd + k, center: shift(last.position, 0), heading: line.heading(terrainEnd), left: shift(endLeft, -k * 0.5), right: shift(endRight, k * 0.2), isBeyond: true, isOpen: false });
   }
 
   const leftSteps = [0, 22, 50, 84, 125, 180, 260, 380];
@@ -146,6 +151,12 @@ function buildLattice(
   const lefts: Vec3[][] = [];
   const rights: Vec3[][] = [];
   for (const row of flankRows) {
+    if (row.isOpen) {
+      const under = (x: number): Vec3 => ({ x, y: sea - 0.6, z: row.center.z });
+      lefts.push(leftSteps.map((distance) => under(row.left.x - distance)));
+      rights.push(rightSteps.map((t) => under(row.right.x + t * 130)));
+      continue;
+    }
     const back = 1 - smoothstep((row.s - lengthM + 500) / 620);
     lefts.push(leftSteps.map((distance, k) => {
       if (k === 0) return row.left;

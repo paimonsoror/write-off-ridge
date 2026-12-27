@@ -15,6 +15,9 @@ export class RunJudge {
   elapsed = 0;
   topSpeedKmh = 0;
   longestAirSeconds = 0;
+  /** Moving or not. */
+  upsideDownSeconds = 0;
+  peakBrakeHeat01 = 0;
   private stalledFor = 0;
   /** Seconds spent on the roof and nearly stopped. */
   flippedFor = 0;
@@ -30,6 +33,8 @@ export class RunJudge {
     this.elapsed = 0;
     this.topSpeedKmh = 0;
     this.longestAirSeconds = 0;
+    this.upsideDownSeconds = 0;
+    this.peakBrakeHeat01 = 0;
     this.stalledFor = 0;
     this.flippedFor = 0;
   }
@@ -49,6 +54,8 @@ export class RunJudge {
     this.distance = Math.min(this.track.lengthMeters, Math.max(this.distance, this.cursor));
     this.topSpeedKmh = Math.max(this.topSpeedKmh, vehicle.speedKmh);
     this.longestAirSeconds = Math.max(this.longestAirSeconds, vehicle.airTimeSeconds);
+    if (vehicle.isUpsideDown) this.upsideDownSeconds += dt;
+    this.peakBrakeHeat01 = Math.max(this.peakBrakeHeat01, vehicle.brakeHeat01);
 
     const { rider } = vehicle;
     if (rider?.isThrown) {

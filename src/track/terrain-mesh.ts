@@ -152,6 +152,7 @@ export function buildTerrainMeshes(course: Course, anisotropy: number): TerrainM
         }
       }
     }
+    if (terrain.isOpen(row.s) || terrain.isOpen(next.s)) continue;
     // Turf spilling over the top edge, hiding the seam with the mountainside.
     const near = at(i, 0);
     const far = at(i + 1, 0);
@@ -252,6 +253,7 @@ function buildFlank(course: Course, material: THREE.Material): { mesh: SpanMesh;
   };
   builder.span(0, 0);
   for (let i = 0; i < flankRows.length - 1; i++) {
+    if (flankRows[i].isOpen && flankRows[i + 1].isOpen) continue;
     for (let k = 0; k < leftSteps.length - 1; k++) face(lefts[i][k + 1], lefts[i][k], lefts[i + 1][k], lefts[i + 1][k + 1], i * 64 + k);
     for (let k = 0; k < rightSteps.length - 1; k++) face(rights[i][k], rights[i][k + 1], rights[i + 1][k + 1], rights[i + 1][k], i * 64 + k + 32);
     if (flankRows[i].isBeyond && flankRows[i + 1].isBeyond) {
@@ -274,6 +276,7 @@ function scatterTrees(rows: readonly FlankRow[], lefts: readonly Vec3[][], right
   const up = new THREE.Vector3(0, 1, 0);
   const greens = colors.map((hex) => rgb(hex));
   for (let i = 0; i < rows.length - 1; i++) {
+    if (rows[i].isOpen || rows[i + 1].isOpen) continue;
     for (const [sideKey, columns] of [lefts, rights].entries()) {
       const steps = columns[i].length - 1;
       for (let n = 0; n < 5; n++) {

@@ -58,7 +58,20 @@ interface Shot {
   untilAirborne?: number;
   /** Keep going until the car is a write-off, then for `seconds` more. */
   untilWrecked?: boolean;
+  /** The coast in weather it never has, as a rehearsal for courses that do. */
+  air?: Air;
 }
+
+interface Air {
+  /** Colour, metres to where it starts and to where nothing can be seen. */
+  fog: [number, number, number];
+  sun: [number, number];
+  fill: [above: number, below: number, power: number];
+  sky: Record<'zenith' | 'middle' | 'haze' | 'ground' | 'deep' | 'shallow', number>;
+}
+
+const NIGHT: Air = { fog: [0x1b2240, 120, 1500], sun: [0xaebfff, 0.9], fill: [0x3a4a8a, 0x2a2430, 1.1], sky: { zenith: 0x080c22, middle: 0x121a3c, haze: 0x1b2240, ground: 0x0c1020, deep: 0x060a1c, shallow: 0x12204a } };
+const MOOR: Air = { fog: [0xc6cdcc, 12, 150], sun: [0xf0f0e8, 0.7], fill: [0xd4dcdc, 0x8a8f80, 2.1], sky: { zenith: 0xb8c2c4, middle: 0xc2cacb, haze: 0xc6cdcc, ground: 0xb0b8b4, deep: 0x8a9698, shallow: 0xa8b4b4 } };
 
 const RECKLESS: Partial<VehicleConfig> = { crashBounce: 1, suspensionDamping: 2, chassisDurability: 1.4 };
 const FLAT_OUT: DriverInput = { throttle: 1, brake: 0, steer: 0, handbrake: false };
@@ -76,11 +89,13 @@ const SHOTS: Record<string, Shot> = {
   cabinWrecked: { car: 'baja_hauler', tune: { ...RECKLESS, chassisDurability: 0.5 }, start: { distanceMeters: 905, lateral: 0, speedKmh: 150 }, camera: 'cockpit', seconds: 2.5, untilWrecked: true, input: { ...FLAT_OUT, steer: -0.5 } },
   burning: { car: '86_coupe', tune: { ...RECKLESS, chassisDurability: 0.5 }, start: { distanceMeters: 905, lateral: 0, speedKmh: 165 }, camera: 'chase', seconds: 6, untilWrecked: true, input: { ...FLAT_OUT, steer: 0.4 } },
   crash1: { car: '86_coupe', tune: { ...RECKLESS, chassisDurability: 0.5 }, start: { distanceMeters: 905, lateral: 0, speedKmh: 165 }, camera: 'tracking', seconds: 1.6, untilWrecked: true, input: { ...FLAT_OUT, steer: 0.4 } },
-  crash2: { car: 'muscle_gt', tune: { ...RECKLESS, chassisDurability: 0.5 }, start: { distanceMeters: 1590, lateral: 0, speedKmh: 170 }, camera: 'chase', seconds: 0.9, untilWrecked: true, input: { ...FLAT_OUT, steer: 0.12 } },
   crash3: { car: 'v12_wedge', tune: { ...RECKLESS, chassisDurability: 0.5 }, start: { distanceMeters: 905, lateral: 0, speedKmh: 175 }, camera: 'tracking', seconds: 1.3, untilWrecked: true, input: { ...FLAT_OUT, steer: -0.5 } },
+  night: { car: 'v12_wedge', start: { distanceMeters: 470, lateral: 0, speedKmh: 170 }, camera: 'chase', seconds: 0.8, air: NIGHT },
+  moor: { car: 'v12_wedge', start: { distanceMeters: 470, lateral: 0, speedKmh: 170 }, camera: 'chase', seconds: 0.8, air: MOOR },
   speed: { car: 'muscle_gt', start: { distanceMeters: 1700, lateral: 1.5, speedKmh: 190 }, camera: 'chase', seconds: 0.8 },
   bends: { car: 'v12_wedge', start: { distanceMeters: 470, lateral: 0, speedKmh: 170 }, camera: 'chase', seconds: 0.8 },
   snow: { car: 'muscle_gt', course: 'cold_shoulder', start: { distanceMeters: 250, lateral: 0, speedKmh: 120 }, camera: 'chase', seconds: 1.2 },
+  snowBus: { car: 'school_bus', course: 'cold_shoulder', start: { distanceMeters: 330, lateral: -1.5, speedKmh: 95 }, camera: 'chase', seconds: 1.2 },
   avalanche: { car: 'muscle_gt', course: 'cold_shoulder', start: { distanceMeters: 860, lateral: 0, speedKmh: 130 }, camera: 'chase', seconds: 2.6 },
   bus: { car: 'school_bus', start: { distanceMeters: 860, lateral: 0, speedKmh: 105 }, camera: 'chase', seconds: 1.0 },
   bike: { car: 'sport_bike', start: { distanceMeters: 860, lateral: 0, speedKmh: 130 }, camera: 'chase', seconds: 1.0 },
@@ -149,9 +164,47 @@ const run = (seconds: number): void => {
   for (let i = 0; i < Math.round(seconds * 60); i++) inside.frame((now += 1000 / 60));
 };
 
+let clearAir: (() => void) | null = null;
+/** Hang other weather over the course that is on, until the next shot. */
+function hang({ fog, sun, fill, sky }: Air): void {
+  const { scene } = inside;
+  const undo: (() => void)[] = [];
+  const set = (color: THREE.Color, hex: number): void => {
+    const was = color.getHex();
+    undo.push(() => color.setHex(was));
+    color.setHex(hex);
+  };
+  const haze = scene.fog as THREE.Fog;
+  const { near, far } = haze;
+  undo.push(() => Object.assign(haze, { near, far }));
+  set(haze.color, fog[0]);
+  Object.assign(haze, { near: fog[1], far: fog[2] });
+  const seen = new Set<THREE.Color>();
+  scene.traverse((o) => {
+    const light = o as THREE.HemisphereLight & THREE.DirectionalLight;
+    if (light.isHemisphereLight || light.isDirectionalLight) {
+      const { intensity } = light;
+      undo.push(() => (light.intensity = intensity));
+      set(light.color, light.isDirectionalLight ? sun[0] : fill[0]);
+      if (light.isHemisphereLight) set(light.groundColor, fill[1]);
+      light.intensity = light.isDirectionalLight ? sun[1] : fill[2];
+    }
+    const uniforms = ((o as THREE.Mesh).material as THREE.ShaderMaterial | undefined)?.uniforms;
+    if (uniforms) for (const [key, hex] of Object.entries(sky)) {
+      const color = uniforms[key]?.value as THREE.Color | undefined;
+      if (!color?.isColor || seen.has(color)) continue;
+      seen.add(color);
+      set(color, hex);
+    }
+  });
+  clearAir = () => undo.reverse().forEach((f) => f());
+}
+
 async function stage(name: string): Promise<string> {
   const shot = SHOTS[name];
   if (!shot) throw new Error(`No shot called ${name}`);
+  clearAir?.();
+  clearAir = null;
   seedRandom();
   now = inside.lastFrameMs || 1;
   const config = { ...stockConfig(shot.car), ...shot.tune };
@@ -191,6 +244,7 @@ async function stage(name: string): Promise<string> {
     else inside.useDrivingCamera(shot.camera, game.physics.vehicle);
     for (let i = 0; shot.untilAirborne && i < 1500 && !(game.physics.vehicle.airTimeSeconds > shot.untilAirborne); i++) run(1 / 60);
     for (let i = 0; shot.untilWrecked && i < 1200 && !game.physics.damage.isWrecked; i++) run(1 / 60);
+    if (shot.air) hang(shot.air);
     run(shot.seconds);
   }
   const { calls, triangles } = renderer.info.render;

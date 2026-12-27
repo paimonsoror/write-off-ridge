@@ -50,6 +50,7 @@ export const CRAFT_DETAIL: Partial<Record<Role, { color: string; shape: string }
       float own = fract(sin(sheet * 12.9898) * 43758.5453);
       float fine = fwidth(sheets);
       float near = 1.0 - smoothstep(0.2, 0.7, fine);
+      float white = snowy(diffuseColor.rgb);
       vec3 card = crafted(diffuseColor.rgb);
       card = mix(card, vec3(0.93, 0.72, 0.52), own * own * 0.45);
       float edge = smoothstep(0.0, 0.09 + fine, within) * smoothstep(1.0, 0.93 - fine, within);
@@ -63,7 +64,10 @@ export const CRAFT_DETAIL: Partial<Record<Role, { color: string; shape: string }
         card = mix(vec3(0.5, 0.32, 0.19), vec3(0.76, 0.54, 0.35), mix(0.8, flute, near * smoothstep(1.4, 0.5, fwidth(along))));
       }
       diffuseColor.rgb = card * paper(vMapUv * vec2(1.6, 0.8)) * mix(1.0, 0.55 + 0.45 * edge, near);
-      filmShade = mix(1.0, 0.7 + 0.3 * edge, near);`,
+      filmShade = mix(1.0, 0.7 + 0.3 * edge, near);
+      // Cotton wool along the ledges.
+      diffuseColor.rgb = mix(diffuseColor.rgb, SNOW * 1.04, white);
+      filmShade = mix(filmShade, 1.0, white);`,
     shape: '',
   },
   flank: {
@@ -87,7 +91,7 @@ export const CRAFT_DETAIL: Partial<Record<Role, { color: string; shape: string }
       vec4 yarn = texture2D(uLeaf, tuft * 0.62);
       float woolly = step(diffuseColor.r, diffuseColor.g);
       if (woolly * (0.42 - dot(normalize(vNormal), normalize(vViewPosition))) > yarn.b * 0.8) discard;
-      diffuseColor.rgb = crafted(diffuseColor.rgb) * mix(paper(tuft), 0.62 + 0.7 * yarn.b, woolly);
+      diffuseColor.rgb = mix(crafted(diffuseColor.rgb) * mix(paper(tuft), 0.62 + 0.7 * yarn.b, woolly), SNOW, snowy(diffuseColor.rgb));
       filmShade = mix(1.0, 0.6 + 0.55 * yarn.b, woolly);`,
     shape: 'normal = normalize(normal + vec3(yarn.rg - 0.5, 0.0) * 1.2 * woolly);',
   },
@@ -97,7 +101,7 @@ export const CRAFT_DETAIL: Partial<Record<Role, { color: string; shape: string }
         diffuseColor *= texture2D(map, vMapUv);
       #endif
       diffuseColor.rgb *= paper(vFilmAt.xy * 0.6 + vFilmAt.zz * 0.6);
-      filmGloss = vec2(0.45, 0.4);`,
+      filmGloss = vec2(0.22, 0.45);`,
     shape: '',
   },
 };

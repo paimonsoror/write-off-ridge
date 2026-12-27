@@ -106,12 +106,16 @@ export interface NarrowsPlan {
 }
 
 export interface PropPlan {
-  kind: 'barrel' | 'cone' | 'crate' | 'snowman' | 'snowball' | 'gate_pole';
+  kind: 'barrel' | 'cone' | 'crate' | 'snowman' | 'snowball' | 'gate_pole' | 'duck' | 'coin' | 'pot';
   s: number;
   lateral: number;
   yaw: number;
+  /** Which character it is, where there is more than one. */
+  who?: string;
   /** Waits on the cliff instead, on the first ledge above this height. */
   ledge?: number;
+  /** Stands on something this high, such as others of its kind. */
+  lift?: number;
 }
 
 /** A prop that stays put until the car is near, then comes at it. */
@@ -133,6 +137,25 @@ export interface SlidePlan {
   leadSeconds: number;
   /** Metres of snow it leaves. */
   depth: number;
+}
+
+/** A river that takes to the road ahead of the car and carries it along, over whatever is missing. */
+export interface FloodPlan {
+  /** Where it breaks out, and where the last of it has gone over the edge. */
+  s: number;
+  endS: number;
+  leadSeconds: number;
+  depth: number;
+}
+
+/** One great shove of wind, timed to the car: it builds, holds and dies away. */
+export interface GustPlan {
+  /** Where the car should be when it is at its height. */
+  s: number;
+  leadSeconds: number;
+  holdSeconds: number;
+  /** m/s² across the road, + toward the right. */
+  push: number;
 }
 
 /** The lane the plough has cleared, down to where the driver gave up. */
@@ -176,17 +199,23 @@ export interface CoursePlan {
   props: readonly PropPlan[];
   /** Stretches with no guard rail. */
   railBreaks: readonly (readonly [number, number])[];
+  /** The same for the second rail of a bridge. */
+  railBreaksLeft?: readonly (readonly [number, number])[];
   roadMarks: readonly RoadMarkPlan[];
   /** What the weather has done. */
   patches: readonly PatchPlan[];
   cleared: ClearedPlan | null;
   slides: readonly SlidePlan[];
+  floods: readonly FloodPlan[];
+  gusts: readonly GustPlan[];
   throws: readonly ThrowPlan[];
   parked: readonly ParkedPlan[];
 }
 
 /** How steep the ground falls away after a gap, and for how long. */
 const GAP_LANDING: Pick<GapPlan, 'landingGrade' | 'holdM' | 'easeM'> = { landingGrade: 0.05, holdM: 14, easeM: 75 };
+
+export const COIN_THICK = 0.15;
 
 /** Collects a course's hazards, applying `DIFFICULTY` on the way in. */
 export class PlanBuilder {
@@ -203,6 +232,8 @@ export class PlanBuilder {
   readonly roadMarks: RoadMarkPlan[] = [];
   readonly patches: PatchPlan[] = [];
   readonly slides: SlidePlan[] = [];
+  readonly floods: FloodPlan[] = [];
+  readonly gusts: GustPlan[] = [];
   readonly throws: ThrowPlan[] = [];
   readonly parked: ParkedPlan[] = [];
   cleared: ClearedPlan | null = null;
@@ -237,6 +268,16 @@ export class PlanBuilder {
     this.props.push({ kind, s, lateral, yaw: this.rng.range(0, Math.PI) });
   }
 
+  /** A rubber duck, looking up the course at whoever is coming. */
+  duck(s: number, lateral: number, yaw = this.rng.range(-0.45, 0.45)): void {
+    this.props.push({ kind: 'duck', s, lateral, yaw });
+  }
+
+  /** Gold coins in a pile. */
+  coins(s: number, lateral: number, count: number): void {
+    for (let i = 0; i < count; i++) this.props.push({ kind: 'coin', s: s + this.rng.range(-0.05, 0.05), lateral: lateral + this.rng.range(-0.05, 0.05), yaw: this.rng.range(0, Math.PI), lift: i * (COIN_THICK + 0.004) });
+  }
+
   pillar(s: number, lateral: number, round = this.rng.chance(0.5)): void {
     const { rng } = this;
     this.pillars.push({ s, lateral, size: round ? rng.range(0.55, 0.7) : rng.range(0.5, 0.62), round, height: rng.range(5, 6.4) });
@@ -250,6 +291,10 @@ export class PlanBuilder {
   snowball(from: number, s: number, leadSeconds: number, across: number, along: number, ledge = 13): void {
     this.throws.push({ prop: this.props.length, s, leadSeconds, along, across });
     this.props.push({ kind: 'snowball', s: from, lateral: 0, yaw: this.rng.range(0, Math.PI), ledge });
+  }
+
+  gust(s: number, leadSeconds: number, holdSeconds: number, push: number): void {
+    this.gusts.push({ s, leadSeconds, holdSeconds, push });
   }
 
   park(s: number, lateral: number, kind: ParkedPlan['kind'] = 'car'): void {
@@ -269,9 +314,9 @@ export class PlanBuilder {
   }
 
   /** The finished plan, given what is not collected here. */
-  finish(place: Pick<CoursePlan, 'lengthM' | 'zones' | 'heading' | 'grade' | 'railBreaks'>): CoursePlan {
-    const { seed, bumps, washboards, ramps, gaps, drops, pillars, barriers, narrows, props, roadMarks, patches, cleared, slides, throws, parked } = this;
-    return { seed, ...place, bumps, washboards, ramps, gaps, drops, pillars, barriers, narrows, props, roadMarks, patches, cleared, slides, throws, parked };
+  finish(place: Pick<CoursePlan, 'lengthM' | 'zones' | 'heading' | 'grade' | 'railBreaks' | 'railBreaksLeft'>): CoursePlan {
+    const { seed, bumps, washboards, ramps, gaps, drops, pillars, barriers, narrows, props, roadMarks, patches, cleared, slides, floods, gusts, throws, parked } = this;
+    return { seed, ...place, bumps, washboards, ramps, gaps, drops, pillars, barriers, narrows, props, roadMarks, patches, cleared, slides, floods, gusts, throws, parked };
   }
 
   /**

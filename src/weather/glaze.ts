@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { RAIL_LATERAL } from '../track/course-plan.ts';
+import type { CoursePlan } from '../track/course-plan.ts';
 import type { Course } from '../track/layout.ts';
 import { SpanBuilder } from '../track/span-mesh.ts';
 import type { Rgb, SpanMesh, Uv } from '../track/span-mesh.ts';
@@ -121,6 +123,7 @@ export function buildGlaze(course: Course): Glaze | null {
   const sheets = plan.patches.filter((p) => p.kind !== 'drift');
   if (sheets.length === 0) return null;
   const out = new SpanBuilder();
+  if (spec.weather?.falling?.kind === 'rain') for (const gap of plan.gaps) addStream(out, course, gap);
   for (const patch of sheets) addSheet(out, course, patch);
 
   const uniforms = {
@@ -164,6 +167,23 @@ export function paintOnRoad(factor: number, units: number): THREE.ShaderMaterial
     blendDstAlpha: THREE.OneFactor,
   };
 }
+
+/** What the rain has made of a pit: a stream across the bottom, from the cliff to the outer wall. */
+function addStream(out: SpanBuilder, { line, terrain }: Course, gap: CoursePlan['gaps'][number]): void {
+  const deep = Math.min(gap.depth - 0.35, STREAM_DEPTH);
+  const h = deep - gap.depth;
+  out.span(gap.s0, gap.s1);
+  // The far wall slopes, so the water reaches further than the floor does.
+  const end = Math.max(gap.s0 + 2, gap.s1 - (gap.depth - deep) * 2.1);
+  const steps = Math.max(1, Math.round((end - gap.s0) / 5));
+  for (let i = 0; i < steps; i++) {
+    const [s0, s1] = [i, i + 1].map((k) => gap.s0 + 0.02 + ((end - gap.s0) * k) / steps) as [number, number];
+    const [a, b, c, d] = [line.point(s0, terrain.cliffFoot(s0), h), line.point(s0, RAIL_LATERAL + 0.5, h), line.point(s1, RAIL_LATERAL + 0.5, h), line.point(s1, terrain.cliffFoot(s1), h)];
+    const [near, far] = [line.frame(s0).up, line.frame(s1).up];
+    out.quad(a, b, c, d, [[2, 1], [2, 1], [2, 1], [2, 1]], FLAT, [near, near, far, far]);
+  }
+}
+const STREAM_DEPTH = 0.9;
 
 function addSheet(out: SpanBuilder, { line }: Course, patch: PatchPlan): void {
   const kind = patch.kind === 'water' ? 1 : 0;

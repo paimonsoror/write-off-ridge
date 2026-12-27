@@ -48,14 +48,14 @@ function damagePanel(summary: RunSummary, { rows }: Breakdown): HTMLElement {
 }
 
 /** The damage claim: the wreck in front of the verdict, and under it how it came to this. */
-export function createPostRun(callbacks: UiCallbacks, onAnotherStage: () => void): PostRun {
+export function createPostRun(callbacks: UiCallbacks, onElsewhere: () => void): PostRun {
   const where = h('p', {});
   const total = new LiveText();
   const slip = h('section', { class: 'slip', 'aria-label': 'Damage claim' });
   const again = new LiveText();
   const replay = button('claim-act', () => callbacks.onWatchReplay(), 'Watch replay', h('kbd', {}, 'V'));
   replay.title = "See the run's best moment again";
-  const other = button('claim-act', onAnotherStage, 'Another stage');
+  const other = button('claim-act', onElsewhere, 'Somewhere else');
   const restart = button('claim-act', () => callbacks.onRestart(), again.node, h('kbd', {}, 'Enter'));
   restart.title = 'Run again without changing anything';
   const tweak = button('tweak', () => callbacks.onTweak(), shout(15, 0.8), h('strong', {}, 'Tweak & Retry'));
@@ -88,7 +88,6 @@ export function createPostRun(callbacks: UiCallbacks, onAnotherStage: () => void
         headline = { text: text.headline.toUpperCase(), color: LETTERS[tone] };
 
         replay.hidden = !summary.canReplay;
-        other.hidden = !stage;
         again.set(stage ? 'Same again' : 'Restart, same setup');
         where.replaceChildren(...text.where);
         total.set(`${breakdown.total.toFixed(breakdown.total === 100 ? 0 : 1)}%`);

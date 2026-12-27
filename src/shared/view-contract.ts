@@ -64,6 +64,8 @@ export interface TrackView {
   update(dtSeconds: number, focus: Vec3, distanceMeters: number, vehicle?: VehicleState): void;
   /** Set by the game. Called as lightning strikes, with how far off it is. */
   onLightning?: (distanceMeters: number) => void;
+  /** Set by the game. Called once in a run as something big breaks loose, with how far off it is: time for a rumble. */
+  onSlide?: (distanceMeters: number, kind: 'snow' | 'water') => void;
   /** Weather that moves, for replays and photographs. Absent on courses without any. */
   readonly moments?: {
     /** When each thing broke loose, in seconds of `update` since the last `resetProps`; Infinity if it never did. */

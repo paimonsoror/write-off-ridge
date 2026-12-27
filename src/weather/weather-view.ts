@@ -8,9 +8,13 @@ import type { SpanMesh } from '../track/span-mesh.ts';
 import { Avalanche } from './avalanche.ts';
 import { eventClocks, gustAt } from './conditions.ts';
 import type { WeatherConditions } from './conditions.ts';
+import { FloodClock } from './flood-clock.ts';
+import { Flood } from './flood.ts';
 import { buildGlaze } from './glaze.ts';
+import { SlideClock } from './slide-clock.ts';
 import { Lightning } from './lightning.ts';
 import { buildPrecipitation } from './precipitation.ts';
+import { buildRainbow } from './rainbow.ts';
 import { addCaps, addClearedLane, addDrift } from './snow-cover.ts';
 import { ploughedLaneTexture } from './textures.ts';
 import { Timeline } from './timeline.ts';
@@ -22,6 +26,7 @@ export interface WeatherView {
   readonly root: THREE.Group;
   readonly spans: readonly SpanMesh[];
   readonly lightning: Lightning | null;
+  onSlide?: TrackView['onSlide'];
   /** `vehicle` leaves tracks in the snow. */
   update(dtSeconds: number, distance: number, vehicle?: VehicleState): void;
   /** Back to how it was before the run. */
@@ -45,14 +50,18 @@ export function buildWeather(course: Course, conditions: WeatherConditions | und
   if (!snow.isEmpty) spans.push(snow.build(white, { shadowRange: 90 }));
 
   if (plan.cleared) {
-    const lane = new SpanBuilder();
-    addClearedLane(lane, course);
+    // The road under the solid part would be drawn for nothing: laid down first, it keeps the road from trying.
+    const [middle, edges] = [new SpanBuilder(), new SpanBuilder()];
+    addClearedLane(middle, edges, course);
     const map = ploughedLaneTexture(anisotropy, plan.cleared.halfWidth);
-    const material = sceneryMaterial({ name: 'ploughed-lane', map, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }, wetFilm(spec, 0.75));
-    const span = lane.build(material);
-    span.root.traverse((o) => (o.renderOrder = -1));
-    spans.push(span);
-    trash.push(map, material);
+    trash.push(map);
+    for (const [lane, isSolid] of [[middle, true], [edges, false]] as const) {
+      const material = sceneryMaterial({ name: 'ploughed-lane', map, vertexColors: true, transparent: !isSolid, depthWrite: isSolid, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }, wetFilm(spec, 0.75));
+      const span = lane.build(material);
+      span.root.traverse((o) => (o.renderOrder = -1));
+      spans.push(span);
+      trash.push(material);
+    }
   }
   const glaze = buildGlaze(course);
   if (glaze) {
@@ -63,6 +72,11 @@ export function buildWeather(course: Course, conditions: WeatherConditions | und
   if (falling) {
     root.add(falling.mesh);
     trash.push(falling);
+  }
+  if (spec.land.rainbow) {
+    const rainbow = buildRainbow(course, spec.land.rainbow);
+    root.add(rainbow);
+    trash.push(rainbow.geometry, rainbow.material);
   }
   const tracks = spec.season === 'winter' ? new TireTracks() : null;
   if (tracks) {
@@ -75,19 +89,27 @@ export function buildWeather(course: Course, conditions: WeatherConditions | und
     trash.push(lightning);
   }
   const clocks = eventClocks(plan);
-  const slides = clocks.map((clock) => new Avalanche(course, clock, white));
-  for (const slide of slides) root.add(slide.root);
-  trash.push(...slides);
+  const events: { root: THREE.Group; show(carS: number, seconds: number): void; dispose(): void }[] = [];
+  for (const clock of clocks) {
+    if (clock instanceof SlideClock) events.push(new Avalanche(course, clock, white));
+    else if (clock instanceof FloodClock) {
+      const toys = sceneryMaterial({ name: 'prop', vertexColors: true });
+      trash.push(toys);
+      events.push(new Flood(course, clock, toys));
+    }
+  }
+  for (const event of events) root.add(event.root);
+  trash.push(...events);
   const timeline = new Timeline(clocks, conditions ?? null);
 
   const { wind: blowing, gust: gusting } = spec.weather;
   const wind: Vec3 = { x: 0, y: 0, z: 0 };
   let carS = 0;
   const show = (isLive: boolean): void => {
-    for (const slide of slides) slide.show(carS);
+    for (const event of events) event.show(carS, timeline.elapsed);
     lightning?.show(timeline.elapsed, isLive);
   };
-  return {
+  const view: WeatherView = {
     root,
     spans,
     lightning,
@@ -118,4 +140,8 @@ export function buildWeather(course: Course, conditions: WeatherConditions | und
       root.clear();
     },
   };
+  timeline.onStart = (clock) => {
+    if (clock.kind !== 'wind') view.onSlide?.(clock.apart(carS), clock.kind);
+  };
+  return view;
 }

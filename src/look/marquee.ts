@@ -12,8 +12,6 @@ const FONT = 'Overpass';
  * around them, a white rim inside that. All of it at 0 is plain type.
  */
 const LETTERING = { block: 0.035, line: 0.05, rim: 0 };
-/** The rays stand this far behind the car, on the ground. */
-const RAYS_BEHIND = 5;
 
 /**
  * A headline laid out on the screen like type, but standing at a distance: the car covers part of its
@@ -28,7 +26,6 @@ export class Marquee {
     uBox: { value: new THREE.Vector4() },
     uDepth: { value: 0.9 },
   };
-  private readonly rays: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   private readonly point = new THREE.Vector3();
   private shown: { key: string; headline: Headline; width: number; height: number } | null = null;
 
@@ -58,58 +55,11 @@ export class Marquee {
     overSmoke.frustumCulled = false;
     overSmoke.renderOrder = 100;
     this.mesh.add(overSmoke);
-    this.rays = this.createRays(subject);
-    this.mesh.add(this.rays);
     this.mesh.onBeforeRender = (_r, _s, camera) => {
       this.point.copy(subject()).applyMatrix4(camera.matrixWorldInverse);
       this.point.z -= BEHIND;
       this.uniforms.uDepth.value = this.point.applyMatrix4(camera.projectionMatrix).z;
     };
-  }
-
-  /** A cardboard sun behind the car: a jagged half circle standing on the ground, in two tones. */
-  private createRays(subject: () => THREE.Vector3Like): THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial> {
-    const uniforms = {
-      uDepth: this.uniforms.uDepth,
-      uSun: { value: new THREE.Vector2() },
-      uAspect: { value: 1 },
-      uColor: { value: new THREE.Color() },
-      uInk: { value: new THREE.Color(INK) },
-    };
-    const material = new THREE.ShaderMaterial({
-      depthFunc: THREE.AlwaysDepth,
-      uniforms,
-      vertexShader: `varying vec2 vAt; uniform float uDepth; void main() { vAt = position.xy * 2.0; gl_Position = vec4(vAt, uDepth, 1.0); }`,
-      fragmentShader: `varying vec2 vAt; uniform vec2 uSun; uniform float uAspect; uniform vec3 uColor; uniform vec3 uInk;
-        const float RAYS = 34.0;
-        void main() {
-          vec2 from = (vAt - uSun) * vec2(uAspect, 1.0);
-          float turn = atan(from.y, from.x) / 6.2831853 * RAYS;
-          float spike = abs(fract(turn) - 0.5) * 2.0;
-          float reach = 1.62 + 0.12 * sin(floor(turn) * 7.3) - 0.3 * spike;
-          float inside = reach - length(from * vec2(0.92, 1.0));
-          if (from.y < 0.0 || inside < 0.0) discard;
-          bool isInk = inside < 0.03 || from.y < 0.014;
-          gl_FragColor = vec4(isInk ? uInk : mod(floor(turn + 0.5), 2.0) < 1.0 ? uColor : mix(uColor, vec3(1.0), 0.45), 0.0);
-        }`,
-    });
-    const rays = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
-    rays.frustumCulled = false;
-    // Before the letters, and after the scenery it hides.
-    rays.renderOrder = 4;
-    rays.onBeforeRender = (_r, _s, camera) => {
-      const { x, y, z } = subject();
-      this.point.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
-      const { x: aside } = this.point;
-      camera.getWorldDirection(this.point).setY(0).setLength(RAYS_BEHIND);
-      this.point.set(x + this.point.x, y - 0.6, z + this.point.z).applyMatrix4(camera.matrixWorldInverse);
-      this.point.x = aside;
-      this.point.applyMatrix4(camera.projectionMatrix);
-      uniforms.uSun.value.set(this.point.x, this.point.y);
-      uniforms.uAspect.value = (camera as THREE.PerspectiveCamera).aspect;
-      material.uniformsNeedUpdate = true;
-    };
-    return rays;
   }
 
   /** Lets a car cover the letters. Call once for every car added to the scene. */
@@ -123,8 +73,6 @@ export class Marquee {
   show(headline: Headline | null, width: number, height: number): void {
     this.mesh.visible = headline !== null;
     if (!headline) return;
-    this.rays.visible = headline.rays !== undefined;
-    if (headline.rays) this.rays.material.uniforms.uColor!.value.set(headline.rays);
     const key = JSON.stringify([headline, width, height]);
     if (key === this.shown?.key) return;
     this.shown = { key, headline, width, height };

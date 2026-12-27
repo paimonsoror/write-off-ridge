@@ -15,11 +15,12 @@ function layers(u: number, v: number, period: number, octaves: number, seed: num
   return sum / (1 - 0.5 ** octaves);
 }
 
-/** Distance to the nearest of a set of scattered points, and which point it is. */
-function cells(u: number, v: number, count: number, seed: number): { distance: number; id: number } {
+/** Distance to the nearest of a set of scattered points, which point it is, and how much farther the next one is: 0 on the border between two. */
+function cells(u: number, v: number, count: number, seed: number): { distance: number; id: number; border: number } {
   const [x, y] = [u * count, v * count];
   const [cx, cy] = [Math.floor(x), Math.floor(y)];
   let distance = 9;
+  let second = 9;
   let id = 0;
   for (let j = -1; j <= 1; j++) {
     for (let i = -1; i <= 1; i++) {
@@ -27,12 +28,14 @@ function cells(u: number, v: number, count: number, seed: number): { distance: n
       const dy = cy + j + lattice(cx + i, cy + j, count, seed + 7) - y;
       const d = dx * dx + dy * dy;
       if (d < distance) {
+        second = distance;
         distance = d;
         id = lattice(cx + i, cy + j, count, seed + 13);
-      }
+      } else if (d < second) second = d;
     }
   }
-  return { distance: Math.sqrt(distance), id };
+  distance = Math.sqrt(distance);
+  return { distance, id, border: Math.sqrt(second) - distance };
 }
 
 type Texel = readonly [number, number, number, number];
@@ -109,7 +112,7 @@ export function createGrainMaps(anisotropy: number): GrainMaps {
     const { depth, edge } = bedAt(v + (layers(u, v, 3, 4, 83) - 0.5) * 0.08);
     const shoulder = Math.min(1, edge / 0.014);
     const chips = cells(u, v, 14, 87);
-    return Math.min(1, 0.06 + 0.26 * depth * shoulder + 0.1 * shoulder + 0.3 * chips.id * Math.min(1, chips.distance * 1.6 + 0.2) + 0.38 * layers(u, v, 6, 6, 88));
+    return Math.min(1, 0.06 + 0.26 * depth * shoulder + 0.1 * shoulder + 0.3 * (0.4 + (chips.id - 0.4) * Math.min(1, chips.border * 2.6)) + 0.38 * layers(u, v, 6, 6, 88));
   }, 7, seam, anisotropy);
 
   const leaf = relief((u, v) => {

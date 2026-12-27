@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { DamageZone, ModLoadout, RunSummary, StuntEvent, TunableKey, VehicleConfig } from '../shared/contract.ts';
+import type { DamageZone, ModLoadout, RunSummary, StuntEvent, TunableKey, VehicleConfig, VehicleModelId } from '../shared/contract.ts';
 import { findMod, MODS, sanitizeMods, SLOT_LABELS } from '../mods/index.ts';
 import { CONFIG_LIMITS, MOD_SLOTS } from '../shared/contract.ts';
 import { isRide, limitsOf, LINEUP, stockConfig, VEHICLE_ORDER } from '../shared/vehicle-catalog.ts';
+import { courseById } from '../track/courses/index.ts';
 import { BUILDS, matchBuild, withPart } from './builds.ts';
 import { shownTenths, splitBreakdown } from './breakdown.ts';
 import { group, lapTime, metres } from './format.ts';
 import { compareBests, gradeRun, partyOf } from './grade.ts';
 import { incidentText, StuntFeed, stuntResult } from './stunts.ts';
-import { pickTip } from './tip.ts';
+import { LOCAL_ADVICE, pickTip } from './tip.ts';
 import { effectNote, estimateHandling, matchPreset, presetConfig, PRESETS, TUNABLE_KEYS, TUNABLES } from './tuning.ts';
 
 function damage(zones: Partial<Record<DamageZone, number>>, isWrecked = false) {
@@ -161,6 +162,43 @@ test('tip follows the worst section and skips levers already used up', () => {
   assert.match(tip(damage({ left: 12, right: 12, front: 20 })), /sideways/);
   assert.match(tip(damage({ front: 2 })), /Breadbox/);
   assert.match(tip(damage({ front: 1 }), {}, { outcome: 'stranded' }), /balance or grip/);
+});
+
+test('the roof is only blamed on lying upside down when it was', () => {
+  const roof = damage({ roof: 30 });
+  const tip = (over: Partial<RunSummary>) => pickTip(summary({ damage: roof, ...over }), splitBreakdown(roof));
+  assert.match(tip({ upsideDownSeconds: 6 }), /too long on its roof/);
+  assert.match(tip({ upsideDownSeconds: 6, config: stockConfig('quad') }), /too long upside down/);
+  assert.match(tip({ upsideDownSeconds: 0.4 }), /^The roof took most of it\. (?!Something)/);
+  assert.match(tip({ upsideDownSeconds: 0 }), /came down on it/);
+});
+
+test('a heavy that cooked its brakes hears about it, and nobody else does', () => {
+  const nose = damage({ front: 30 });
+  const tip = (modelId: VehicleModelId, peakBrakeHeat01: number, outcome: RunSummary['outcome'] = 'wrecked') =>
+    pickTip(summary({ damage: nose, config: stockConfig(modelId), peakBrakeHeat01, outcome }), splitBreakdown(nose));
+  assert.match(tip('semi', 1), /brakes went/);
+  assert.match(tip('school_bus', 1, 'overboard'), /brakes went/);
+  assert.doesNotMatch(tip('semi', 0.9), /brakes went/);
+  assert.doesNotMatch(tip('semi', 1, 'finished'), /brakes went/);
+  assert.doesNotMatch(tip('86_coupe', 1), /brakes went/);
+});
+
+test('where no slider helps, the tip is about that stretch of road', () => {
+  const nose = damage({ front: 30 });
+  const best = { ...stockConfig('86_coupe'), tireGrip: 2.4, massKg: 800 };
+  const tip = (courseId: string, currentZone: string, config = best) =>
+    pickTip(summary({ damage: nose, config, courseId, telemetry: { ...summary().telemetry, currentZone } }), splitBreakdown(nose));
+  assert.match(tip('cold_shoulder', 'Avalanche Country'), /avalanche/);
+  assert.match(tip('cold_shoulder', 'Avalanche Country', stockConfig('86_coupe')), /tire grip/);
+  assert.match(tip('coast', 'Bumps'), /brake earlier/);
+  for (const [id, stretches] of Object.entries(LOCAL_ADVICE)) {
+    const zones = courseById(id).plan(1).zones.map((zone) => zone.name);
+    for (const [name, advice] of Object.entries(stretches)) {
+      assert.ok(zones.includes(name), `${id} has no ${name}`);
+      assert.doesNotMatch(advice, /%/);
+    }
+  }
 });
 
 test('tips stay inside the pen font, which has no percent sign', () => {

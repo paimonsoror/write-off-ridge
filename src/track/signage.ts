@@ -118,7 +118,7 @@ export function buildSignage(course: Course, anisotropy: number): Signage {
   });
 
   /** Small sign on the verge, just behind the rail. */
-  const roadside = (key: SignKey, s: number, size: number, aspect: number, height: number, lateral = RAIL_LATERAL + 0.95): void => {
+  const roadside = (key: SignKey, s: number, size: number, aspect: number, height: number, lateral = course.terrain.isOpen(s) ? RAIL_LATERAL + 0.75 : RAIL_LATERAL + 0.95): void => {
     out.span(s);
     const b = basisFrom(line.point(s, lateral), uprightRotation(line.frame(s)));
     out.board(b, key, 0, height, 0.06, size * aspect, size);
@@ -144,7 +144,9 @@ export function buildSignage(course: Course, anisotropy: number): Signage {
     const curvature = line.curvature(s);
     if (Math.abs(curvature) < 1 / 620) continue;
     if (plan.gaps.some((g) => Math.abs(g.s0 - s) < 24) || plan.zones.some((z) => Math.abs(z.startM - s) < 8)) continue;
-    if (curvature > 0) {
+    if (curvature > 0 && course.terrain.isOpen(s)) {
+      roadside('chevron-right', s, 0.55, 1, 2, -RAIL_LATERAL - 0.75);
+    } else if (curvature > 0) {
       // Bolted to the rock, out of the way.
       out.span(s);
       const b = basisFrom(line.point(s, course.terrain.cliffFoot(s) + 0.12), uprightRotation(line.frame(s)));

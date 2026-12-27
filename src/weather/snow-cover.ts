@@ -8,7 +8,7 @@ import { SpanBuilder, rgb } from '../track/span-mesh.ts';
 import type { Rgb, Uv } from '../track/span-mesh.ts';
 import { patchCover, patchDepth, patchReach } from './patches.ts';
 import type { PatchPlan } from './patches.ts';
-import { LANE_MARGIN_M, LANE_TILE_M } from './textures.ts';
+import { LANE_MARGIN_M, LANE_TILE_M, LANE_TORN } from './textures.ts';
 
 const WHITE: Rgb = [1, 1, 1];
 const FLAT: readonly [Uv, Uv, Uv, Uv] = [[0, 0], [1, 0], [1, 1], [0, 1]];
@@ -126,19 +126,22 @@ export function addCaps(out: SpanBuilder, course: Course): void {
 }
 
 /** The lane the plough has bared: one strip, laid over the snow. */
-export function addClearedLane(out: SpanBuilder, { line, plan }: Course): void {
+export function addClearedLane(middle: SpanBuilder, edges: SpanBuilder, { line, plan }: Course): void {
   const { cleared } = plan;
   if (!cleared) return;
   const half = cleared.halfWidth + LANE_MARGIN_M;
   const step = 4;
+  const solid = 1 - LANE_MARGIN_M / half - LANE_TORN * 2;
+  // The middle is halved, so that a corner of the strip stays on the road's own crown.
+  const strips = [[middle, -solid, 0], [middle, 0, solid], [edges, -1, -solid], [edges, solid, 1]] as const;
   for (let s = cleared.center[0]![0]; s < cleared.endS - 0.01; s += step) {
     const n = Math.min(cleared.endS, s + step);
     const [l0, l1] = [sampleKeys(cleared.center, s), sampleKeys(cleared.center, n)];
     const [v0, v1] = [s / LANE_TILE_M, n / LANE_TILE_M];
     const [n0, n1] = [line.frame(s).up, line.frame(n).up];
-    out.span(s, n);
-    // Halved, so that a corner of the strip stays on the road's own crown.
-    for (const [a, b] of [[-1, 0], [0, 1]] as const) {
+    middle.span(s, n);
+    edges.span(s, n);
+    for (const [out, a, b] of strips) {
       out.quad(
         line.point(s, l0 + a * half, 0.006), line.point(s, l0 + b * half, 0.006), line.point(n, l1 + b * half, 0.006), line.point(n, l1 + a * half, 0.006),
         [[(a + 1) / 2, v0], [(b + 1) / 2, v0], [(b + 1) / 2, v1], [(a + 1) / 2, v1]], WHITE, [n0, n0, n1, n1]);

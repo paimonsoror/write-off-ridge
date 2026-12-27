@@ -35,6 +35,8 @@ export function changeInto(material: THREE.Material, look: string): boolean {
     else delete (material as Partial<THREE.Material>).customProgramCacheKey;
     if (was.shader) Object.assign(material, was.shader);
     Object.assign(material, was.blending, { depthWrite: was.depthWrite, visible: was.visible });
+    // Shaders are kept per material, and going back to a kept one brings the other look's uniforms along. Start clean.
+    material.dispose();
     material.needsUpdate = true;
   }
   wearing.set(material, look);

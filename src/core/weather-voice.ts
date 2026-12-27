@@ -4,6 +4,10 @@ import type { SoundKit } from './sound-kit.ts';
 const SOUND_MPS = 343;
 /** Drops a second on the roof in the heaviest rain that can still be told apart. */
 const DROPS_PER_S = 26;
+/** From the first warning until the snow is on the road, which is when it is at its loudest, and to die away after. */
+const SLIDE_ARRIVES_S = 3.7;
+const SLIDE_S = SLIDE_ARRIVES_S + 1.8;
+const SLIDE_GROWLS = 22;
 
 /** Rain, wind and thunder. */
 export class WeatherVoice {
@@ -78,6 +82,22 @@ export class WeatherVoice {
       const fading = 1 - i / 8;
       kit.burst(outside, 60 + Math.random() * 70 + near * 60, 0.6, (0.5 + near * 0.5) * fading * (0.6 + Math.random() * 0.4), 1.1 + Math.random() * 1.4, after);
       after += 0.12 + Math.random() * 0.5 * (1.4 - near);
+    }
+  }
+
+  /** A mountainside or a river let go, `distance` metres ahead: a growl that swells until it arrives, then settles. */
+  slide(distance: number, kind: 'snow' | 'water' = 'snow'): void {
+    const { kit, outside } = this;
+    const delay = distance / SOUND_MPS;
+    const near = Math.max(0.35, 1 - distance / 260);
+    kit.burst(outside, kind === 'snow' ? 420 : 900, 0.7, near * 0.7, 0.35, delay);
+    for (let i = 0; i < SLIDE_GROWLS; i++) {
+      const since = (i / (SLIDE_GROWLS - 1)) * SLIDE_S;
+      const swell = since < SLIDE_ARRIVES_S ? 0.2 + 0.8 * (since / SLIDE_ARRIVES_S) ** 2 : (SLIDE_S - since) / (SLIDE_S - SLIDE_ARRIVES_S);
+      const at = delay + since + Math.random() * 0.08;
+      kit.burst(outside, 45 + Math.random() * 55, 0.7, near * swell, 0.9, at);
+      // What comes with it: hissing powder, or water with stones in it.
+      kit.burst(outside, kind === 'snow' ? 1300 + Math.random() * 900 : 500 + Math.random() * 500, 0.5, near * swell * 0.3, 0.6, at);
     }
   }
 

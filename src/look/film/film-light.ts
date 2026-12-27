@@ -15,9 +15,9 @@ uniform vec3 uFloor;
 /** Where something burns (world), one over the square of its reach; and its colour. */
 uniform vec4 uBlaze;
 uniform vec3 uBlazeColor;
-/** Depth units per texel of the shadow map, for each metre the ground runs away from the light. */
 /** Pixels that a metre covers, a metre away. */
 uniform float uPixels;
+/** Depth units per texel of the shadow map, for each metre the ground runs away from the light. */
 uniform float uShadowStep;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 ${SKY_MAP}
@@ -49,21 +49,32 @@ float filmShadow(float slant) {
   vec2 edge = abs(p.xy - 0.5);
   float inside = (1.0 - smoothstep(0.46, 0.5, max(edge.x, edge.y))) * step(p.z, 1.0);
   if (inside <= 0.0) return 1.0;
-  // Sixteen texels in four looks, weighted by hand: the graphics chip's own blending shows every texel as a brick.
+  // A soft tent five texels wide in nine looks. Each look sits between texels so that the chip's own blending does the weighing.
   vec2 size = directionalLightShadows[0].shadowMapSize;
-  vec2 at = p.xy * size - 0.5;
-  vec2 f = fract(at);
-  vec2 corner = floor(at) / size;
-  vec2 k = 2.0 / size;
-  vec4 g00 = textureGather(directionalShadowMap[0], corner, p.z);
-  vec4 g10 = textureGather(directionalShadowMap[0], corner + vec2(k.x, 0.0), p.z);
-  vec4 g01 = textureGather(directionalShadowMap[0], corner + vec2(0.0, k.y), p.z);
-  vec4 g11 = textureGather(directionalShadowMap[0], corner + k, p.z);
-  // Each comes as (left top, right top, right bottom, left bottom).
-  vec2 l = vec2(1.0 - f.x, 1.0), r = vec2(1.0, f.x);
-  float s = (1.0 - f.y) * (dot(g00.wz, l) + dot(g10.wz, r)) + dot(g00.xy, l) + dot(g10.xy, r)
-    + dot(g01.wz, l) + dot(g11.wz, r) + f.y * (dot(g01.xy, l) + dot(g11.xy, r));
-  return mix(1.0, s / 9.0, inside);
+  #define LOOK(x, y) texture(directionalShadowMap[0], vec3(x, y, p.z))
+  if (vViewPosition.z > 10.0) {
+    // Farther off, one texel is less than a pixel or two: three wide in four looks will do.
+    vec2 at3 = p.xy * size + 0.5;
+    vec2 base3 = floor(at3);
+    vec2 f3 = at3 - base3;
+    base3 = (base3 - 0.5) / size;
+    vec2 a3 = 3.0 - 2.0 * f3, b3 = 1.0 + 2.0 * f3;
+    vec2 lo = ((2.0 - f3) / a3 - 1.0) / size + base3, hi = (f3 / b3 + 1.0) / size + base3;
+    float s3 = a3.y * (a3.x * LOOK(lo.x, lo.y) + b3.x * LOOK(hi.x, lo.y)) + b3.y * (a3.x * LOOK(lo.x, hi.y) + b3.x * LOOK(hi.x, hi.y));
+    return mix(1.0, s3 / 16.0, inside);
+  }
+  vec2 at = p.xy * size + 0.5;
+  vec2 base = floor(at);
+  vec2 f = at - base;
+  base = (base - 0.5) / size;
+  vec3 wu = vec3(4.0 - 3.0 * f.x, 7.0, 1.0 + 3.0 * f.x);
+  vec3 wv = vec3(4.0 - 3.0 * f.y, 7.0, 1.0 + 3.0 * f.y);
+  vec3 u = (vec3(3.0 - 2.0 * f.x, 3.0 + f.x, f.x) / wu + vec3(-2.0, 0.0, 2.0)) / size.x + base.x;
+  vec3 v = (vec3(3.0 - 2.0 * f.y, 3.0 + f.y, f.y) / wv + vec3(-2.0, 0.0, 2.0)) / size.y + base.y;
+  float s = wv.x * dot(wu, vec3(LOOK(u.x, v.x), LOOK(u.y, v.x), LOOK(u.z, v.x)))
+    + wv.y * dot(wu, vec3(LOOK(u.x, v.y), LOOK(u.y, v.y), LOOK(u.z, v.y)))
+    + wv.z * dot(wu, vec3(LOOK(u.x, v.z), LOOK(u.y, v.z), LOOK(u.z, v.z)));
+  return mix(1.0, s / 144.0, inside);
 #else
   return 1.0;
 #endif
@@ -76,6 +87,12 @@ vec3 filmFire(vec3 w) {
   return uBlazeColor * near * near * (0.35 + 0.65 * max(0.0, dot(w, to) * inversesqrt(d + 1e-4)));
 }
 
+/** 1 where something was painted snow, in light or in shade: pale, and never warmer than white. */
+float snowy(vec3 c) {
+  return smoothstep(0.3, 0.46, min(c.r, min(c.g, c.b))) * (1.0 - smoothstep(0.02, 0.1, c.r - c.b));
+}
+const vec3 SNOW = vec3(0.86, 0.89, 0.95);
+
 /** Sprayed-on scenery colours, brought back to what grows and what weathers. */
 vec3 natural(vec3 c) {
   float l = dot(c, LUMA);
@@ -83,7 +100,10 @@ vec3 natural(vec3 c) {
   float green = clamp((c.g - max(c.r, c.b)) / max(c.g, 1e-3) * 1.6, 0.0, 1.0);
   c = mix(c, l * mix(vec3(0.5, 1.24, 0.34), vec3(0.8, 1.16, 0.34), smoothstep(0.08, 0.6, l)), green * 0.8);
   float orange = smoothstep(0.3, 0.75, (c.r - c.b) / max(high, 1e-3)) * (1.0 - green);
-  return mix(c, l * vec3(1.24, 0.96, 0.7), orange * 0.84);
+  c = mix(c, l * vec3(1.24, 0.96, 0.7), orange * 0.84);
+  // Slate can be a little purple. Not that purple.
+  float plum = smoothstep(0.05, 0.4, (min(c.r, c.b) - c.g) / max(high, 1e-3));
+  return mix(c, l * vec3(1.02, 0.96, 1.14), plum * 0.72);
 }
 
 /** One lobe of a highlight. */
@@ -177,7 +197,8 @@ vec3 irradiance = vec3(0.0);
   #ifdef OPAQUE
     // The one thing everybody looks at: a line of sun along every edge that turns away.
     float rim = facing * facing * facing * (0.35 + 0.65 * smoothstep(-0.4, 0.5, dot(w, normalize(vec3(uSunDir.x, 0.75, uSunDir.z)))));
-    reflectedLight.directSpecular += directionalLights[0].color * rim * (0.05 + 0.16 * material.diffuseColor) * filmShade;
+    // Under a weak sun the sky draws it instead: in fog or at night the car needs its outline most.
+    reflectedLight.directSpecular += max(directionalLights[0].color, uFillAbove) * rim * (0.05 + 0.16 * material.diffuseColor) * filmShade;
   #endif
   #ifdef USE_CLEARCOAT
     vec3 coat = geometryClearcoatNormal;

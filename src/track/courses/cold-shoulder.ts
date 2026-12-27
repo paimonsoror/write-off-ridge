@@ -122,23 +122,23 @@ function planColdShoulder(seed: number): CoursePlan {
   plan.ice(2086, 2.8 * m, 11, 2);
 
   plan.drop(2134, 1.8);
-  for (const lateral of [-7.2, 0.9, 6.9]) plan.pillar(2212, lateral, true);
-  plan.drift(2218, 3.9, 7, 1.8, 0.4);
+  for (const lateral of [-6.7, 3, 7.1]) plan.pillar(2214, lateral, true);
+  plan.drift(2222, 5, 7, 1.6, 0.4);
 
   plan.gate(2276, 3, 6.2);
   plan.drift(2302, -5, 11, 2.8, 0.55);
   plan.gate(2348, -3, 6);
-  plan.ice(2372, 2.2, 10, 3);
-  plan.gate(2420, 2.8, 6);
+  plan.ice(2374, 5.4, 10, 2.2);
+  plan.gate(2426, 2.6, 6.4);
 
   plan.bump(2470, 0.12, 1.8);
   for (const s of [2492, 2508, 2524, 2540]) for (const lateral of [-4.3, 4.3]) plan.prop('gate_pole', s, lateral);
 
-  // The ski jump. Everything after it is landing.
+  // The ski jump. Everything after it is landing. The big one is not for whoever has to stay on a saddle.
   plan.ramp(SKI_JUMP, -5.35, 2.5, 13, 5);
-  plan.ramp(SKI_JUMP, 0, 2.6, 13, 5);
-  plan.ramp(SKI_JUMP, 5.35, 2.5, 13, 5);
-  plan.gap(SKI_JUMP, 24, 5, 4.5, { landingGrade: 0.15, holdM: 80, easeM: 75 });
+  plan.ramp(SKI_JUMP, 0, 2.6, 8, 3);
+  plan.ramp(SKI_JUMP, 5.35, 2.5, 6.5, 3);
+  plan.gap(SKI_JUMP, 18, 5, 2, { landingGrade: 0.14, holdM: 50, easeM: 75 });
 
   return plan.finish({
     lengthM: LENGTH_M,

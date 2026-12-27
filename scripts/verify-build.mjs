@@ -1,13 +1,15 @@
 // Pre-deploy gate for the production bundle. Start `npm run preview` first, then:
-//   node scripts/verify-build.mjs [http://localhost:4173] [play|fps]
-// `play` checks assets, console, launch by click and keyboard, survival stages and restart leaks.
-// `fps` measures frame rate and needs a quiet computer. Leave it out for both, one after the other.
+//   node scripts/verify-build.mjs [http://localhost:4173] [play|fps|snow]
+// `play` checks assets, console, launch by click and keyboard, survival stages, courses and leaks.
+// `fps` measures frame rate and needs a quiet computer, `snow` only that on the snow course.
+// Leave it out for everything, one after the other.
 import { mkdirSync } from 'node:fs';
+import { LINEUP } from '../src/shared/vehicle-catalog.ts';
 import { launchBrowser } from './browser.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4173';
 const part = process.argv[3] ?? 'all';
-if (!['all', 'play', 'fps'].includes(part)) throw new Error(`Unknown part: ${part}`);
+if (!['all', 'play', 'fps', 'snow'].includes(part)) throw new Error(`Unknown part: ${part}`);
 const shots = '.shots/verify';
 mkdirSync(shots, { recursive: true });
 const problems = [];
@@ -154,7 +156,6 @@ async function checkSurvival({ page, issues }) {
   for (const name of ['Fourteen Buses', 'Low Tide']) {
     await page.getByRole('button', { name: /^where to/i }).click();
     await page.getByRole('button', { name: new RegExp(`^${name}`) }).click();
-    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: /^launch/i }).click();
     await phase(page, 'racing');
     await fastForward(page, 60 * 60);
@@ -181,8 +182,7 @@ async function checkSurvival({ page, issues }) {
 /** The tricycle, picked by clicking and ridden into the bumps far too fast: somebody has to come off. */
 async function checkRides({ page, issues }) {
   await page.getByRole('button', { name: /^where to/i }).click();
-  await page.getByRole('button', { name: /^downhill run/i }).click();
-  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /^write-off ridge/i }).click();
   await page.getByRole('radio', { name: /tricycle/i }).click();
   await page.getByRole('button', { name: /^launch/i }).click();
   await phase(page, 'racing');
@@ -209,6 +209,65 @@ async function checkRides({ page, issues }) {
   note('no console errors on a ride', issues.length === 0, issues.join(' | '));
 }
 
+/** Another way down, picked by clicking: driven, remembered, and gone from memory afterwards. */
+async function checkCourses({ page, issues }) {
+  const pick = async (name) => {
+    await page.getByRole('button', { name: /^where to/i }).click();
+    await page.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  };
+  await pick('Cold Shoulder Pass');
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${shots}/course-garage.png` });
+  await page.getByRole('button', { name: /^launch/i }).click();
+  await phase(page, 'racing');
+  await page.screenshot({ path: `${shots}/course-start.png` });
+  await fastForward(page, 60 * 240);
+  const run = await page.evaluate(() => {
+    const { summary } = window.__game;
+    const saved = JSON.parse(localStorage.getItem('write-off-ridge:v1')).courseRecords ?? {};
+    return summary && { course: summary.courseId, meters: Math.round(summary.telemetry.distanceMeters), outcome: summary.outcome, saved: Object.keys(saved) };
+  });
+  note('Cold Shoulder Pass is driven and remembered', run?.course === 'cold_shoulder' && run.meters > 100 && run.saved.includes('cold_shoulder'), JSON.stringify(run));
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: `${shots}/course-claim.png` });
+  await page.getByRole('button', { name: /tweak/i }).first().click();
+  await phase(page, 'garage');
+  // The game keeps the last place visited, so go by turns: whatever is left behind takes its scenery with it.
+  const trips = await page.evaluate(async () => {
+    const g = window.__game;
+    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    const seen = [];
+    for (let i = 0; i < 3; i++) {
+      for (const id of ['low_tide', 'cold_shoulder']) {
+        await g.travel(id);
+        g.launch();
+        for (let k = 0; k < 20; k++) await frame();
+        g.enterGarage();
+      }
+      seen.push({ ...g.renderer.info.memory });
+    }
+    return seen;
+  });
+  const [, second, last] = trips;
+  note('changing course leaves GPU memory flat', last.geometries <= second.geometries + 2 && last.textures <= second.textures + 1,
+    trips.map((m) => `${m.geometries}/${m.textures}`).join(' -> '));
+  note('no console errors on another course', issues.length === 0, issues.join(' | '));
+}
+
+/** A trailer nothing has touched arrives on the claim with all its walls. */
+async function checkTrailer({ page }) {
+  await page.getByRole('radio', { name: /big dolores/i }).click();
+  await page.getByRole('button', { name: /^launch/i }).click();
+  await phase(page, 'racing');
+  await page.waitForTimeout(1200);
+  await page.keyboard.press('Escape');
+  await phase(page, 'summary');
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${shots}/trailer-claim.png` });
+  const walls = await page.evaluate(() => window.__game.view.trailer.panels.map((p) => p.mesh.visible));
+  note('an untouched trailer keeps its walls on the claim', walls.length > 0 && walls.every(Boolean), `${walls.filter(Boolean).length} of ${walls.length}`);
+}
+
 async function checkLeaks(browser) {
   const { page, issues } = await open(browser, '/?debug=autopilot', { width: 640, height: 400 });
   await page.keyboard.press('Enter');
@@ -232,15 +291,14 @@ async function checkLeaks(browser) {
   // Hold the camera still first: scenery turning into view loads its geometry and looks like a leak.
   await page.evaluate(() => { window.__game.enterGarage(); window.__game.rig.frameOrbit({ spin: 0 }); });
   await page.waitForTimeout(1500);
-  const lap = () => page.evaluate(async () => {
+  const lap = () => page.evaluate(async (ids) => {
     const g = window.__game;
     const frame = () => new Promise((r) => requestAnimationFrame(r));
-    const ids = ['86_coupe', 'v12_wedge', 'muscle_gt', 'hyper_halo', 'baja_hauler', 'micro_van', 'sport_bike', 'dirt_bike', 'quad', 'moped', 'kick_scooter', 'tricycle'];
     for (const modelId of ids) { g.preview({ ...g.config, modelId }); await frame(); await frame(); }
     g.preview({ ...g.config, modelId: ids[0] });
     await frame(); await frame();
     return { geometries: g.renderer.info.memory.geometries, textures: g.renderer.info.memory.textures };
-  });
+  }, LINEUP);
   const most = async () => {
     const laps = [await lap(), await lap(), await lap()];
     return { geometries: Math.max(...laps.map((l) => l.geometries)), textures: Math.max(...laps.map((l) => l.textures)) };
@@ -254,12 +312,37 @@ async function checkLeaks(browser) {
   await page.close();
 }
 
-async function checkFrameRate(browser, size, seconds, camera = 'chase', ride = null) {
+/** How fast an empty page ticks right now. No game can beat that, and a busy computer drags it below 60. */
+async function browserBeat(browser, size) {
+  const page = await browser.newPage({ viewport: size });
+  await page.setContent('<body style="background:#234"></body>');
+  await page.waitForTimeout(500);
+  const beat = await page.evaluate(() => new Promise((resolve) => {
+    const times = [];
+    let last = performance.now();
+    const tick = (now) => {
+      times.push(now - last);
+      last = now;
+      if (times.length < 240) return requestAnimationFrame(tick);
+      times.splice(0, 5);
+      const sorted = [...times].sort((a, b) => a - b);
+      resolve({ fps: 1000 / (times.reduce((a, b) => a + b) / times.length), p95: sorted[Math.floor(sorted.length * 0.95)] });
+    };
+    requestAnimationFrame(tick);
+  }));
+  await page.close();
+  return beat;
+}
+
+async function checkFrameRate(browser, size, seconds, camera = 'chase', ride = null, course = null) {
+  const beat = await browserBeat(browser, size);
   const { page, issues } = await open(browser, '/?debug=autopilot', size);
-  await page.evaluate(([mode, modelId]) => {
+  await page.evaluate(([mode, modelId, course]) => {
     window.__game.cameraMode = mode;
     if (modelId) window.__game.preview({ ...window.__game.config, modelId });
-  }, [camera, ride]);
+    // Launching goes wherever the garage says.
+    window.__game.stageId = course;
+  }, [camera, ride, course]);
   await page.keyboard.press('Enter');
   await phase(page, 'racing');
   const stats = await page.evaluate((ms) => new Promise((resolve) => {
@@ -280,14 +363,15 @@ async function checkFrameRate(browser, size, seconds, camera = 'chase', ride = n
         fps: 1000 / (times.reduce((a, b) => a + b) / times.length),
         p95: sorted[Math.floor(sorted.length * 0.95)],
         worst: sorted.at(-1),
-        maxCalls, maxTris, pixelRatio: g.renderer.getPixelRatio(), distance: g.judge.distance,
+        maxCalls, maxTris, pixelRatio: g.renderer.getPixelRatio(), distance: g.judge.distance, course: g.course.id,
       });
     };
     requestAnimationFrame(tick);
   }), seconds * 1000);
-  await page.screenshot({ path: `${shots}/fps-${size.width}${ride ? `-${ride}` : ''}.png` });
-  note(`holds 60 FPS at ${size.width}x${size.height}, ${camera} camera${ride ? `, ${ride}` : ''}`, stats.fps > 57 && stats.p95 < 20,
-    `${stats.fps.toFixed(1)} fps, p95 ${stats.p95.toFixed(1)} ms, worst ${stats.worst.toFixed(0)} ms, ${stats.maxCalls} calls, ${(stats.maxTris / 1000).toFixed(0)}k tris, pixel ratio ${stats.pixelRatio}, reached ${stats.distance.toFixed(0)} m`);
+  await page.screenshot({ path: `${shots}/fps-${size.width}${ride ? `-${ride}` : ''}${course ? `-${course}` : ''}.png` });
+  const steady = beat.fps > 50 && stats.fps > Math.min(57, beat.fps - 1.5) && stats.p95 < Math.max(20, beat.p95 + 2);
+  note(`keeps up with the browser at ${size.width}x${size.height}, ${camera} camera${ride ? `, ${ride}` : ''}${course ? `, ${course}` : ''}`, steady && stats.course === course,
+    `${stats.fps.toFixed(1)} fps, empty page ${beat.fps.toFixed(1)}${beat.fps > 50 ? '' : ' (computer too busy to measure)'}, p95 ${stats.p95.toFixed(1)} ms, worst ${stats.worst.toFixed(0)} ms, ${stats.maxCalls} calls, ${(stats.maxTris / 1000).toFixed(0)}k tris, pixel ratio ${stats.pixelRatio}, reached ${stats.distance.toFixed(0)} m`);
   if (issues.length) note('no console errors during frame-rate run', false, issues.join(' | '));
   await page.close();
 }
@@ -314,17 +398,19 @@ async function onOnePage(checks) {
 }
 
 try {
-  if (part !== 'fps') {
+  if (part === 'all' || part === 'play') {
     // Loading the game is most of the work, so checks that can share a page do.
     await Promise.all([
       guard('plain load', checkPlainLoad(browser)),
       onOnePage({ 'player input': checkPlayerInput, 'cameras and replay': checkCamerasAndReplay }),
       onOnePage({ survival: checkSurvival, rides: checkRides }),
+      onOnePage({ courses: checkCourses, trailer: checkTrailer }),
       guard('leak check', checkLeaks(browser)),
     ]);
   }
-  if (part !== 'play') {
-    // Alone on the GPU, otherwise the numbers mean nothing.
+  // Alone on the GPU, otherwise the numbers mean nothing.
+  if (part !== 'play') await guard('frame rate in the snow', checkFrameRate(browser, { width: 1920, height: 1080 }, 14, 'chase', null, 'cold_shoulder'));
+  if (part === 'all' || part === 'fps') {
     await guard('frame rate 720p', checkFrameRate(browser, { width: 1280, height: 720 }, 14, 'cockpit'));
     await guard('frame rate 1080p', checkFrameRate(browser, { width: 1920, height: 1080 }, 18));
     await guard('frame rate on a ride', checkFrameRate(browser, { width: 1920, height: 1080 }, 12, 'chase', 'tricycle'));

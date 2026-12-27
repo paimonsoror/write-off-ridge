@@ -31,6 +31,12 @@ export interface CourseSpec {
   readonly sound: WeatherSound | null;
 }
 
+export interface IdolSpec {
+  s: number;
+  /** Metres to a unit; a face is about 7 by 10 units. */
+  size: number;
+}
+
 export interface LandSpec {
   /** Height of the finish above the water. */
   seaBelowFinish: number;
@@ -41,6 +47,8 @@ export interface LandSpec {
   peaks: number;
   /** Height of the ground at the foot of the cliff: a flat verge, or a bank to ride up. */
   bank: number;
+  /** Stretches with nothing on either side: a deck over the water, with a rail along both edges. A gap in one has no floor. */
+  open?: readonly (readonly [number, number])[];
   /** Where the road runs under rock, and how deep each arch is along the road. */
   arches: readonly number[];
   archHalfDepth: number;
@@ -48,6 +56,14 @@ export interface LandSpec {
   falls: readonly number[];
   /** What is out over the valley. */
   life: 'bay' | 'balloons' | 'none';
+  /** Arches with a waterfall across the road, by their place in `arches`. */
+  curtains?: readonly number[];
+  /** Stone faces in the cliff with water coming out of their mouths. */
+  idols?: readonly IdolSpec[];
+  /** Towers of rock standing in the valley. */
+  stacks?: number;
+  /** Where a rainbow comes down, distance and lateral: a real one, that you can reach. */
+  rainbow?: readonly [number, number];
 }
 
 export interface PaintSpec {
@@ -83,10 +99,13 @@ export interface PaintSpec {
   snow: readonly [number, number];
   /** The concrete columns are multiplied by this. */
   column: number;
+  idol?: number;
 }
 
 export interface PlantSpec {
-  tree: 'palm' | 'pine';
+  tree: 'palm' | 'pine' | 'blossom' | 'jungle';
+  /** A leafy tree's crown, underneath and on top. */
+  crown?: readonly [number, number];
   /** Woods on the mountainside. */
   woods: 'round' | 'pine';
   woodColors: readonly [number, number, number, number];

@@ -16,8 +16,11 @@ import type { CourseSpec } from './course-spec.ts';
 import { COAST } from './courses/coast.ts';
 import {
   BARREL_RADIUS,
+  COIN_RADIUS,
+  DUCK,
   PLOUGH,
   POLE,
+  POT,
   PROP_SHAPES,
   SNOWBALL_RADIUS,
   SNOWMAN,
@@ -35,6 +38,8 @@ import { createConditions } from '../weather/conditions.ts';
 import type { WeatherConditions } from '../weather/conditions.ts';
 import { clamp, createRng, hash2 } from './rng.ts';
 import { FlankGrid } from './flank-grid.ts';
+import { idolCollider, placeIdol } from './idols.ts';
+import type { IdolPlace } from './idols.ts';
 import { COLUMN_COUNT, COL_CLIFF_BASE, COL_LEDGE_EDGE, TERRAIN_START, TerrainGrid } from './terrain-grid.ts';
 
 export const RAIL_THICKNESS = 0.3;
@@ -50,6 +55,8 @@ export const GANTRY = { right: RAIL_LATERAL + 0.75, postHalf: 0.2, beamHalfDepth
 export const START_WALL_S = -56;
 
 export interface RailRun {
+  /** 1 on the valley side, -1 on the other edge of a bridge. */
+  side: 1 | -1;
   /** Inner-face stations along the course. */
   s: readonly number[];
   /** Starts after a break, so its end bends away from the road. */
@@ -62,7 +69,7 @@ const RAIL_FLARE_OFFSET = 1.5;
 /** Inner face of a rail. Flared ends guide a car sliding along the edge back in, instead of stopping it dead. */
 export function railLateral(run: RailRun, s: number): number {
   const t = Math.min(1, (s - run.s[0]!) / RAIL_FLARE_LENGTH);
-  return RAIL_LATERAL + (run.isFlared ? RAIL_FLARE_OFFSET * (1 - t) ** 2 : 0);
+  return run.side * (RAIL_LATERAL + (run.isFlared ? RAIL_FLARE_OFFSET * (1 - t) ** 2 : 0));
 }
 
 export interface GantrySpec {
@@ -113,6 +120,7 @@ export interface Course {
   palms: readonly PalmSpec[];
   billboards: readonly BillboardSpec[];
   arches: readonly ArchSpec[];
+  idols: readonly IdolPlace[];
   /** The barrier that closes the road after the run-out. */
   endWallS: number;
 }
@@ -157,6 +165,7 @@ export function createTrackLayout(seed = 1, spec: CourseSpec = COAST): CourseLay
     palms: buildPalms(spec, plan, line, terrain),
     billboards: buildBillboards(spec, line),
     arches: spec.land.arches.map((s, i) => ({ s, halfDepth: spec.land.archHalfDepth, seed: seed * 7 + i })),
+    idols: (spec.land.idols ?? []).map((idol) => placeIdol(line, terrain, idol)),
     endWallS,
   };
 
@@ -195,12 +204,14 @@ export function createTrackLayout(seed = 1, spec: CourseSpec = COAST): CourseLay
       const at = locate(p, hint);
       if (at.height < -9) return true;
       const edge = terrain.ledgeEdge(at.distance);
+      if (terrain.isOpen(at.distance)) return at.height < -2.2 && (Math.abs(at.lateral) > edge + 0.8 || at.height < -5);
       return (at.lateral > edge + 0.8 && at.height < -2.2) || at.lateral > edge + 30 || at.lateral < -60;
     },
     groundHeight: (p, hint) => {
       const at = locate(p, hint);
       const beyond = at.lateral - terrain.ledgeEdge(at.distance);
       const road = line.surfaceY(at.distance);
+      if (terrain.isOpen(at.distance)) return Math.abs(at.lateral) < terrain.ledgeEdge(at.distance) ? road : course.flank.sea;
       if (beyond <= 0) return road;
       // The steep bank between the ledge and the open mountainside.
       const bank = road - 12.5 * Math.min(1, beyond / 5.6);
@@ -226,9 +237,22 @@ function buildRails(plan: CoursePlan, terrain: TerrainGrid, endWallS: number): R
     const start = from;
     const bend = isFlared ? [1.5, 3, 5, 7.5, RAIL_FLARE_LENGTH].map((d) => start + d) : [];
     const inner = [...rowS, ...bend].filter((s) => s > start + 0.5 && s < cutStart - 0.5).sort((a, b) => a - b);
-    runs.push({ s: [start, ...new Set([...inner, cutStart])], isFlared });
+    runs.push({ side: 1, s: [start, ...new Set([...inner, cutStart])], isFlared });
     from = cutEnd;
     isFlared = cutEnd - cutStart > 5;
+  }
+  const bends = plan.railBreaksLeft ?? [];
+  for (const [open, end] of terrain.openStretches) {
+    let start = open;
+    let isBent = false;
+    const breaks = [...bends.filter(([a, b]) => a > open && b < end), ...plan.drops.filter((d) => d.s0 > open && d.s1 < end).map((d) => [d.s0 - 0.3, d.s1 + 0.3] as const), [end, end] as const];
+    for (const [cutStart, cutEnd] of breaks.toSorted((a, b) => a[0] - b[0])) {
+      const bend = isBent ? [1.5, 3, 5, 7.5, RAIL_FLARE_LENGTH].map((d) => start + d) : [];
+      const inner = [...rowS, ...bend].filter((s) => s > start + 0.5 && s < cutStart - 0.5).sort((a, b) => a - b);
+      runs.push({ side: -1, s: [start, ...new Set([...inner, cutStart])], isFlared: isBent });
+      start = cutEnd;
+      isBent = cutEnd - cutStart > 5;
+    }
   }
   return runs;
 }
@@ -236,7 +260,7 @@ function buildRails(plan: CoursePlan, terrain: TerrainGrid, endWallS: number): R
 function buildGantries(plan: CoursePlan, terrain: TerrainGrid): GantrySpec[] {
   return plan.zones.map((zone, i) => {
     const s = i === 0 ? 12 : zone.startM;
-    return { s, zone, kind: i === 0 ? 'start' : zone.id === 'run_out' ? 'finish' : 'zone', left: terrain.cliffFoot(s) - 0.35 };
+    return { s, zone, kind: i === 0 ? 'start' : zone.id === 'run_out' ? 'finish' : 'zone', left: terrain.isOpen(s) ? -GANTRY.right : terrain.cliffFoot(s) - 0.35 };
   });
 }
 
@@ -338,11 +362,11 @@ function buildColliders(course: Course): ColliderSpec[] {
   const valley = course.flank.valleyShape();
   add(valley.shape, valley.position, 'rock');
   for (const run of course.rails) {
-    add(railMesh(line, run), line.point(run.s[0], RAIL_LATERAL), 'metal');
+    add(railMesh(line, run), line.point(run.s[0], run.side * RAIL_LATERAL), 'metal');
     // Solid end facing the traffic. Set back a centimetre so nothing sliding along the rail finds it.
     add(
       { type: 'box', halfExtents: { x: RAIL_THICKNESS / 2 - 0.01, y: (RAIL_TOP - RAIL_BOTTOM) / 2, z: 0.08 } },
-      line.point(run.s[0] + 0.08, railLateral(run, run.s[0]) + RAIL_THICKNESS / 2 + 0.01, (RAIL_TOP + RAIL_BOTTOM) / 2),
+      line.point(run.s[0] + 0.08, railLateral(run, run.s[0]) + run.side * (RAIL_THICKNESS / 2 + 0.01), (RAIL_TOP + RAIL_BOTTOM) / 2),
       'metal',
       frameRotation(line.frame(run.s[0])),
     );
@@ -431,6 +455,11 @@ function buildColliders(course: Course): ColliderSpec[] {
       for (const face of [front, back]) points.push(face.inner[i - 1], face.inner[i], face.outer[i - 1], face.outer[i]);
       place(hull(points), 'rock');
     }
+  }
+
+  for (const idol of course.idols) {
+    const { shape, position, rotation } = idolCollider(idol);
+    add(shape, position, 'rock', rotation);
   }
 
   addEndWalls(line, course.endWallS, add);
@@ -601,7 +630,7 @@ export function triangleArea(p: ArrayLike<number>, a: number, b: number, c: numb
  * in 60 test slides, against none for this shape).
  */
 function railMesh(line: Centerline, run: RailRun): ColliderSpec['shape'] {
-  const origin = line.point(run.s[0], RAIL_LATERAL);
+  const origin = line.point(run.s[0], run.side * RAIL_LATERAL);
   const vertices: number[] = [];
   const indices: number[] = [];
   const faces = [
@@ -612,12 +641,13 @@ function railMesh(line: Centerline, run: RailRun): ColliderSpec['shape'] {
     const base = vertices.length / 3;
     run.s.forEach((s, i) => {
       for (const height of heights) {
-        const p = line.point(s, railLateral(run, s) + offset, height);
+        const p = line.point(s, railLateral(run, s) + run.side * offset, height);
         vertices.push(p.x - origin.x, p.y - origin.y, p.z - origin.z);
       }
       if (i === 0) return;
       const a = base + (i - 1) * 2;
-      indices.push(a, a + 2, a + 3, a, a + 3, a + 1);
+      if (run.side > 0) indices.push(a, a + 2, a + 3, a, a + 3, a + 1);
+      else indices.push(a, a + 3, a + 2, a, a + 1, a + 3);
     });
   }
   return { type: 'trimesh', vertices: new Float32Array(vertices), indices: new Uint32Array(indices) };
@@ -627,11 +657,11 @@ function railMesh(line: Centerline, run: RailRun): ColliderSpec['shape'] {
 
 /** The public layout has no names for what only one course has. The view goes by the plan. */
 const PUBLIC_KIND: Readonly<Record<PropPlan['kind'], DynamicPropSpec['kind']>> = {
-  barrel: 'barrel', cone: 'cone', crate: 'crate', snowman: 'barrel', snowball: 'barrel', gate_pole: 'cone',
+  barrel: 'barrel', cone: 'cone', crate: 'crate', snowman: 'barrel', snowball: 'barrel', gate_pole: 'cone', duck: 'cone', coin: 'cone', pot: 'barrel',
 };
 /** Room each takes up on the road, as half a side. */
 const PROP_SIZE: Readonly<Record<PropPlan['kind'], number>> = {
-  barrel: BARREL_RADIUS, cone: BARREL_RADIUS, crate: 0.6, snowman: SNOWMAN[0][1], snowball: SNOWBALL_RADIUS, gate_pole: POLE.half * 2,
+  barrel: BARREL_RADIUS, cone: BARREL_RADIUS, crate: 0.6, snowman: SNOWMAN[0][1], snowball: SNOWBALL_RADIUS, gate_pole: POLE.half * 2, duck: DUCK.body[1][0], coin: COIN_RADIUS, pot: POT.radius,
 };
 
 function buildProps(plan: CoursePlan, line: Centerline, terrain: TerrainGrid): DynamicPropSpec[] {
@@ -643,7 +673,7 @@ function buildProps(plan: CoursePlan, line: Centerline, terrain: TerrainGrid): D
       kind: PUBLIC_KIND[prop.kind],
       shape,
       massKg,
-      position: ledge ? { ...ledge, y: ledge.y + standHeight } : line.point(prop.s, prop.lateral, standHeight + 0.004),
+      position: ledge ? { ...ledge, y: ledge.y + standHeight } : line.point(prop.s, prop.lateral, standHeight + 0.004 + (prop.lift ?? 0)),
       rotation: frameRotation(line.frame(prop.s), prop.yaw),
     };
   });

@@ -108,6 +108,11 @@ export class GameAudio {
     if (this.ctx) this.weatherVoice.thunder(distance);
   }
 
+  /** Snow or water coming down, so many metres ahead. */
+  slide(distance: number, kind?: 'snow' | 'water'): void {
+    if (this.ctx) this.weatherVoice.slide(distance, kind);
+  }
+
   /** Muffle the outside world when the camera is in the driver's seat. */
   setInside(isInside: boolean): void {
     this.isInside = isInside;

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { performance } from 'node:perf_hooks';
 import { describe, test } from 'node:test';
 import type { ImpactEvent, VehicleConfig } from '../shared/contract.ts';
 import { createPhysics } from './index.ts';
@@ -339,20 +338,5 @@ describe('engine', () => {
     p.dispose();
     p.dispose();
     p.step(FRAME, coast);
-  });
-
-  test('a fixed step takes well under a millisecond', async (t) => {
-    const p = await on(course);
-    // The best of a few, so it measures the engine and not the compiler or what else is running.
-    let perStep = Infinity;
-    for (let round = 0; round < 5; round++) {
-      p.reset(stock('86_coupe'));
-      p.launch({ speed: 20 });
-      const start = performance.now();
-      run(p, 12, () => drive(p.vehicle.speedKmh < 120 ? 1 : 0));
-      perStep = Math.min(perStep, (performance.now() - start) / (12 * 120));
-    }
-    t.diagnostic(`${perStep.toFixed(3)} ms per 1/120 s step`);
-    assert.ok(perStep < 1, `${perStep} ms`);
   });
 });

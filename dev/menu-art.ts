@@ -82,6 +82,7 @@ interface Poster {
   sun?: Triple;
   shadows?: number;
   loose?: number;
+  hatch?: number;
 }
 
 /** Metres right, up and forward of the lip. */
@@ -99,8 +100,9 @@ const POSTERS: Record<string, Poster> = {
   cold_shoulder: {
     anchor: 1108,
     car: { model: 'ice_cream_truck', at: [0.1, 2.5, 30.4], turn: [-11, 18, 13], velocity: [0, 1, 26], droop: 0.08, lead: 0.6 },
-    camera: { from: [2.5, 0.8, 38.6], to: [-0.6, 3.3, 26], fov: 62, roll: 4 },
-    shadows: 70, loose: 3.1,
+    camera: { from: [2.5, 0.8, 38.6], to: [-0.6, 3.3, 26], fov: 52, roll: 4 },
+    // With the front of the slide right across the road. Snow looks dirty with strokes on it.
+    shadows: 70, loose: 4.44, hatch: 0,
   },
   forty_cars: {
     car: { model: 'muscle_gt', at: [0.1, -5.4, 45], turn: [-16, 14, 16], velocity: [0, -4, 26], droop: 0.12, lead: 0.6 },
@@ -151,12 +153,12 @@ const studios = new Map<string, Studio>();
 function poster(id: string, scale: number): HTMLCanvasElement {
   const course = COURSE_OF.get(id);
   // Courses hang sideways, jumps upright.
-  const [width, height] = course ? [1000 * scale, 700 * scale] : [900 * scale, 1000 * scale];
-  const { anchor, car, camera, sky, rays, sun = course ? undefined : [0.35, 0.4, 0.85], shadows = 70, loose } = POSTERS[id]!;
+  const [width, height] = course ? [1000 * scale, 700 * scale] : [620 * scale, 1000 * scale];
+  const { anchor, car, camera, sky, rays, sun = course ? undefined : [0.35, 0.4, 0.85], shadows = 70, loose, hatch = 0.8 } = POSTERS[id]!;
   const own = studios.get(id) ?? new Studio(document.getElementById('gl')!, course ? { course } : { stage: id });
   studios.set(id, own);
   const { lipMeters } = own.layout as unknown as { lipMeters: number };
-  const scene = own.shoot({ anchor: anchor ?? lipMeters, cars: [car], camera, sun, shadows, loose, sky: sky === undefined ? undefined : { color: sky, near: 60, far: 420 }, ink: { width: 1.5, weight: 1.5, hatch: 0.8 } }, width, height);
+  const scene = own.shoot({ anchor: anchor ?? lipMeters, cars: [car], camera, sun, shadows, loose, sky: sky === undefined ? undefined : { color: sky, near: 60, far: 420 }, ink: { width: 1.5, weight: 1.5, hatch } }, width, height);
   if (sky === undefined || !rays) return scene;
   const [out, ctx] = canvasOf(width, height);
   ctx.fillStyle = `#${sky.toString(16).padStart(6, '0')}`;
@@ -228,6 +230,7 @@ const shoot = (set: string, name: string, scale = 1): HTMLCanvasElement => (set 
 Object.assign(window, {
   __names: names,
   __poster: poster,
+  __posters: POSTERS,
   __cutout: (set: string, name: string, quality: number) => {
     const url = shoot(set, name).toDataURL('image/webp', quality);
     return url.slice(url.indexOf(',') + 1);

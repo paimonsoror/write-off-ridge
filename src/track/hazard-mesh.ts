@@ -223,11 +223,15 @@ function addRails(out: SpanBuilder, course: Course): void {
   const uv: [Uv, Uv, Uv, Uv] = [[0, 0], [1, 0], [1, 1], [0, 1]];
   for (const run of course.rails) {
     const lastIndex = run.s.length - 1;
+    const { side } = run;
+    /** Mirrored, a face has to be wound the other way round. */
+    const quad = (a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: Rgb | readonly [Rgb, Rgb, Rgb, Rgb]): void =>
+      side > 0 ? out.quad(a, b, c, d, uv, color) : out.quad(b, a, d, c, uv, typeof color[0] === 'number' ? color : ([color[1], color[0], color[3], color[2]] as [Rgb, Rgb, Rgb, Rgb]));
     for (let i = 0; i <= lastIndex; i++) {
       const s = run.s[i];
       const f = line.frame(s);
       out.span(s, i < lastIndex ? run.s[i + 1] : s + 0.1);
-      const post = line.point(s, railLateral(run, s) + 0.2, RAIL_TOP / 2 - 0.2);
+      const post = line.point(s, railLateral(run, s) + side * 0.2, RAIL_TOP / 2 - 0.2);
       const k = (v: Vec3, l: number): Vec3 => ({ x: v.x * l, y: v.y * l, z: v.z * l });
       out.box(post, k(f.right, 0.07), k(f.up, RAIL_TOP / 2 + 0.15), k(f.tangent, -0.06), POST);
       if (i === lastIndex) continue;
@@ -237,22 +241,22 @@ function addRails(out: SpanBuilder, course: Course): void {
         const [in1, h1, c1] = profile[j];
         // The slot between the beams is open.
         if (j === 5) continue;
-        const a = line.point(n, railLateral(run, n) + in0, h0);
-        const b = line.point(s, railLateral(run, s) + in0, h0);
-        const c = line.point(s, railLateral(run, s) + in1, h1);
-        const d = line.point(n, railLateral(run, n) + in1, h1);
-        out.quad(a, b, c, d, uv, [c0, c0, c1, c1]);
+        const a = line.point(n, railLateral(run, n) + side * in0, h0);
+        const b = line.point(s, railLateral(run, s) + side * in0, h0);
+        const c = line.point(s, railLateral(run, s) + side * in1, h1);
+        const d = line.point(n, railLateral(run, n) + side * in1, h1);
+        quad(a, b, c, d, [c0, c0, c1, c1]);
       }
       for (const [low, high] of [[RAIL_BOTTOM + 0.18, RAIL_BOTTOM + 0.62], [RAIL_TOP - 0.34, RAIL_TOP]]) {
-        out.quad(
-          line.point(s, railLateral(run, s) + 0.11, low), line.point(n, railLateral(run, n) + 0.11, low),
-          line.point(n, railLateral(run, n) + 0.11, high), line.point(s, railLateral(run, s) + 0.11, high), uv, RAIL_BACK);
+        quad(
+          line.point(s, railLateral(run, s) + side * 0.11, low), line.point(n, railLateral(run, n) + side * 0.11, low),
+          line.point(n, railLateral(run, n) + side * 0.11, high), line.point(s, railLateral(run, s) + side * 0.11, high), RAIL_BACK);
       }
     }
     // Bright terminals wherever a run starts or stops.
     for (const s of [run.s[0], run.s[lastIndex]]) {
       const f = line.frame(s);
-      const c = line.point(s, railLateral(run, s) + RAIL_THICKNESS / 2, (RAIL_TOP + RAIL_BOTTOM) / 2);
+      const c = line.point(s, railLateral(run, s) + (side * RAIL_THICKNESS) / 2, (RAIL_TOP + RAIL_BOTTOM) / 2);
       out.span(s, s);
       out.box(
         c,

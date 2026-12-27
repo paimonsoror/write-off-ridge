@@ -11,8 +11,10 @@ export interface AutopilotOptions {
   rampKmh?: number;
   /** Typical steering error, metres of lateral wander. 0 = robot. */
   wander?: number;
-  /** Space kept from solid obstacles beyond the car's half width, metres. */
+  /** Space kept from solid obstacles beyond `halfWidth`, metres. */
   clearance?: number;
+  /** Of the vehicle, metres. */
+  halfWidth?: number;
   seed?: number;
 }
 
@@ -28,8 +30,8 @@ const CAR_HALF_WIDTH = 1.0;
 const BLOCKED = 1e6;
 
 export function createAutopilot(track: TrackLayout, options: AutopilotOptions = {}): Autopilot {
-  const { cruiseKmh = 105, rampKmh = 100, wander = 0, clearance = 0.5, seed = 1 } = options;
-  const line = planLine(track, clearance);
+  const { cruiseKmh = 105, rampKmh = 100, wander = 0, clearance = 0.5, halfWidth = CAR_HALF_WIDTH, seed = 1 } = options;
+  const line = planLine(track, clearance, halfWidth);
   const lineAt = (distance: number) => {
     const f = Math.min(line.length - 1.001, Math.max(0, distance / STATION_M));
     const i = Math.floor(f);
@@ -95,9 +97,9 @@ export function createAutopilot(track: TrackLayout, options: AutopilotOptions = 
 }
 
 /** Viterbi search over lateral offsets: dodge solids, favour gentle ramps, avoid bumps, stay smooth. */
-function planLine(track: TrackLayout, clearance: number): Float32Array {
+function planLine(track: TrackLayout, clearance: number, halfWidth: number): Float32Array {
   const stations = Math.ceil(track.lengthMeters / STATION_M) + 40;
-  const edge = track.roadWidth / 2 - CAR_HALF_WIDTH - 0.6;
+  const edge = track.roadWidth / 2 - halfWidth - 0.6;
   const lanes: number[] = [];
   for (let x = -edge; x <= edge + 1e-6; x += LATERAL_STEP) lanes.push(x);
   const width = lanes.length;
@@ -106,7 +108,7 @@ function planLine(track: TrackLayout, clearance: number): Float32Array {
   for (let i = 0; i < stations; i++) {
     for (let j = 0; j < width; j++) cost[i * width + j] = 0.004 * lanes[j]! * lanes[j]!;
   }
-  for (const o of track.obstacles) applyCost(o, cost, stations, lanes, clearance);
+  for (const o of track.obstacles) applyCost(o, cost, stations, lanes, clearance, halfWidth);
 
   // At most one lateral step per station, i.e. 0.5 m across per 4 m along.
   const total = cost.slice(0, width);
@@ -139,7 +141,9 @@ function planLine(track: TrackLayout, clearance: number): Float32Array {
   return smooth;
 }
 
-function applyCost(o: ObstacleInfo, cost: Float64Array, stations: number, lanes: number[], clearance: number): void {
+function applyCost(
+  o: ObstacleInfo, cost: Float64Array, stations: number, lanes: number[], clearance: number, halfWidth: number,
+): void {
   const lead = o.isSolid ? 5 : 2;
   const first = Math.max(0, Math.floor((o.distance - lead) / STATION_M));
   const last = Math.min(stations - 1, Math.ceil((o.distance + o.length + lead) / STATION_M));
@@ -148,12 +152,12 @@ function applyCost(o: ObstacleInfo, cost: Float64Array, stations: number, lanes:
       const beyond = Math.abs(lanes[j]! - o.lateral) - o.halfWidth;
       const at = i * lanes.length + j;
       if (o.isSolid) {
-        if (beyond < CAR_HALF_WIDTH + clearance * 0.4) cost[at]! += BLOCKED;
-        else if (beyond < CAR_HALF_WIDTH + clearance) cost[at]! += 40;
+        if (beyond < halfWidth + clearance * 0.4) cost[at]! += BLOCKED;
+        else if (beyond < halfWidth + clearance) cost[at]! += 40;
       } else if (o.kind === 'ramp') {
         // Take ramps squarely: hanging a wheel off the side rolls the car.
-        if (beyond > -CAR_HALF_WIDTH - 0.3 && beyond < CAR_HALF_WIDTH) cost[at]! += 60;
-      } else if (o.kind !== 'gap' && beyond < CAR_HALF_WIDTH) {
+        if (beyond > -halfWidth - 0.3 && beyond < halfWidth) cost[at]! += 60;
+      } else if (o.kind !== 'gap' && beyond < halfWidth) {
         cost[at]! += o.kind === 'prop' ? 6 : 2;
       }
     }

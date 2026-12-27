@@ -54,18 +54,18 @@ const COAST_FILM: Mood = {
 
 const COLD_FILM: Mood = {
   ...COAST_FILM,
-  sun: [0.8, 0.3, 0.2],
-  sunlight: [0xffb48a, 6.2],
-  fill: { above: [0x7f9fe6, 2.0], sunward: [0xffcfc0, 1.3], away: [0x9aaee6, 1.25], ground: [0xb4c0ea, 1.2], cliff: [0xa8b2dc, 0.5] },
-  haze: { toSun: [0xffc4a4, 1.2], away: [0xb2bee4, 0.95], density: 1 / 1000, thins: 110 },
+  sun: [0.8, 0.44, 0.24],
+  sunlight: [0xffd3b6, 5.8],
+  fill: { above: [0xa4bdf6, 2.3], sunward: [0xffdcd2, 1.5], away: [0xaebcf0, 1.4], ground: [0xc8d0f0, 1.2], cliff: [0xb4bce2, 0.5] },
+  haze: { toSun: [0xffc9ae, 1.25], away: [0xecc8d6, 1.0], density: 1 / 1150, thins: 110 },
   sky: {
-    zenith: [0x3158a8, 0.85], middle: [0x86a4e0, 1.0], low: [0xffd9c8, 1.05], glow: [0xffa468, 1.6],
+    zenith: [0x3f6cc4, 0.95], middle: [0x9db4ee, 1.05], low: [0xffd0c4, 1.15], glow: [0xffa878, 1.6],
     cloudLit: [0xffdcc6, 1.5], cloudShade: [0x8790c6, 0.85], land: [0x6c7cae, 0.7], landLit: [0xd8d2e6, 0.85],
   },
   // The valley is full of cloud.
-  sea: { deep: 0xaab6e6, shallow: 0xffeee6, glitter: 0.12 },
+  sea: { deep: 0xc4c4ec, shallow: 0xffeee6, glitter: 0.12 },
   floor: [0xc9d2ee, 0.9],
-  exposure: 0.6,
+  exposure: 0.68,
   saturation: 1.05,
 };
 
@@ -98,8 +98,9 @@ const COAST_TABLE: Mood = {
 /** The same table with a dusting of icing sugar. */
 const COLD_TABLE: Mood = {
   ...COAST_TABLE,
-  sunlight: [0xfff4ec, 4.2],
-  sky: { ...COAST_TABLE.sky, zenith: [0x8fa8dc, 0.95], middle: [0xc4d2f0, 1.0], low: [0xffe6e0, 1.0], land: [0xa9b6de, 0.95], landLit: [0xf4d9dc, 0.98] },
+  sunlight: [0xfff4ec, 4.4],
+  haze: { toSun: [0xffece6, 1.3], away: [0xe2e4f6, 1.3], density: 1 / 4200, thins: 240 },
+  sky: { ...COAST_TABLE.sky, zenith: [0x7ba0ea, 1.05], middle: [0xb4ccf6, 1.2], low: [0xffdfd8, 1.35], land: [0xc6cdec, 1.15], landLit: [0xf4d9dc, 0.98] },
   sea: { deep: 0xb9c4ea, shallow: 0xf6f2f6, glitter: 0 },
 };
 
@@ -108,6 +109,10 @@ export interface CourseLight {
   toSun: THREE.Vector3;
   sunColor: THREE.Color;
   sunPower: number;
+  /** Light from the whole sky and off the ground. */
+  above: THREE.Color;
+  below: THREE.Color;
+  fillPower: number;
   zenith: THREE.Color;
   middle: THREE.Color;
   haze: THREE.Color;
@@ -116,39 +121,64 @@ export interface CourseLight {
 }
 
 const COAST_POWER = 3.9;
+const COAST_FILL = 1.7;
 const COAST_SIGHT = 2300;
 
-/** A mood for a course nobody has painted one for: the coast's, moved to that course's sun, sky, haze and brightness. */
-function moodFrom(base: Mood, { toSun, sunColor, sunPower, zenith, middle, haze, sight }: CourseLight): Mood {
+const { clamp, lerp, smoothstep } = THREE.MathUtils;
+const lightness = ({ r, g, b }: THREE.Color): number => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+/**
+ * A mood for a course nobody has painted one for: the coast's, moved to that course's own sun, sky,
+ * haze, dark and fog. Nothing here may count on a bright sun. Some courses have none.
+ */
+function moodFrom(base: Mood, { toSun, sunColor, sunPower, above, below, fillPower, zenith, middle, haze, sight }: CourseLight): Mood {
   const share = Math.min(1.2, sunPower / COAST_POWER);
   // Under cloud there is little sun and much sky. The picture is exposed for what there is.
-  const dull = THREE.MathUtils.clamp(1 - share, 0, 1);
-  const blend = (hex: number, with_: THREE.Color, amount: number): number => new THREE.Color(hex).lerp(with_, amount).getHex();
-  const grey = haze.clone().lerp(zenith, 0.35);
+  const dull = clamp(1 - share, 0, 1);
+  // Night is where the horizon itself is dark, whatever stands in the sky.
+  const day = clamp(lightness(haze) * 1.6, 0.03, 1);
+  const fog = 1 - smoothstep(sight, 180, 1300);
+  const fill = Math.min(1.4, fillPower / COAST_FILL);
+  /** The coast's colour, as dark as it is here, on its way to one of the course's own. */
+  const blend = (hex: number, own: THREE.Color, amount: number): number => new THREE.Color(hex).multiplyScalar(day).lerp(own, amount).getHex();
+  const grey = haze.clone().lerp(zenith, 0.35 * (1 - fog));
+  const own = (tint: Tint, color: THREE.Color, amount: number, power = 1): Tint => [blend(tint[0], color, amount), tint[1] * power];
   return {
     ...base,
-    sun: [toSun.x, toSun.y * 0.72, toSun.z],
-    sunlight: [blend(base.sunlight[0], sunColor, 0.6), base.sunlight[1] * share],
+    sun: [toSun.x, Math.max(0.22, toSun.y * 0.72), toSun.z],
+    sunlight: [new THREE.Color(base.sunlight[0]).lerp(sunColor, 0.6).getHex(), base.sunlight[1] * share],
     fill: {
-      ...base.fill,
-      above: [blend(base.fill.above[0], grey, 0.5), base.fill.above[1]],
-      sunward: [blend(base.fill.sunward[0], haze, 0.6), base.fill.sunward[1]],
-      away: [blend(base.fill.away[0], haze, 0.5), base.fill.away[1]],
+      above: own(base.fill.above, above, 0.7, fill),
+      sunward: own(base.fill.sunward, haze, 0.7, fill),
+      away: own(base.fill.away, haze, 0.7, fill),
+      ground: own(base.fill.ground, below, 0.7, fill),
+      cliff: own(base.fill.cliff, below, 0.5, fill * share),
     },
-    haze: { toSun: [blend(haze.getHex(), sunColor, 0.4), 1.05 - 0.2 * dull], away: [haze.getHex(), 0.95 - 0.2 * dull], density: (base.haze.density * COAST_SIGHT) / Math.max(300, sight), thins: base.haze.thins },
+    haze: {
+      toSun: [haze.clone().lerp(sunColor, 0.4 * share * day * (1 - 0.7 * fog)).getHex(), 1.05 - 0.1 * dull],
+      away: [haze.getHex(), 0.95],
+      // In fog, what the course hides has to stay hidden.
+      density: lerp(base.haze.density * COAST_SIGHT, 2.9, fog) / Math.max(40, sight),
+      thins: lerp(base.haze.thins, 400, fog),
+    },
     sky: {
-      ...base.sky,
-      zenith: [zenith.getHex(), 0.9],
-      middle: [middle.getHex(), 1],
+      zenith: [zenith.clone().lerp(haze, 0.85 * fog).getHex(), 0.95],
+      middle: [middle.clone().lerp(haze, 0.95 * fog).getHex(), 1],
       low: [haze.getHex(), 1],
-      glow: [base.sky.glow[0], base.sky.glow[1] * share * share],
-      cloudLit: [blend(base.sky.cloudLit[0], haze, 0.3 + 0.5 * dull), base.sky.cloudLit[1] * (0.5 + 0.5 * share)],
-      cloudShade: [blend(base.sky.cloudShade[0], grey, 0.4), base.sky.cloudShade[1]],
+      glow: [base.sky.glow[0], base.sky.glow[1] * share * share * day * (1 - 0.8 * fog)],
+      cloudLit: own(base.sky.cloudLit, haze, Math.min(1, 0.3 + 0.5 * dull + fog), 0.5 + 0.5 * share),
+      cloudShade: own(base.sky.cloudShade, grey, Math.min(1, 0.4 + fog)),
+      land: own(base.sky.land, haze, Math.min(1, 0.2 + fog)),
+      landLit: own(base.sky.landLit, haze, Math.min(1, 0.2 + fog)),
     },
-    clouds: base.clouds + dull * 0.5,
-    cirrus: base.cirrus + dull,
+    clouds: (base.clouds + dull * 0.5) * (1 - fog),
+    cirrus: (base.cirrus + dull) * (1 - fog),
     sea: { deep: blend(base.sea.deep, grey, 0.2 + 0.4 * dull), shallow: blend(base.sea.shallow, grey, 0.2 + 0.4 * dull), glitter: base.sea.glitter * share * share },
-    exposure: base.exposure * (1 + 0.45 * dull),
+    floor: own(base.floor, below, 0.3),
+    // Eyes get used to the dark, but not so well that it stops being dark.
+    exposure: base.exposure * (1 + 0.45 * dull * day + 1.1 * (1 - day)),
+    saturation: lerp(base.saturation, 1, 0.5 * fog),
+    glow: base.glow * (1 + 0.8 * (1 - day)),
   };
 }
 

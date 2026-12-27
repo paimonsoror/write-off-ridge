@@ -10,7 +10,8 @@ import { StuntTracker } from '../src/core/stunt-tracker.ts';
 import { createPhysics } from '../src/physics/index.ts';
 import { type RunOutcome, type VehicleConfig, type VehicleModelId } from '../src/shared/contract.ts';
 import { FLEET_CATALOG } from '../src/shared/fleet-catalog.ts';
-import { clampConfig, isRide, LINEUP, stockConfig, VEHICLE_ORDER } from '../src/shared/vehicle-catalog.ts';
+import { clampConfig, isRide, LINEUP, specOf, stockConfig, VEHICLE_ORDER } from '../src/shared/vehicle-catalog.ts';
+import { LOOKS } from '../dev/track-looks.ts';
 import { courseById } from '../src/track/courses/index.ts';
 import { createTrackLayout } from '../src/track/layout.ts';
 
@@ -53,8 +54,11 @@ const TIME_LIMIT_S = 420;
 /** Give up on a car that is alive but going nowhere, e.g. shuttling between two pillars. */
 const NO_PROGRESS_S = 20;
 
+/** Unfinished courses too. */
+const findCourse = (id: string) => LOOKS.find((look) => look.id === id) ?? courseById(id);
+
 async function createRunner(course: string): Promise<(job: Job) => Result> {
-  const track = createTrackLayout(1, courseById(course));
+  const track = createTrackLayout(1, findCourse(course));
   const physics = await createPhysics(track);
   const judge = new RunJudge(track);
   const stunts = new StuntTracker();
@@ -65,7 +69,9 @@ async function createRunner(course: string): Promise<(job: Job) => Result> {
     judge.reset();
     subject.reset();
     stunts.reset();
-    const pilot = createAutopilot(track, { ...DRIVERS[job.driver], seed: job.seed });
+    // Never less than the driver's own idea of a car, so tables for ordinary cars stay comparable.
+    const halfWidth = Math.max(1, specOf(job.car).halfExtents.x);
+    const pilot = createAutopilot(track, { ...DRIVERS[job.driver], halfWidth, seed: job.seed });
     const byCourseZone: Record<string, number> = {};
     const log: string[] = [];
     let outcome: RunOutcome | null = null;
@@ -152,7 +158,7 @@ if (!isMainThread) {
   );
   // Somebody is probably playing the game on this machine.
   const threads = Math.max(1, Math.min(jobs.length, Number(opt('threads') ?? Math.min(3, availableParallelism() - 2))));
-  const course = courseById(opt('course') ?? 'coast').id;
+  const course = findCourse(opt('course') ?? 'coast').id;
   const started = performance.now();
   // Shared queue, slowest drivers first, so no thread idles while another works through a backlog.
   const queue = jobs.toSorted((a, b) => DRIVERS[a.driver]!.cruiseKmh! - DRIVERS[b.driver]!.cruiseKmh!);

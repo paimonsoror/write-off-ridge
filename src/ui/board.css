@@ -1,151 +1,185 @@
-/* The wall of travel posters, over the garage. */
+/* The wall of posters, over the garage. The pictures are bold; the words under them are not. */
 .wo-ui .board {
-  font-size: clamp(11px, min(1.25vw, 2.22vh), 40px);
   position: absolute;
   inset: 0;
   z-index: 5;
   display: grid;
-  grid-template: repeat(2, minmax(0, 1fr)) / repeat(var(--columns), minmax(0, 1fr));
-  gap: 1em;
-  padding: 1em;
-  background: var(--ink);
+  grid-template: auto auto minmax(0, 1fr) auto minmax(0, 1.45fr) / minmax(0, 1fr);
+  gap: 0.4em;
+  padding: 0.7em 0.9em 0.9em;
+  background: var(--paper);
   pointer-events: auto;
 
   header {
-    grid-column: span var(--spare);
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
-    padding: 0.6em 0.4em 0.4em;
-    color: #fff;
   }
   h2 {
-    font-size: 3.1em;
-    font-weight: 900;
-    line-height: 0.98;
-    letter-spacing: -0.01em;
-    transform: skewX(-6deg);
-    transform-origin: 0 0;
+    padding-top: 0.12em;
+    font-size: 1.35em;
+    font-weight: 800;
   }
-  header p {
-    font: 400 1.9em / 1 var(--font-pen);
-    color: var(--yellow);
+  h3 {
+    padding-top: 0.2em;
+    font-size: max(12px, 0.86em);
+    font-weight: 600;
+    color: var(--quiet);
   }
   .board-back {
-    padding: 0.5em 0.9em 0.3em;
-    font-size: 1.1em;
-    font-weight: 900;
-    color: var(--ink);
-    background: var(--yellow);
+    padding: 0.35em 0.7em 0.2em;
+    font-weight: 600;
+    border: var(--rule);
+    border-radius: 0.25em;
   }
   .board-back:hover {
-    background: #fff;
+    background: var(--pointed);
   }
   .board-back kbd {
     margin-left: 0.6em;
+    color: var(--ink);
+    background: #e1e8df;
+    font-size: max(12px, 0.86em);
   }
 
+  /* Picture, targets, words: each on one line across the row, however long the names are. */
+  .posters {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 0 0.8em;
+  }
   .poster {
-    position: relative;
-    display: flex;
-    flex-direction: column-reverse;
+    display: grid;
+    grid-row: 1 / -1;
+    grid-template-rows: subgrid;
     min-width: 0;
-    overflow: hidden;
     text-align: left;
-    background: var(--paper);
-    outline: 0.22em solid var(--paper);
-    transition: transform 0.18s var(--spring);
+    transition: transform 0.15s ease-out;
   }
   .poster-picture {
     position: relative;
-    flex: 1;
+    grid-row: 1;
     min-height: 0;
     overflow: hidden;
   }
+  .poster-picture > svg {
+    position: absolute;
+    inset: 0;
+    width: 34%;
+    margin: auto;
+    color: var(--paper);
+  }
   .poster img {
+    position: relative;
     display: block;
     width: 100%;
     max-width: none;
     height: 100%;
     object-fit: cover;
-    /* A bit more sky, which is where the signs hang. */
-    object-position: 50% 22%;
-    transition: transform 0.3s ease-out;
-  }
-  .poster-name {
-    position: relative;
-    z-index: 1;
-    padding: 0.55em 0.6em 0.3em;
-    color: #fff;
-    background: var(--ink);
-  }
-  .poster-name strong {
-    display: block;
-    font-size: 1.54em;
-    font-weight: 900;
-    line-height: 1;
-    letter-spacing: -0.01em;
-    transform: skewX(-6deg);
-    transform-origin: 0 100%;
-  }
-  .poster-name span {
-    font-weight: 700;
-  }
-  .poster-brief {
-    position: absolute;
-    left: 0.6em;
-    right: 0.6em;
-    bottom: 0.5em;
-    padding: 0.45em 0.6em 0.25em;
-    font-weight: 700;
-    line-height: 1.15;
-    background: var(--paper);
-    border: 0.16em solid var(--ink);
-    opacity: 0;
-    transform: translateY(0.6em);
-    transition:
-      opacity 0.12s,
-      transform 0.16s;
   }
   .targets {
-    position: relative;
-    z-index: 1;
     display: block;
+    grid-row: 2;
     width: 100%;
-    padding: 0.25em 0.4em 0.2em;
+    padding: 0.3em 0.3em 0;
+  }
+  .poster-text {
+    grid-row: 3;
+    padding: 0.4em 0.5em 0.3em;
+    line-height: 1.2;
+  }
+  .poster-text strong {
+    display: block;
+    font-size: 1.1em;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+  .poster-text small {
+    color: var(--quiet);
+  }
+  .runs .poster-brief {
+    display: block;
+    margin-top: 0.2em;
+  }
+  .runs.is-wide {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .runs.is-wide .poster {
+    grid-template-columns: 15em minmax(0, 1fr);
+  }
+  .runs.is-wide .poster-picture {
+    grid-column: 2;
+  }
+  .runs.is-wide .poster-text {
+    grid-row: 1;
+    grid-column: 1;
+    padding-top: 0.7em;
+  }
+
+  .jumps .poster-brief {
+    position: absolute;
+    inset: auto 0 0;
+    padding: 0.5em 0.6em 0.4em;
+    line-height: 1.2;
     background: var(--paper);
-    border-top: 0.16em solid var(--ink);
+    opacity: 0;
+    transition: opacity 0.12s;
   }
-  .target-ticks {
-    fill: none;
-    stroke: var(--pen);
-    stroke-width: 1.5;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+  .jumps .poster:is(:hover, :focus-visible) .poster-brief {
+    opacity: 1;
   }
-  /* The black-on-white sign American highways have for people going too slowly. */
-  .poster-speed {
+
+  /* The black-on-white sign American highways have for people going too slowly, and one for the sky. */
+  .poster-speed,
+  .poster-sky {
     position: absolute;
     right: 0.5em;
     top: 0.5em;
-    padding: 0.4em 0.5em 0.2em;
-    font-size: 0.78em;
-    font-weight: 800;
+    font-size: max(12px, 0.8em);
+    font-weight: 700;
     line-height: 1;
     text-align: center;
-    color: #000;
-    background: #fff;
-    border: 0.16em solid #000;
-    border-radius: 0.35em;
-    outline: 0.14em solid #fff;
+    background: var(--paper);
+    border-radius: 0.25em;
+  }
+  .poster-speed {
+    padding: 0.4em 0.45em 0.2em;
   }
   .poster-speed b {
     display: block;
-    font-size: 2.1em;
+    font-size: 1.7em;
     font-weight: 900;
-    line-height: 0.95;
-    letter-spacing: -0.02em;
+    line-height: 1;
+  }
+  /* Narrow posters: one line along the top, or it hides whoever is jumping. */
+  @media (max-width: 1500px) {
+    .poster-speed {
+      inset: 0 0 auto;
+      padding: 0.35em 0 0.15em;
+      font-weight: 600;
+      border-radius: 0;
+      white-space: nowrap;
+    }
+    .poster-speed b {
+      display: inline;
+      font-size: 1em;
+    }
+    .jumps .poster-best,
+    .jumps .poster-stamp {
+      top: auto;
+      bottom: 0.4em;
+    }
+  }
+  /* The big one behind it is enough. */
+  img[src^='data:'] + .poster-sky {
+    display: none;
+  }
+  .poster-sky svg {
+    display: block;
+    width: 2.6em;
+    padding: 0.35em;
   }
   .poster-best,
   .poster-stamp {
@@ -155,44 +189,34 @@
     font-style: normal;
   }
   .poster-best {
-    padding: 0.15em 0.5em 0;
-    font: 400 1.5em / 1.05 var(--font-pen);
+    padding: 0.2em 0.5em 0;
+    font: 400 1.25em / 1.05 var(--font-pen);
     color: var(--pen);
     background: var(--paper);
-    border: 0.1em solid var(--ink);
-    transform: rotate(-3deg);
+    transform: rotate(-2deg);
   }
   .poster-stamp {
-    padding: 0.22em 0.4em 0.02em;
-    font-size: 1.2em;
-    font-weight: 900;
+    padding: 0.4em 0.6em 0.2em;
+    font-weight: 800;
+    line-height: 1;
     color: #fff;
     background: var(--green);
-    border: 0.14em solid #fff;
-    outline: 0.12em solid var(--ink);
-    transform: rotate(-5deg);
+    transform: rotate(-3deg);
   }
-  .poster:hover,
-  .poster:focus-visible {
-    z-index: 1;
-    transform: scale(1.06) rotate(-1.2deg);
+  .target-ticks {
+    fill: none;
+    stroke: var(--pen);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
-  .poster:is(:hover, :focus-visible) .poster-brief {
-    opacity: 1;
-    transform: none;
-  }
-  .poster:is(:hover, :focus-visible) img {
-    transform: scale(1.05);
+
+  .poster:hover {
+    background: var(--pointed);
+    transform: translateY(-0.25em);
   }
   .poster[aria-pressed='true'] {
-    outline: 0.4em solid var(--yellow);
-  }
-  .poster[aria-pressed='true'] .poster-name {
-    color: var(--ink);
-    background: var(--yellow);
-  }
-  .poster:focus-visible {
-    outline: 0.4em solid #fff;
-    box-shadow: 0 0 0 0.75em var(--pen);
+    background: var(--picked);
+    box-shadow: 0 0.16em 0 var(--ink);
   }
 }

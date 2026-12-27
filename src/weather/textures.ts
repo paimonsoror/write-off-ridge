@@ -85,6 +85,8 @@ export function snowGroundTexture(anisotropy: number): THREE.CanvasTexture {
 /** Half the width of the ploughed lane's sheet beyond the lane itself, metres. */
 export const LANE_MARGIN_M = 0.8;
 export const LANE_TILE_M = 16;
+/** Beyond the margin, how far the torn edge reaches into the sheet, as a share of its width. Inside that nothing shows through. */
+export const LANE_TORN = 0.095;
 
 /** Wet asphalt the plough has bared, fading into torn snow at both sides. `halfWidth` in metres. */
 export function ploughedLaneTexture(anisotropy: number, halfWidth: number): THREE.CanvasTexture {

@@ -41,7 +41,10 @@ const PIT_CREST: readonly { sink: number; slope: number }[] = [
   { sink: 0.75, slope: Math.tan((17 * Math.PI) / 180) },
   { sink: 0.25, slope: Math.tan((8 * Math.PI) / 180) },
 ];
-const VERGE_LATERAL = RAIL_LATERAL + 0.55;
+export const VERGE_LATERAL = RAIL_LATERAL + 0.55;
+/** Where the deck of an open stretch ends, a hand's breadth outside its rails, and how thick it is. */
+export const DECK_HALF = VERGE_LATERAL + 0.35;
+export const DECK_THICK = 1.2;
 
 /** What the cells between this row and the next are. */
 export type Strip = 'road' | 'pit' | 'drop' | 'beyond';
@@ -64,6 +67,8 @@ export interface Cell {
 const ASPHALT: Cell = { skin: 'asphalt', surface: 'asphalt' };
 const GRASS: Cell = { skin: 'grass', surface: 'grass' };
 const PIT: Cell = { skin: 'dirt', surface: 'rock' };
+/** The strips of a bridge's deck outside the lanes. */
+const DECK: Cell = { skin: 'concrete', surface: 'concrete' };
 const DROP_FACE: Cell = { skin: 'concrete', surface: 'concrete' };
 const SLOPE: Cell = { skin: 'slope', surface: 'rock' };
 const CLIFF: Cell = { skin: 'cliff', surface: 'rock' };
@@ -85,7 +90,7 @@ export class TerrainGrid {
     this.land = land;
     this.endS = plan.lengthM + GROUND_AFTER_FINISH;
     this.roadEndS = plan.lengthM + ROAD_AFTER_FINISH;
-    this.rows = buildRows(plan);
+    this.rows = buildRows(plan, (s) => this.isOpen(s));
     this.positions = new Float64Array(this.rows.length * COLUMN_COUNT * 3);
     this.rows.forEach((row, i) => this.fillRow(row, i));
   }
@@ -94,10 +99,25 @@ export class TerrainGrid {
     return row * COLUMN_COUNT + column;
   }
 
+  get openStretches(): readonly (readonly [number, number])[] {
+    return this.land.open ?? [];
+  }
+
+  /** Whether the road is a bridge here. */
+  isOpen(s: number): boolean {
+    return this.land.open?.some(([from, to]) => s >= from && s <= to) ?? false;
+  }
+
   /** The four corners of cell (row, column), counter-clockwise seen from outside, or null if it is empty. */
   cell(row: number, column: number): Cell | null {
     const { strip, sink } = this.rows[row];
     const nextSink = this.rows[row + 1].sink;
+    if (this.isOpen(this.rows[row].s) && this.isOpen(this.rows[row + 1].s)) {
+      // Only the deck, and nothing at all where a piece of it is missing.
+      if (column < COL_CLIFF_BASE || column >= COL_VERGE || (sink > 0 && nextSink > 0)) return null;
+      if (sink > 0 || nextSink > 0 || strip === 'drop') return DROP_FACE;
+      return column >= COL_ROAD_LEFT && column < COL_ROAD_RIGHT ? ASPHALT : DECK;
+    }
     if (column < COL_CLIFF_BASE) return column >= (CLIFF_LAYERS - SOLID_CLIFF_LAYERS) * 2 ? CLIFF : CLIFF_HIGH;
     if (column === COL_VERGE) return sink > 0 || nextSink > 0 ? PIT : null;
     if (column < COL_VERGE) {
@@ -112,6 +132,7 @@ export class TerrainGrid {
 
   /** Lateral position of the ledge's outer edge. It pinches in beside gaps so nothing can drive around them. */
   ledgeEdge(s: number): number {
+    if (this.isOpen(s)) return DECK_HALF;
     let width = 5.2 + 1.8 * noise1(s / 47, this.plan.seed + 11) + 0.6 * noise1(s / 13, this.plan.seed + 12);
     for (const gap of this.plan.gaps) {
       const outside = Math.max(gap.s0 - s, s - gap.s1, 0);
@@ -122,6 +143,7 @@ export class TerrainGrid {
 
   /** Lateral position (negative) of the foot of the cliff. */
   cliffFoot(s: number): number {
+    if (this.isOpen(s)) return -VERGE_LATERAL;
     return -(ROAD_HALF + 2.3 + 0.7 * noise1(s / 21, this.plan.seed + 21));
   }
 
@@ -154,12 +176,19 @@ export class TerrainGrid {
       this.positions[o + 2] = f.position.z + f.right.z * lateral;
     };
 
+    const isOpen = this.isOpen(s);
     const foot = this.cliffFoot(s);
-    set(COL_CLIFF_BASE, foot, this.land.bank - row.sink);
+    set(COL_CLIFF_BASE, foot, (isOpen ? -0.06 : this.land.bank) - row.sink);
     for (let c = 0; c <= 4; c++) set(COL_ROAD_LEFT + c, -ROAD_HALF + c * 4, -row.sink);
     set(COL_VERGE, VERGE_LATERAL, -0.06 - row.sink);
     set(COL_VERGE_TOP, VERGE_LATERAL, -0.06);
 
+    if (isOpen) {
+      // Whatever would have been beside the road is folded away under the edge of the deck.
+      for (let c = 0; c < COL_CLIFF_BASE; c++) set(c, -DECK_HALF, -DECK_THICK);
+      for (let c = COL_LEDGE_MID; c < COLUMN_COUNT; c++) set(c, DECK_HALF, -DECK_THICK);
+      return;
+    }
     const edge = this.ledgeEdge(s);
     const wide = clamp((edge - VERGE_LATERAL - 1) / 4, 0, 1);
     set(COL_LEDGE_MID, lerp(VERGE_LATERAL, edge, 0.55), 0.04 + wide * 0.3 * (1 + noise1(s / 9, seed + 31)));
@@ -193,7 +222,7 @@ export class TerrainGrid {
 /** Share of the large folds taken up by each bed. The bottom one stays put so the verge keeps its width. */
 const LAYER_FOLD = [0, 0.05, 0.12, 0.2, 0.2, 0.18, 0.15, 0.1];
 
-function buildRows(plan: CoursePlan): Row[] {
+function buildRows(plan: CoursePlan, isOpen: (s: number) => boolean): Row[] {
   const rows: Row[] = [];
   const fill = (from: number, to: number, sink: number, strip: Strip): void => {
     const count = Math.max(1, Math.ceil((to - from) / ROW_SPACING - 1e-6));
@@ -207,7 +236,9 @@ function buildRows(plan: CoursePlan): Row[] {
   let s = TERRAIN_START;
   for (const feature of features) {
     fill(s, feature.s0, 0, 'road');
-    if (feature.depth > 0) {
+    if (feature.depth > 0 && isOpen(feature.s0) && isOpen(feature.s1)) {
+      for (const [at, sink, strip] of [[feature.s0, 0, 'pit'], [feature.s0, DECK_THICK, 'pit'], [feature.s1, DECK_THICK, 'pit']] as const) rows.push({ s: at, sink, strip });
+    } else if (feature.depth > 0) {
       const [lower, upper] = PIT_CREST as [{ sink: number; slope: number }, { sink: number; slope: number }];
       const upperS = feature.s1 - upper.sink / upper.slope;
       const lowerS = upperS - (lower.sink - upper.sink) / lower.slope;

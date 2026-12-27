@@ -2,10 +2,11 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { BOOST, boostPitch, NitrousSystem, resolveVehicle, runningLoads } from '../mods/index.ts';
 import type { ResolvedVehicle, RunningLoads } from '../mods/index.ts';
 import type { DriverInput, RoadConditions, SurfaceKind, Vec3, Quat, VehicleConfig } from '../shared/contract.ts';
-import { restHubY, specOf } from '../shared/vehicle-catalog.ts';
+import { isRide, restHubY, specOf } from '../shared/vehicle-catalog.ts';
 import type { TrailerSpec, VehicleSpec } from '../shared/vehicle-catalog.ts';
 import { TRAILER_DRAG } from './towing/tuning.ts';
 import * as T from './tuning.ts';
+import { Floats } from './floating.ts';
 import { clamp, lerp, moveToward, smoothstep } from './math.ts';
 
 const G = T.GRAVITY;
@@ -283,6 +284,9 @@ export class Vehicle {
   bumpStopDv = 0;
 
   readonly nitrous = new NitrousSystem();
+  private readonly floats = new Floats();
+  /** Share of `RoadConditions.push` it catches. */
+  private pushShare = 1;
 
   /** Set for machines with a rider: front wheel angle, + = right, for a steering input. */
   steering: ((steer: number) => number) | null = null;
@@ -369,6 +373,10 @@ export class Vehicle {
     this.isTripping = false;
     this.isTricking = false;
     this.nitrous.reset(params.mods.nitrous);
+    this.floats.reset();
+    this.pushShare = isRide(params.config.modelId)
+      ? T.PUSH_RIDE_SHARE
+      : Math.pow((params.config.rideHeight + 2 * params.spec.halfExtents.y) / T.PUSH_HEIGHT, T.PUSH_HEIGHT_POWER);
     this.digTimer = 0;
     this.shellTimer = 0;
     this.touchdownSpeed = 0;
@@ -421,6 +429,11 @@ export class Vehicle {
     );
   }
 
+  /** Deep water has it. */
+  get isAfloat(): boolean {
+    return this.floats.share > T.AFLOAT_SHARE;
+  }
+
   hubY(wheel: Wheel): number {
     return this.params.restY + wheel.travel;
   }
@@ -431,11 +444,13 @@ export class Vehicle {
     set(this.torque, 0, 0, 0);
     this.updateControls(dt, input, damage);
     this.updateSuspension(dt);
+    const water = this.conditions?.water;
+    if (water) this.floats.update(dt, this, water, !this.isTowed && !damage.isWrecked, this.force, this.torque);
     this.updateFlight(dt);
     this.updateTyres(dt, damage);
     this.updateAero();
     this.updateBoost(dt, input.nitrous === true, damage);
-    if (this.groundedCount < 4 && !this.isShellTouching) this.updateAir();
+    if (this.groundedCount < 4 && !this.isShellTouching && !this.isAfloat) this.updateAir();
     if (this.shellTimer > 0 && this.groundedCount === 0 && !this.isTumbling) this.updateRest();
     if (!this.isAirborne && !this.isTumbling && !this.isTowed) this.updateYawAssist();
     if (this.groundedCount < 3 && !this.isTumbling && !damage.isWrecked) this.updateRighting(input.steer);
@@ -690,7 +705,7 @@ export class Vehicle {
     this.touchdownSpeed = 0;
     // A car lying on its side skips a little; that isn't flying.
     this.shellTimer = this.isShellTouching ? T.SHELL_CONTACT_SECONDS : Math.max(0, this.shellTimer - dt);
-    const isFlying = this.groundedCount === 0 && this.shellTimer === 0;
+    const isFlying = this.groundedCount === 0 && this.shellTimer === 0 && !this.isAfloat;
     if (isFlying) {
       this.airTime += dt;
     } else if (this.airTime > 0) {
@@ -877,6 +892,12 @@ export class Vehicle {
     const ax = v.x - wind.x, ay = v.y - wind.y, az = v.z - wind.z;
     const drag = p.drag * Math.sqrt(ax * ax + ay * ay + az * az);
     f.x -= ax * drag; f.y -= ay * drag; f.z -= az * drag;
+    const push = this.conditions?.push;
+    if (push) {
+      const k = p.mass * this.pushShare, lean = p.inertia.z * this.pushShare * T.PUSH_LEAN;
+      f.x += push.x * k; f.y += push.y * k; f.z += push.z * k;
+      this.torque.x += push.z * lean; this.torque.z -= push.x * lean;
+    }
     // Wings only work with air over the bonnet.
     const flow = Math.max(0, this.forwardSpeed);
     const down = p.downforce * flow * flow;

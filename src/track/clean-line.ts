@@ -97,6 +97,8 @@ export function findCleanLine(
     }
     for (const gap of plan.gaps) {
       if (Math.abs(s - gap.s0) > stepM / 2) continue;
+      // The flood takes the car across this one.
+      if (plan.floods.some((flood) => gap.s0 > flood.s && gap.s1 < flood.endS)) continue;
       // Everything that isn't fully on a ramp is a miss.
       const onRamp = new Uint8Array(cells);
       for (const ramp of plan.ramps) {

@@ -1,6 +1,6 @@
 import type { ColliderShape, Vec3 } from '../shared/contract.ts';
 import type { Centerline } from './centerline.ts';
-import { BARRIER_HALF_THICKNESS, BARRIER_HEIGHT, DIFFICULTY } from './course-plan.ts';
+import { BARRIER_HALF_THICKNESS, BARRIER_HEIGHT, COIN_THICK, DIFFICULTY } from './course-plan.ts';
 import type { BarrierPlan, BumpPlan, PropPlan, RampPlan, WashboardPlan } from './course-plan.ts';
 
 /** A point on a hazard's side profile: height above the road at a distance. */
@@ -229,6 +229,33 @@ function snowmanHull(): Float32Array {
   return new Float32Array(points);
 }
 
+/** A bath toy the size of a dog: an egg and a ball, as [middle, half size]. The beak points up the course. */
+export const DUCK = { halfHeight: 0.62, body: [[0, 0.4, -0.06], [0.44, 0.4, 0.6]], head: [[0, 0.92, 0.2], 0.31] } as const;
+export const COIN_RADIUS = 0.42;
+export const POT = { halfHeight: 0.72, radius: 1.02 } as const;
+/** Side of the cauldron, [radius, height] from the middle, bottom to top. */
+export const POT_SIDE = [[0.55, -0.72], [0.9, -0.42], [1.02, -0.02], [0.92, 0.36], [0.8, 0.5], [0.96, 0.62]] as const;
+
+function duckHull(): Float32Array {
+  const [middle, half] = DUCK.body;
+  const points: number[] = [];
+  const egg = ballPoints(26, 1);
+  for (let i = 0; i < egg.length; i += 3) {
+    points.push(egg[i]! * half[0], Math.max(-DUCK.halfHeight, middle[1] + egg[i + 1]! * half[1] - DUCK.halfHeight), middle[2] + egg[i + 2]! * half[2]);
+  }
+  const [seat, radius] = DUCK.head;
+  const ball = ballPoints(16, radius, seat[1] - DUCK.halfHeight);
+  for (let i = 0; i < ball.length; i += 3) points.push(ball[i]!, ball[i + 1]!, ball[i + 2]! + seat[2]);
+  for (const [x, z] of [[-0.2, 0.3], [0.2, 0.3], [0.2, -0.36], [-0.2, -0.36]]) points.push(x!, -DUCK.halfHeight, z!);
+  return new Float32Array(points);
+}
+
+function potHull(): Float32Array {
+  const points: number[] = [];
+  for (const [r, y] of POT_SIDE) for (let i = 0; i < 12; i++) points.push(Math.cos(i * 0.5236) * r, y, Math.sin(i * 0.5236) * r);
+  return new Float32Array(points);
+}
+
 export const PROP_SHAPES: Readonly<Record<PropPlan['kind'], PropShape>> = {
   barrel: {
     shape: { type: 'cylinder', halfHeight: BARREL_HALF_HEIGHT, radius: BARREL_RADIUS },
@@ -248,6 +275,9 @@ export const PROP_SHAPES: Readonly<Record<PropPlan['kind'], PropShape>> = {
     massKg: 3,
     standHeight: POLE.halfHeight,
   },
+  duck: { shape: { type: 'hull', points: duckHull() }, massKg: 7, standHeight: DUCK.halfHeight },
+  coin: { shape: { type: 'cylinder', halfHeight: COIN_THICK / 2, radius: COIN_RADIUS }, massKg: 3, standHeight: COIN_THICK / 2 },
+  pot: { shape: { type: 'hull', points: potHull() }, massKg: 170, standHeight: POT.halfHeight },
 };
 
 /** A car somebody left in the road before it snowed. */

@@ -174,10 +174,23 @@ function celLights(source: string): string {
   return `${head}${body}`;
 }
 
+/** For the calm hand: strokes painted into the land washed out, and its colour turned down. */
+const QUIET_LAND = /* glsl */ `
+if (uInkPrint.z > 0.0) {
+  #ifdef USE_MAP
+    vec3 washed = texture2D(map, vMapUv, 3.5).rgb;
+    diffuseColor.rgb *= mix(vec3(1.0), washed / max(texture2D(map, vMapUv).rgb, vec3(0.02)), 0.72 * uInkPrint.z);
+  #endif
+  float landGrey = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(landGrey) * vec3(1.2, 1.04, 0.86), 0.55 * uInkPrint.z);
+}`;
+
 /** Ink a lit material, on top of whatever it already does to its shader. `scale` shrinks the strokes on things seen close up. */
 function inkLit(material: THREE.Material, uniforms: InkUniforms, scale: number): void {
   const before = material.onBeforeCompile;
   const ownKey = Object.hasOwn(material, 'customProgramCacheKey') ? material.customProgramCacheKey : () => before.toString();
+  // Land only: signs and stripes keep every line they were painted with.
+  const isLand = material.name === 'cliff' || material.name === 'ground' || material.name === 'mountain';
   material.onBeforeCompile = (shader, renderer) => {
     before.call(material, shader, renderer);
     Object.assign(shader.uniforms, uniforms);
@@ -185,6 +198,7 @@ function inkLit(material: THREE.Material, uniforms: InkUniforms, scale: number):
       .replace('#include <common>', `#include <common>\n#define INK_SHEET ${(scale * 0.42).toFixed(3)}\n${VERTEX_PARS}`)
       .replace('#include <project_vertex>', '#include <project_vertex>\nvInk = INK_LAY * position * INK_SHEET;');
     shader.fragmentShader = shader.fragmentShader
+      .replace('#include <map_fragment>', isLand ? `#include <map_fragment>\n${QUIET_LAND}` : '#include <map_fragment>')
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin)
       .replace('#include <shadowmap_pars_fragment>', `#include <shadowmap_pars_fragment>\n#define INK_SCALE ${scale.toFixed(2)}\n#define INK_HATCH ${scale > 5 ? '0.55' : '1.0'}\n#define INK_COOL ${scale > 5 ? '0.45' : '1.0'}\n${FRAGMENT_PARS}`)
       .replace(
@@ -246,7 +260,7 @@ material.multiScatteringCompensation = vec3(1.0);
     const start = shader.fragmentShader.indexOf('vec3 geometryPosition = - vViewPosition;');
     if (start >= 0) shader.fragmentShader = shader.fragmentShader.slice(0, start) + celLights(shader.fragmentShader.slice(start));
   };
-  material.customProgramCacheKey = () => `ink${scale}|${ownKey.call(material)}`;
+  material.customProgramCacheKey = () => `ink${scale}${isLand ? 'land' : ''}|${ownKey.call(material)}`;
   material.needsUpdate = true;
 }
 
@@ -294,6 +308,7 @@ export function inkMaterials(root: THREE.Object3D, uniforms: InkUniforms): void 
   root.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     const { material } = object as THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>;
-    for (const m of Array.isArray(material) ? material : [material]) ink(m, object, uniforms);
+    if (Array.isArray(material)) for (const m of material) ink(m, object, uniforms);
+    else ink(material, object, uniforms);
   });
 }

@@ -350,7 +350,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
       shownNext = -1;
       zoneName.set(frame.currentZone);
       zoneNext.set('');
-      pictogram.set(zones[zoneIndex]?.id ?? 'unknown');
+      pictogram.set(zones[zoneIndex] ?? null);
       segments.forEach((segment, i) => segment.classList.toggle('is-current', i === zoneIndex));
       if (!isFirst) {
         animate(

@@ -5,8 +5,8 @@
 import { MODS } from '../mods/index.ts';
 import type { ModSlot, VehicleModelId } from '../shared/contract.ts';
 import { LINEUP, specOf } from '../shared/vehicle-catalog.ts';
-import { STAGES } from '../stages/plans.ts';
 import { h } from './dom.ts';
+import { PLACES } from './places.ts';
 
 const FOLDER = '/assets/menu';
 export const portrait = (id: VehicleModelId): string => `${FOLDER}/vehicles/${id}.webp`;
@@ -15,8 +15,17 @@ export const plan = (id: VehicleModelId): string => `${FOLDER}/plans/${id}.webp`
 export const partPicture = (slot: ModSlot, id: string | null): string => `${FOLDER}/parts/${slot}-${id ?? 'factory'}.webp`;
 export const poster = (placeId: string | null): string => `${FOLDER}/stages/${placeId ?? 'downhill'}.webp`;
 
-/** Not fetched until it is on a page somebody looks at. */
-export const picture = (src: string): HTMLImageElement => h('img', { src, alt: '', draggable: 'false', loading: 'lazy', decoding: 'async' });
+/** Without any picture at all, browsers draw a broken one. */
+const NOTHING = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>';
+
+/** Not fetched until it is on a page somebody looks at. One that is missing leaves whatever is behind it in view. */
+export function picture(src: string): HTMLImageElement {
+  const image = h('img', { src, alt: '', draggable: 'false', loading: 'lazy', decoding: 'async' });
+  image.addEventListener('error', () => {
+    if (image.src !== NOTHING) image.src = NOTHING;
+  });
+  return image;
+}
 
 /** "Kestrel 1600" is a Kestrel to its friends. "Ladder 13" is still Ladder 13. */
 export const shortName = (id: VehicleModelId): string => specOf(id).name.replace(/ (?!\d\d?$)\S*\d\S*$/, '');
@@ -27,7 +36,7 @@ export function warmPictures(): void {
     ...LINEUP.map(portrait),
     ...new Set(MODS.map(({ slot }) => partPicture(slot, null))),
     ...MODS.map(({ slot, id }) => partPicture(slot, id)),
-    ...[null, ...STAGES.map(({ id }) => id)].map(poster),
+    ...PLACES.map(({ id }) => poster(id)),
   ];
   const next = (): void => {
     const src = wanted.shift();

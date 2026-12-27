@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { DynamicPropSpec, PropState } from '../shared/contract.ts';
+import { COIN_THICK } from './course-plan.ts';
 import type { PropPlan } from './course-plan.ts';
-import { BARREL_HALF_HEIGHT, BARREL_RADIUS, CONE_HALF_BASE, CONE_HALF_HEIGHT, CRATE_HALF, POLE, SNOWBALL_RADIUS, SNOWMAN, SNOWMAN_HALF_HEIGHT } from './hazard-shapes.ts';
+import { BARREL_HALF_HEIGHT, BARREL_RADIUS, COIN_RADIUS, CONE_HALF_BASE, CONE_HALF_HEIGHT, CRATE_HALF, DUCK, POLE, POT_SIDE, SNOWBALL_RADIUS, SNOWMAN, SNOWMAN_HALF_HEIGHT } from './hazard-shapes.ts';
 import { sceneryMaterial } from './materials.ts';
 import { hash2 } from './rng.ts';
 
@@ -13,6 +14,9 @@ const MODELS: Readonly<Record<Kind, () => THREE.BufferGeometry>> = {
   snowman: snowmanGeometry,
   snowball: snowballGeometry,
   gate_pole: poleGeometry,
+  duck: duckGeometry,
+  coin: coinGeometry,
+  pot: potGeometry,
 };
 /** Drawn even when a course has none, so that every course costs the same to switch to. */
 const ALWAYS: readonly Kind[] = ['barrel', 'cone', 'crate'];
@@ -72,7 +76,7 @@ export class Props {
 }
 
 /** Paint each triangle by its centre, so colour bands must change at a ring of vertices. */
-function painted(geometry: THREE.BufferGeometry, color: (p: THREE.Vector3) => number): THREE.BufferGeometry {
+export function painted(geometry: THREE.BufferGeometry, color: (p: THREE.Vector3) => number): THREE.BufferGeometry {
   const flat = geometry.index ? geometry.toNonIndexed() : geometry;
   if (flat !== geometry) geometry.dispose();
   const positions = flat.getAttribute('position');
@@ -186,7 +190,55 @@ function poleGeometry(): THREE.BufferGeometry {
   return merge(parts);
 }
 
-function merge(parts: readonly THREE.BufferGeometry[]): THREE.BufferGeometry {
+/** It has seen cars before. */
+export function duckGeometry(): THREE.BufferGeometry {
+  const h = DUCK.halfHeight;
+  const [yellow, orange] = [0xffd21f, 0xff8a1a];
+  const parts: THREE.BufferGeometry[] = [];
+  const egg = (x: number, y: number, z: number, rx: number, ry: number, rz: number, tone: number, detail = 12): void => {
+    parts.push(painted(new THREE.SphereGeometry(1, detail, Math.ceil(detail * 0.7)).scale(rx, ry, rz).translate(x, y - h, z), () => tone));
+  };
+  const [middle, half] = DUCK.body;
+  egg(middle[0], middle[1], middle[2], half[0], half[1], half[2], yellow);
+  // Tail up, wings folded.
+  parts.push(painted(new THREE.ConeGeometry(0.2, 0.42, 8).rotateX(-0.95).translate(0, middle[1] + 0.3 - h, -0.62), () => yellow));
+  for (const side of [-1, 1]) egg(side * 0.4, middle[1] + 0.07, -0.12, 0.09, 0.19, 0.34, 0xf7bd12, 8);
+  const [[, y, z], r] = DUCK.head;
+  egg(0, y, z, r, r, r, yellow);
+  egg(0, y - 0.07, z + r + 0.03, 0.18, 0.05, 0.17, orange, 8);
+  egg(0, y - 0.125, z + r - 0.01, 0.14, 0.035, 0.12, 0xe0660f, 6);
+  for (const side of [-1, 1]) {
+    const [ex, ey, ez] = [side * 0.135, y + 0.1, z + r * 0.74];
+    egg(ex, ey, ez, 0.125, 0.125, 0.125, 0xffffff, 10);
+    egg(ex * 0.93, ey - 0.015, ez + 0.1, 0.045, 0.05, 0.035, 0x14161c, 6);
+    parts.push(painted(new THREE.SphereGeometry(0.135, 10, 3, 0, Math.PI * 2, 0, Math.PI * 0.5).rotateX(0.18).translate(ex, ey - h, ez), () => 0xeeb00c));
+  }
+  return merge(parts);
+}
+
+function coinGeometry(): THREE.BufferGeometry {
+  const [r, t] = [COIN_RADIUS, COIN_THICK / 2];
+  const profile = [[0, -t * 0.7], [r * 0.76, -t * 0.7], [r * 0.8, -t], [r, -t], [r, t], [r * 0.8, t], [r * 0.76, t * 0.7], [0, t * 0.7]];
+  return painted(new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 14), (p) =>
+    Math.hypot(p.x, p.z) < r * 0.74 ? 0xf2a90c : Math.abs(p.y) < t * 0.5 ? 0xe89a08 : 0xffd84a);
+}
+
+function potGeometry(): THREE.BufferGeometry {
+  const profile = [[0, -0.72], ...POT_SIDE, [0.86, 0.66], [0.78, 0.5], [0, 0.45]].map(([x, y]) => new THREE.Vector2(x, y));
+  const parts = [painted(new THREE.LatheGeometry(profile, 20), (p) => (p.y > 0.5 ? 0x4a5068 : 0x2b2f40))];
+  // Filled with more than it holds.
+  parts.push(painted(new THREE.SphereGeometry(0.8, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.5, 1).translate(0, 0.5, 0), () => 0xf2a90c));
+  for (let i = 0; i < 16; i++) {
+    const a = i * 2.4;
+    const k = Math.sqrt((i + 0.5) / 16);
+    const coin = new THREE.CylinderGeometry(0.17, 0.17, 0.05, 10).rotateX(k * 0.9 * Math.sin(a) + 0.2).rotateZ(-k * 0.9 * Math.cos(a));
+    parts.push(painted(coin.translate(Math.cos(a) * k * 0.72, 0.52 + 0.4 * (1 - k * k * 0.8), Math.sin(a) * k * 0.72), () => (i % 3 ? 0xffd84a : 0xffe98a)));
+  }
+  for (const side of [-1, 1]) parts.push(painted(new THREE.TorusGeometry(0.15, 0.035, 6, 12).translate(side * 1.06, 0.3, 0), () => 0x4a5068));
+  return merge(parts);
+}
+
+export function merge(parts: readonly THREE.BufferGeometry[]): THREE.BufferGeometry {
   const out = new THREE.BufferGeometry();
   for (const name of ['position', 'normal', 'color']) {
     const arrays = parts.map((part) => part.getAttribute(name).array as Float32Array);

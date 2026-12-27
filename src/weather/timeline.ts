@@ -2,9 +2,12 @@ import type { WeatherConditions } from './conditions.ts';
 
 /** Something that waits on the mountain until the car is near. */
 export interface EventClock {
+  readonly kind: 'snow' | 'water' | 'wind';
   /** Seconds since it broke loose, or negative while it is still up there. */
   time: number;
   advance(dt: number, carS: number, speed: number): void;
+  /** Metres of road between the car and the nearest part of it. */
+  apart(carS: number): number;
   reset(): void;
 }
 
@@ -24,6 +27,8 @@ export class Timeline {
   /** Seconds of `update` since the last reset. */
   elapsed = 0;
   readonly clocks: readonly EventClock[];
+  /** Called the moment one breaks loose in a run, and not when a replay shows it again. */
+  onStart?: (clock: EventClock) => void;
   private readonly conditions: WeatherConditions | null;
   private readonly starts: number[];
   private readonly notes = new Float32Array(NOTES);
@@ -60,7 +65,9 @@ export class Timeline {
       else if (clock.time >= 0) clock.time += dt;
       else if (this.elapsed >= starts[i]!) clock.time = this.elapsed - starts[i]!;
       else if (!this.isLed) clock.advance(dt, distance, this.speed);
-      if (clock.time >= 0 && starts[i] === Infinity) starts[i] = this.elapsed - clock.time;
+      if (clock.time < 0 || starts[i] !== Infinity) continue;
+      starts[i] = this.elapsed - clock.time;
+      this.onStart?.(clock);
     }
   }
 

@@ -129,7 +129,7 @@
     background: var(--paper);
   }
   .act-plain:hover {
-    background: #e9efe6;
+    background: var(--pointed);
   }
 
   /* ---------------------------------------------------------------- HUD */

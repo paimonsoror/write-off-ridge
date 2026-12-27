@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import type { CarModelId, ColliderShape, ColliderSpec, DynamicPropSpec, PropState, Quat, SurfaceKind, TrackLayout, Vec3 } from '../shared/contract.ts';
+import type { CarModelId, ColliderShape, ColliderSpec, DeepWater, DynamicPropSpec, PropState, Quat, SurfaceKind, TrackLayout, Vec3 } from '../shared/contract.ts';
 import * as T from './tuning.ts';
 import type { Vehicle, VehicleParams } from './vehicle.ts';
 
@@ -29,6 +29,15 @@ function describeShape(shape: ColliderShape): RAPIER.ColliderDesc | null {
   }
 }
 
+function halfHeightOf(shape: ColliderShape): number {
+  if (shape.type === 'box') return shape.halfExtents.y;
+  if (shape.type === 'cylinder') return shape.halfHeight;
+  const points = shape.type === 'hull' ? shape.points : shape.vertices;
+  let most = 0;
+  for (let i = 1; i < points.length; i += 3) most = Math.max(most, Math.abs(points[i]!));
+  return most;
+}
+
 export function addStaticCollider(world: RAPIER.World, spec: ColliderSpec): RAPIER.Collider {
   const desc = describeShape(spec.shape);
   if (!desc) throw new Error(`Degenerate ${spec.shape.type} collider (${spec.surface})`);
@@ -41,6 +50,8 @@ export function addStaticCollider(world: RAPIER.World, spec: ColliderSpec): RAPI
   return world.createCollider(desc);
 }
 
+const flow = { velocity: { x: 0, y: 0, z: 0 }, current: { x: 0, y: 0, z: 0 } };
+
 /** A loose object plus the bookkeeping to interpolate it and put it back. */
 export class Prop {
   readonly spec: DynamicPropSpec;
@@ -51,6 +62,8 @@ export class Prop {
   /** As of the last fixed step. */
   readonly velocity: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly bodyHandle: number;
+  /** Standing the way it was put. */
+  private readonly halfHeight: number;
   private body!: RAPIER.RigidBody;
   private readonly prevPosition: Vec3;
   private readonly prevRotation: Quat;
@@ -79,6 +92,7 @@ export class Prop {
       body,
     );
     this.bodyHandle = body.handle;
+    this.halfHeight = halfHeightOf(spec.shape);
     this.colliderHandle = collider.handle;
     this.position = { x, y, z };
     this.prevPosition = { x, y, z };
@@ -113,6 +127,25 @@ export class Prop {
       this.body.setAngularDamping(T.BALL_DAMPING);
     }
     Object.assign(this.velocity, velocity);
+  }
+
+  /** Before a fixed step: carried by water, if it has reached it. `isDue`: look, even if it is asleep. */
+  float(dt: number, water: DeepWater, isDue: boolean): void {
+    const { body, position: p } = this;
+    const isAsleep = body.isSleeping();
+    if (isAsleep && !isDue) return;
+    const level = water.surfaceAt(p);
+    const depth = level - p.y + this.halfHeight;
+    if (depth <= 0 || level === -Infinity) return;
+    if (isAsleep && depth < 2 * this.halfHeight * T.PROP_DRAFT) return;
+    const v = body.linvel(flow.velocity), c = flow.current;
+    water.currentAt(p, c);
+    const under = depth / (2 * this.halfHeight * T.PROP_DRAFT), wet = Math.min(1, under);
+    const along = Math.min(1, (dt * wet) / T.FLOAT_CARRY_SECONDS);
+    v.x += (c.x - v.x) * along;
+    v.y += dt * (T.GRAVITY * Math.min(under, T.FLOAT_MOST_LIFT) + (c.y - v.y) * wet * T.PROP_WATER_DAMPING);
+    v.z += (c.z - v.z) * along;
+    body.setLinvel(v, true);
   }
 
   /** Pull the pose after a fixed step. */

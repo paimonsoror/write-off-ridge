@@ -411,7 +411,12 @@ export class CarView implements VehicleView {
       },
       detach: (dent, body) => this.detach(dent, body),
       copyGround: (body) => this.copyGround(body),
-      stepPart: (mesh, body, dt) => (dt > 0 ? this.stepPart(mesh, body, dt) : this.poseLoose(mesh, body)),
+      stepPart: (mesh, body, dt) => {
+        // What is still bolted on is not a loose part, even when no time passes.
+        if (!body.active) return;
+        if (dt > 0) this.stepPart(mesh, body, dt);
+        else this.poseLoose(mesh, body);
+      },
       stepInstances: (mesh, bodies, dt) => this.stepInstances(mesh, bodies, dt, false),
       sparks: (at, count) => {
         for (let k = 0; k < count; k++) this.spark(at, 0.6, 1);

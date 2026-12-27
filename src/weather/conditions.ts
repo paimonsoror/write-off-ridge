@@ -1,10 +1,11 @@
-import type { RoadConditions, SurfaceKind, Vec3 } from '../shared/contract.ts';
+import type { DeepWater, RoadConditions, SurfaceKind, Vec3 } from '../shared/contract.ts';
 import { sampleKeys } from '../track/centerline.ts';
 import type { Centerline } from '../track/centerline.ts';
 import type { CoursePlan } from '../track/course-plan.ts';
 import { clamp, noise1, smoothstep } from '../track/rng.ts';
 import { patchCover, patchDepth } from './patches.ts';
 import type { PatchPlan, WeatherSpec } from './patches.ts';
+import { FloodClock, floodClocks, floodSurface } from './flood-clock.ts';
 import { SlideClock } from './slide-clock.ts';
 import type { EventClock } from './timeline.ts';
 
@@ -30,6 +31,8 @@ export const FLOAT_AT = 30;
 const FLOATING_GRIP = 0.14;
 const WATER_DRAG_PER_M = 2.2;
 const BUCKET_M = 16;
+/** Between the cliff and just past the rail. */
+const FLOOD_HALF_M = 11;
 
 /** What the scenery needs to keep step with the physics. */
 export interface WeatherConditions extends RoadConditions {
@@ -40,7 +43,7 @@ export interface WeatherConditions extends RoadConditions {
 }
 
 /** A fresh set of clocks for a course: the physics runs one, the scenery another. */
-export const eventClocks = (plan: CoursePlan): SlideClock[] => plan.slides.map((slide) => new SlideClock(slide));
+export const eventClocks = (plan: CoursePlan): (SlideClock | FloodClock)[] => [...plan.slides.map((slide) => new SlideClock(slide)), ...floodClocks(plan)];
 
 /** How hard it is blowing, 0..1, some seconds into a run. Every run has the same gusts. */
 export const gustAt = (seconds: number): number => smoothstep(noise1(seconds / 1.7, 5) * 1.6);
@@ -56,7 +59,9 @@ export function createConditions(spec: WeatherSpec, plan: CoursePlan, line: Cent
   }
   const NONE: PatchPlan[] = [];
   const wind: Vec3 = { x: spec.wind * WIND_ON_ROAD, y: 0, z: 0 };
-  const slides = eventClocks(plan);
+  const clocks = eventClocks(plan);
+  const slides = clocks.filter((clock) => clock instanceof SlideClock);
+  const flood = clocks.find((clock) => clock instanceof FloodClock);
 
   // Both questions come for the same contact point, one after the other: find it once.
   let lastX = NaN;
@@ -84,8 +89,27 @@ export function createConditions(spec: WeatherSpec, plan: CoursePlan, line: Cent
   const isThrown = new Uint8Array(plan.throws.length);
   let gust01 = 0;
   let steps = 0;
+  /** Which way the road runs where the last question was asked. */
+  const water: DeepWater | null = flood
+    ? {
+        surfaceAt(position) {
+          find(position);
+          return Math.abs(lateral) > FLOOD_HALF_M ? -Infinity : floodSurface(line, flood, s);
+        },
+        currentAt(position, out) {
+          find(position);
+          const { along, across } = flood.runAt(s);
+          const heading = line.heading(s);
+          const [sin, cos] = [Math.sin(heading), Math.cos(heading)];
+          out.x = sin * along + cos * across;
+          out.y = -line.grade(s) * along;
+          out.z = sin * across - cos * along;
+        },
+      }
+    : null;
   return {
-    clocks: slides,
+    ...(water && { water }),
+    clocks,
     get steps() {
       return steps;
     },
@@ -110,6 +134,7 @@ export function createConditions(spec: WeatherSpec, plan: CoursePlan, line: Cent
         }
       }
       for (const slide of slides) if (slide.covers(s, lateral)) grip = Math.min(grip, slide.isMoving ? 0.12 : 0.45);
+      if (flood) grip = Math.min(grip, 1 - 0.75 * flood.fillAt(s) * flood.fullDepthAt(s));
       return grip;
     },
     dragAt(surface, position) {
@@ -135,6 +160,7 @@ export function createConditions(spec: WeatherSpec, plan: CoursePlan, line: Cent
       const aloft = clamp((car.y - line.surfaceY(carS) - ALOFT_FROM_M) / (ALOFT_AT_M - ALOFT_FROM_M), 0, 1);
       wind.x = (spec.wind + spec.gust * gust01) * (WIND_ON_ROAD + (WIND_ALOFT - WIND_ON_ROAD) * aloft);
       dig = clamp(speed / DIG_FULL_MS, DIG_LEAST, 1);
+      flood?.advance(dt, carS, speed);
       for (const slide of slides) {
         slide.advance(dt, carS, speed);
         const push = slide.pushAt(carS, line.across(car, carS));
@@ -156,7 +182,7 @@ export function createConditions(spec: WeatherSpec, plan: CoursePlan, line: Cent
       isThrown.fill(0);
       wind.x = spec.wind * WIND_ON_ROAD;
       dig = 1;
-      for (const slide of slides) slide.reset();
+      for (const clock of clocks) clock.reset();
     },
   };
 }

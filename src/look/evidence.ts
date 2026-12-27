@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { ReplayPlayer } from '../core/replay.ts';
 import type { ReplayRecorder, ReplaySink } from '../core/replay.ts';
-import type { DamageState, RunSummary, VehicleState } from '../shared/contract.ts';
+import type { DamageState, RunSummary, Vec3, VehicleState } from '../shared/contract.ts';
 import { isRide, reachOf, specOf } from '../shared/vehicle-catalog.ts';
 import { SUN_DIRECTION } from '../track/sky.ts';
 
@@ -38,6 +38,8 @@ export interface Darkroom {
   scenery: THREE.Object3D;
   /** When the car left the ramp and when it came down, on a survival stage. */
   jump: { lipS: number | null; touchS: number | null } | null;
+  /** Toward the course's sun. The coast's if left out. */
+  toSun?: Vec3;
   /** Puts everything knocked over back up. */
   resetProps(): void;
   /** Puts moving weather where it was this far into the run. */
@@ -211,7 +213,7 @@ function shown(near: readonly number[], { at, reach }: Subject, { angle, radius,
  * The best of some places to look from. A clear view beats any other, whatever the light; if there is
  * none, the longest one, from closer by. `spread`: how far the camera will wander to the sides.
  */
-function clearest(near: readonly number[], subject: Subject, places: readonly Viewpoint[], bonus: (index: number) => number, spread: readonly number[]): Viewpoint {
+function clearest(near: readonly number[], subject: Subject, places: readonly Viewpoint[], bonus: (index: number) => number, spread: readonly number[], sun: Vec3 = SUN_DIRECTION): Viewpoint {
   let best = places[0]!;
   let bestScore = -Infinity;
   places.forEach((place, i) => {
@@ -219,7 +221,7 @@ function clearest(near: readonly number[], subject: Subject, places: readonly Vi
     const free = Math.min(...around.map((view) => room(near, subject, view)));
     const isClear = free >= place.radius + MARGIN - 0.01;
     const seen = Math.min(...around.map((view) => shown(near, subject, view)));
-    const light = (Math.sin(place.angle) * SUN_DIRECTION.x + Math.cos(place.angle) * SUN_DIRECTION.z) * 2;
+    const light = (Math.sin(place.angle) * sun.x + Math.cos(place.angle) * sun.z) * 2;
     const score = isClear ? 100 + seen * 30 + light + bonus(i) : (free / place.radius) * 60 + seen * 10 + bonus(i);
     if (score <= bestScore) return;
     bestScore = score;
@@ -263,7 +265,7 @@ export function takeEvidence(darkroom: Darkroom, summary: RunSummary): Evidence[
     const near = surroundings(darkroom.scenery, car, radius + 3);
     const subject = { at: car, reach: heading.clone().setLength(length * 0.4), under: airUnder(near, car) };
     const places = SIDES.map((side) => ({ angle: ahead + side, radius, height: setup.height }));
-    const { angle, radius: back } = clearest(near, subject, places, (side) => (side === lastSide ? -3 : 0) - side * 0.2, [0]);
+    const { angle, radius: back } = clearest(near, subject, places, (side) => (side === lastSide ? -3 : 0) - side * 0.2, [0], darkroom.toSun);
     lastSide = places.findIndex((place) => place.angle === angle);
     camera.position.set(car.x + Math.sin(angle) * back, car.y + setup.height, car.z + Math.cos(angle) * back);
     // Not from under the road.
@@ -292,7 +294,7 @@ export function takeEvidence(darkroom: Darkroom, summary: RunSummary): Evidence[
 }
 
 /** How the orbit camera should look at what is left. `subject`: the car, or the rider once thrown. */
-export function frameWreck(scenery: THREE.Object3D, summary: RunSummary, subject: VehicleState, vehicle: VehicleState): Viewpoint & { behind: number } {
+export function frameWreck(scenery: THREE.Object3D, summary: RunSummary, subject: VehicleState, vehicle: VehicleState, toSun?: Vec3): Viewpoint & { behind: number } {
   const isThrown = vehicle.rider?.isThrown ?? false;
   const length = lengthOf(summary);
   const radius = isThrown ? 4.4 : Math.max(5.4, length * 1.35);
@@ -315,5 +317,5 @@ export function frameWreck(scenery: THREE.Object3D, summary: RunSummary, subject
     return roof - (i % sides.length) * (isThrown ? 0.8 : 0.35) - Math.floor(i / sides.length) * 12;
   };
   const reach = facing.setY(0).setLength(isThrown ? 0.4 : length * 0.4);
-  return { ...clearest(near, { at, reach, under: airUnder(near, at) }, places, bonus, [-0.3, 0, 0.3]), behind };
+  return { ...clearest(near, { at, reach, under: airUnder(near, at) }, places, bonus, [-0.3, 0, 0.3], toSun), behind };
 }

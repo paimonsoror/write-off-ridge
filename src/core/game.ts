@@ -18,7 +18,7 @@ import type {
 import { CAMERA_MODES, MOD_SLOTS } from '../shared/contract.ts';
 import type { TrackView, VehicleView } from '../shared/view-contract.ts';
 import { createGameUi } from '../ui/index.ts';
-import { clampConfig, isRide, LINEUP, reachOf, specOf } from '../shared/vehicle-catalog.ts';
+import { clampConfig, isRide, reachOf, specOf } from '../shared/vehicle-catalog.ts';
 import { resolveVehicle, type ResolvedVehicle } from '../mods/index.ts';
 import { COURSES } from '../track/index.ts';
 import { createVehicleView } from '../vehicles/index.ts';
@@ -183,9 +183,11 @@ export class Game {
     const game = new Game(stage, uiRoot, renderer, highway, isInked);
     // The graphics driver compiles shaders on its own threads while the cars are being built.
     const warming = [game.compileShaders()];
-    // The first build of each car is the slow one; do it now rather than mid-game.
-    for (const [i, modelId] of LINEUP.entries()) {
-      await breathe(0.55 + (i / LINEUP.length) * 0.4, `Polishing the ${specOf(modelId).name}`);
+    // The first build of a vehicle is the slow one. These are seen straight away, and between them have
+    // every kind of paint; the others are built as they are picked.
+    const first = new Set([game.config.modelId, ...TITLE_SHOTS.map(({ config }) => config.modelId), 'moped' as const]);
+    for (const [i, modelId] of [...first].entries()) {
+      await breathe(0.55 + (i / first.size) * 0.4, `Polishing the ${specOf(modelId).name}`);
       warming.push(game.warmUp(createVehicleView(modelId)));
     }
     // Opening the sound device for the first time takes most of a second. It stays silent until a key press.
@@ -378,6 +380,7 @@ export class Game {
       this.visited.view.onLightning = (meters) => {
         if (this.phase !== 'summary') this.audio.thunder(meters);
       };
+      this.visited.view.onSlide = (meters, kind) => this.audio.slide(meters, kind);
     }
     this.setCourse(this.visited);
     this.ensureView(this.config);
@@ -576,12 +579,15 @@ export class Game {
     this.stunts.flush(this.clock, this.physics.damage);
     this.summary = {
       outcome: this.outcome,
+      ...(this.course.spec && { courseId: this.course.spec.id }),
       config: { ...this.config },
       telemetry: { ...this.telemetry },
       damage: this.banked ?? copyDamage(this.physics.damage),
       elapsedSeconds: this.judge.elapsed,
       topSpeedKmh: this.judge.topSpeedKmh,
       longestAirSeconds: this.judge.longestAirSeconds,
+      upsideDownSeconds: this.judge.upsideDownSeconds,
+      peakBrakeHeat01: this.judge.peakBrakeHeat01,
       previousBestMeters: best.bestMeters,
       previousBestTotaled: best.bestTotaled,
       stunts: this.stunts.ranked(),
@@ -623,6 +629,7 @@ export class Game {
       damage: this.physics.damage,
       view,
       scenery: this.trackView.root,
+      toSun: this.trackView.toSun,
       jump: this.stageRun,
       resetProps: () => this.trackView.resetProps(),
       seek: (runSeconds) => this.seekWeather(runSeconds),
@@ -642,7 +649,7 @@ export class Game {
     const { left, top, right, bottom, distance } = this.ui.carArea();
     const isMeasured = distance !== undefined;
     this.rig.startOrbit({
-      ...frameWreck(this.trackView.root, summary, this.seen, this.physics.vehicle),
+      ...frameWreck(this.trackView.root, summary, this.seen, this.physics.vehicle, this.trackView.toSun),
       spin: 0,
       sway: 0.28,
       screenShift: isMeasured ? (left + right) / 2 - 0.5 : 0.28,

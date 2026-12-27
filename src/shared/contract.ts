@@ -353,6 +353,8 @@ export interface VehicleState {
   brakeHeat01: number;
   isAirborne: boolean;
   airTimeSeconds: number;
+  /** Carried by deep water. Only on courses that have some. */
+  isAfloat?: boolean;
   /** Gas left, 0..1. Absent when no nitrous is fitted. */
   nitrous01?: number;
   isBoosting?: boolean;
@@ -481,6 +483,11 @@ export interface RoadConditions {
   reset?(): void;
   /** How hard it is blowing right now, 0 between gusts to 1 at the height of one. */
   readonly gust01?: number;
+  /**
+   * m/s^2, world axes: a side wind that moves a tall vehicle most, whatever it weighs. This much for
+   * an ordinary car, up to about twice as much for a bus or a truck. On top of `wind`.
+   */
+  readonly push?: Vec3;
   /** Water deep enough to float a car: a flood, or a river at the bottom of a pit. */
   readonly water?: DeepWater;
 }
@@ -670,12 +677,18 @@ export interface HudFrame extends RunTelemetry {
 
 export interface RunSummary {
   outcome: RunOutcome;
+  /** The downhill course it was on; absent at a jump. */
+  courseId?: string;
   config: VehicleConfig;
   telemetry: RunTelemetry;
   damage: DamageState;
   elapsedSeconds: number;
   topSpeedKmh: number;
   longestAirSeconds: number;
+  /** Time spent on the roof, all told. */
+  upsideDownSeconds?: number;
+  /** The hottest the brakes got: 0 cold, 1 fully faded. */
+  peakBrakeHeat01?: number;
   /** Best distance for this car before this run, or null on the first run. */
   previousBestMeters: number | null;
   /** Lowest totaled % over finished runs before this one, or null if never finished. */
@@ -745,8 +758,6 @@ export interface Headline {
   color: string;
   /** Where on the screen. The letters fill it. */
   area: ScreenArea;
-  /** Sun rays behind the letters, in this colour. For results worth it. */
-  rays?: string;
 }
 
 /** The part of the screen left for the car, and where to look at it from. */

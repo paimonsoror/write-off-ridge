@@ -37,6 +37,10 @@ export class Tumble {
 
   /** After a fixed step: start, feed, limit or end the tumble. `before*` are the velocities going into it. */
   update(dt: number, sim: Vehicle, body: RAPIER.RigidBody, before: Vec3, spinBefore: Vec3, hits: readonly ShellHit[], hitCount: number): void {
+    if (sim.isAfloat) {
+      this.isActive = false;
+      return;
+    }
     const ground = groundHit(hits, hitCount);
     if (!this.isActive) {
       if (!this.shouldStart(sim, before, ground)) return;

@@ -183,3 +183,10 @@ export const DOLL_CLEAR_SECONDS = 0.15;
 export const DOLL_REST_SPEED = 1.2;
 export const DOLL_REST_DAMPING = 3;
 export const DOLL_STILL_SPEED = 0.35;
+/** In deep water: m that puts a limb right under, how hard that lifts it (times its weight), drag up and down (1/s) and how soon the current has it (s). */
+export const SWIM_DEPTH = 0.3;
+export const SWIM_LIFT = 1.6;
+export const SWIM_DAMPING = 3;
+export const SWIM_SECONDS = 0.6;
+/** m from the hips to the furthest a foot hangs. */
+export const SWIM_REACH = 1.1;

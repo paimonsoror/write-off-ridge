@@ -1,5 +1,5 @@
 import type { RunSummary, VehicleConfig } from '../shared/contract.ts';
-import { isRide } from '../shared/vehicle-catalog.ts';
+import { isRide, specOf } from '../shared/vehicle-catalog.ts';
 import type { Breakdown, SectionId } from './breakdown.ts';
 import { partyOf } from './grade.ts';
 import { sliderShare } from './tuning.ts';
@@ -15,7 +15,7 @@ const always = () => true;
 const BLAME: Readonly<Record<SectionId, string>> = {
   front: 'The nose took most of it.',
   rear: 'The tail took most of it.',
-  roof: 'It spent too long on its roof.',
+  roof: 'The roof took most of it.',
   sides: 'Most of it came from going in sideways.',
   wheels: 'The wheels and underside took most of it.',
 };
@@ -49,19 +49,46 @@ const LEVERS: Readonly<Record<SectionId, readonly Lever[]>> = {
   ],
 };
 
+/** What to know about a stretch of road that no slider helps with, by course and by the name of the stretch. */
+export const LOCAL_ADVICE: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  cold_shoulder: {
+    'Black Ice': 'On ice it goes wherever it was already going, so pick a side before you get there.',
+    'Avalanche Country': 'The avalanche starts when you arrive. Do not slow down to look at it.',
+    'The Crevasses': 'Cross the crevasses fast and straight. They are all deep.',
+    'The Ice Palace': 'The columns are only ice, but so is the floor. Slow down before you go in.',
+  },
+};
+
+/** Hotter than this, they no longer hold a heavy on a steep stretch. One hard stop stays well below it. */
+const BRAKES_GONE = 0.95;
+/** Longer than this on the roof was not just a roll. */
+const LONG_ON_ROOF_S = 1.5;
+
+function blameFor(id: SectionId, { config, upsideDownSeconds = 0 }: RunSummary): string {
+  if (id !== 'roof') return BLAME[id];
+  const isLong = upsideDownSeconds >= LONG_ON_ROOF_S;
+  if (isRide(config.modelId)) return isLong ? 'It spent too long upside down.' : 'The bars and the seat took most of it.';
+  return isLong ? 'It spent too long on its roof.' : BLAME.roof;
+}
+
 /** One line of advice from what actually did the damage. Avoids "%", which the pen font lacks. */
 export function pickTip(summary: RunSummary, breakdown: Breakdown): string {
-  const { outcome, config } = summary;
+  const { outcome, config, courseId = '', peakBrakeHeat01 = 0, telemetry } = summary;
+  const local = LOCAL_ADVICE[courseId]?.[telemetry.currentZone];
   if (outcome === 'finished' && breakdown.total < 5) {
     if (isRide(config.modelId)) return config.modelId === 'tricycle' ? 'Nothing to fix. I have told everyone in the office.' : 'Nothing to fix. Now do it on the tricycle.';
     return config.modelId === 'micro_van'
       ? 'Nothing to fix. Now do it in the Stiletto V12.'
       : 'Nothing to fix. Now do it in the Breadbox 660.';
   }
+  // With no brakes left, no other change would have helped much.
+  if (outcome !== 'finished' && specOf(config.modelId).group === 'heavies' && peakBrakeHeat01 >= BRAKES_GONE) {
+    return 'The brakes went before you did. Brake hard and briefly, and let them cool in between.';
+  }
   if (outcome === 'overboard') {
     return config.downforce < 60
       ? 'It cleared the guard rail. More downforce brings it back to the road sooner.'
-      : 'It cleared the guard rail. Leave each ramp with the wheels straight.';
+      : `It cleared the guard rail. ${local ?? 'Leave each ramp with the wheels straight.'}`;
   }
   if (outcome === 'thrown') {
     return sliderShare(config, 'suspensionDamping') < 0.35
@@ -74,7 +101,9 @@ export function pickTip(summary: RunSummary, breakdown: Breakdown): string {
       : 'Hardly a mark on it. Stay in next time and see what the later zones do.';
   }
   const worst = breakdown.rows.reduce((a, b) => (b.points > a.points ? b : a));
-  const lever = LEVERS[worst.id].find((candidate) => candidate.applies(config))!;
-  const blame = worst.id === 'roof' && isRide(config.modelId) ? 'It spent too long upside down.' : BLAME[worst.id];
-  return `${blame} ${lever.advice}`;
+  const blame = blameFor(worst.id, summary);
+  // Never turned over, so whatever hit the roof came from above.
+  if (worst.id === 'roof' && summary.upsideDownSeconds === 0) return `${blame} ${local ?? 'Something came down on it, so keep moving.'}`;
+  const { applies, advice } = LEVERS[worst.id].find((lever) => lever.applies(config))!;
+  return `${blame} ${applies === always && local ? local : advice}`;
 }

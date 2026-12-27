@@ -7,11 +7,8 @@
   --green: #00634a;
   --red: #b3122a;
   --orange: #ff6a3a;
-  --sea: #2f7f9e;
-  --sky: #cdeaf5;
-  --sand: #ffe9b8;
-  /* Everything leans the way the lettering does. */
-  --lean: -9deg;
+  --picked: #ffe9a8;
+  --pointed: #e9efe6;
   --spring: cubic-bezier(0.3, 1.7, 0.5, 1);
 
   /* A shout, for the figure or the word that matters most. */

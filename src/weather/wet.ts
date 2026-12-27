@@ -20,6 +20,13 @@ export const MIRROR_GLSL = /* glsl */ `
     f = f * f * (3.0 - 2.0 * f);
     return mix(mix(wetHash(i), wetHash(i + vec2(1.0, 0.0)), f.x), mix(wetHash(i + vec2(0.0, 1.0)), wetHash(i + vec2(1.0, 1.0)), f.x), f.y);
   }
+  /** Two of them for the price of one. */
+  vec2 wetHash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * vec2(43758.5453, 22578.1459)); }
+  vec2 wetNoise2(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(wetHash2(i), wetHash2(i + vec2(1.0, 0.0)), f.x), mix(wetHash2(i + vec2(0.0, 1.0)), wetHash2(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
   /**
    * The scene in direction r. blur: 0.02 like glass, 0.3 like damp asphalt. Looking along the road
    * a true mirror shows only the haze; this one tips up a little, to where the sky has colour.
@@ -72,10 +79,10 @@ export function wetFilm(spec: CourseSpec, wetness: number): Extend {
       float range = length(toEye);
       toEye /= range;
       vec3 up = inverseTransformDirection(normal, viewMatrix);
-      float pool = wetNoise(vAt.xz * vec2(0.55, 0.16)) * 0.7 + wetNoise(vAt.xz * vec2(1.9, 0.7)) * 0.3;
+      float pool = wetNoise(vAt.xz * vec2(0.55, 0.16)) * 0.7 + (range < 70.0 ? wetNoise(vAt.xz * vec2(1.9, 0.7)) : 0.5) * 0.3;
       float film = mix(0.35, 1.0, smoothstep(0.34, 0.62, pool));
       // Grit breaks the mirror up close by; further off it averages out.
-      vec2 grit = (vec2(wetNoise(vAt.xz * 9.0), wetNoise(vAt.zx * 9.0 + 3.0)) - 0.5) * 0.1 / (1.0 + range * 0.12);
+      vec2 grit = range < 45.0 ? (wetNoise2(vAt.xz * 9.0) - 0.5) * 0.1 / (1.0 + range * 0.12) : vec2(0.0);
       vec3 r = reflect(-toEye, normalize(up + vec3(grit.x, 0.0, grit.y)));
       float amount = wetness * film * (0.05 + 0.8 * grazing(toEye, up, 3.6));
       // A shine lies on top of the road's own colour; mixed in, a warm sky would turn it to mud.

@@ -3,11 +3,17 @@ import type { Course } from '../track/layout.ts';
 import { ROAD_HALF } from '../track/course-plan.ts';
 import { createRng, hash2, noise2 } from '../track/rng.ts';
 import { Powder } from './powder.ts';
-import { SLIDE_FALL_S } from './slide-clock.ts';
+import { SLIDE_FALL_S, WARN_S } from './slide-clock.ts';
 import type { SlideClock } from './slide-clock.ts';
 
 const LUMPS = 170;
 const PUFFS = 160;
+/** The warning: snow shaken off the cliff's edge hangs over the road, where you can see it round the bend, and bits run across. */
+const PLUME = 90;
+const LOOSE = 56;
+/** The bits come down over this long, and the plume is gone soon after the front has landed. */
+const LOOSE_S = 2.2;
+const GRAVITY = 9.8;
 /** The powder hangs in the air this long after the front has reached the road, then thins out. */
 const HANG_S = 1.6;
 const CLEAR_S = 4;
@@ -19,15 +25,18 @@ const COLUMNS = 14;
 /** Numbers kept per lump: the road's middle beside it, the way across, and its distance down the course. */
 const PLACE = 7;
 
-/** One slope coming down: a wall of tumbling lumps, then the heap it leaves on the road. */
+/** One slope coming down: some loose snow, a wall of tumbling lumps, then the heap it leaves on the road. */
 export class Avalanche {
   readonly root = new THREE.Group();
   private readonly clock: SlideClock;
   private readonly lumps: THREE.InstancedMesh;
+  private readonly loose: THREE.InstancedMesh;
   private readonly powder: Powder;
   private readonly heap: THREE.Mesh;
   private readonly seeds: Float32Array;
   private readonly places: Float32Array;
+  /** Where on the cliff's edge each puff of the plume comes from. */
+  private readonly crest: readonly THREE.Vector3[];
   private readonly rowsCount: number;
   private readonly matrix = new THREE.Matrix4();
   private readonly position = new THREE.Vector3();
@@ -55,13 +64,20 @@ export class Avalanche {
     this.lumps = new THREE.InstancedMesh(lumpGeometry(), material, LUMPS);
     this.lumps.frustumCulled = false;
     this.lumps.castShadow = true;
+    this.loose = new THREE.InstancedMesh(this.lumps.geometry, material, LOOSE);
+    this.loose.frustumCulled = false;
+    this.loose.castShadow = true;
+    this.crest = Array.from({ length: PLUME }, (_, i) => {
+      const { x, y, z } = course.terrain.ledge(this.places[i * PLACE + 6]!, i % 3 === 0 ? 5 : 13);
+      return new THREE.Vector3(x, y, z);
+    });
     const { sky, paint } = course.spec;
-    this.powder = new Powder(course.spec, PUFFS, { lit: paint.snow[0], shade: new THREE.Color(paint.snow[1]).lerp(new THREE.Color(sky.middle), 0.25) });
+    this.powder = new Powder(course.spec, PUFFS + PLUME, { lit: paint.snow[0], shade: new THREE.Color(paint.snow[1]).lerp(new THREE.Color(sky.middle), 0.25) });
     this.heap = new THREE.Mesh(this.heapGeometry(course), material);
     this.heap.frustumCulled = false;
     this.heap.receiveShadow = true;
     this.heap.matrixAutoUpdate = false;
-    this.root.add(this.lumps, this.heap, this.powder.mesh);
+    this.root.add(this.lumps, this.heap, this.powder.mesh, this.loose);
     this.root.visible = false;
   }
 
@@ -103,17 +119,18 @@ export class Avalanche {
 
   /** Put everything where it is at the clock's time. `carS` is where the car is. */
   show(carS: number): void {
-    const { front, time } = this.clock;
-    this.root.visible = time >= 0;
-    if (time < 0) return;
+    const { front, fallen: time } = this.clock;
+    this.root.visible = this.clock.time >= 0;
+    if (this.clock.time < 0) return;
+    this.showLoose();
     const reached = Math.min(COLUMNS, Math.max(0, Math.floor(((Math.min(front, REST) + ROAD_HALF + 1.6) / (REST + ROAD_HALF + 1.4)) * COLUMNS)));
     this.heap.geometry.setDrawRange(0, reached * (this.rowsCount - 1) * 6);
     this.heap.visible = reached > 0;
     // Over the edge and away: the wall thins out as it falls into the valley.
     const fade = Math.max(0, 1 - Math.max(0, front - REST) / 34);
-    this.lumps.visible = fade > 0;
+    this.lumps.visible = time > 0 && fade > 0;
     this.showPowder(time, front);
-    if (fade === 0) return;
+    if (!this.lumps.visible) return;
     for (let i = 0; i < LUMPS; i++) {
       const a = this.seeds[i * 4 + 1]!;
       const b = this.seeds[i * 4 + 2]!;
@@ -141,6 +158,57 @@ export class Avalanche {
     this.lumps.instanceMatrix.needsUpdate = true;
   }
 
+  /** Bits that drop off the cliff, bounce, and roll out across the road. The heap buries most of them. */
+  private showLoose(): void {
+    const { seeds, places, loose } = this;
+    const { time } = this.clock;
+    for (let i = 0; i < LOOSE; i++) {
+      const a = seeds[i * 4 + 1]!;
+      const b = seeds[i * 4 + 2]!;
+      const c = seeds[i * 4 + 3]!;
+      const o = i * PLACE;
+      const age = Math.max(0, time - b * LOOSE_S);
+      const height = 3.5 + 5 * a;
+      const drop = Math.sqrt((2 * height) / GRAVITY);
+      const rolling = Math.max(0, age - drop);
+      const out = (5 + 6 * c) * (Math.min(age, drop) + (1 - Math.exp(-1.5 * rolling)) / 1.5);
+      const lateral = -ROAD_HALF - 4.2 + out;
+      const radius = 0.14 + 0.3 * a * a + 0.12 * c;
+      const y = rolling > 0 ? radius * 0.8 + Math.abs(Math.sin(rolling * 6)) * 0.9 * Math.exp(-2.4 * rolling) : height - (GRAVITY / 2) * age * age;
+      this.position.set(places[o]! + places[o + 3]! * lateral, places[o + 1]! + places[o + 4]! * lateral + y, places[o + 2]! + places[o + 5]! * lateral);
+      this.rotation.setFromEuler(this.spin.set(a * 6, b * 6, -out / radius / 2));
+      this.size.setScalar(age > 0 ? radius : 0.0001);
+      loose.setMatrixAt(i, this.matrix.compose(this.position, this.rotation, this.size));
+    }
+    loose.instanceMatrix.needsUpdate = true;
+  }
+
+  private showPlume(): void {
+    const { time } = this.clock;
+    const { powder, seeds, places } = this;
+    const left = Math.max(0, 1 - Math.max(0, time - WARN_S - SLIDE_FALL_S * 0.8) / 1.5);
+    for (let i = 0; i < PLUME; i++) {
+      const b = seeds[i * 4 + 1]!;
+      const c = seeds[i * 4 + 2]!;
+      const o = i * PLACE;
+      const since = time - (i / PLUME) * 1.5;
+      const age = since > 0 ? (since * (0.36 + 0.12 * c)) % 1 : 0;
+      const from = this.crest[i]!;
+      const out = 3 + (6 + 11 * c) * (1 - (1 - age) ** 2);
+      const y = from.y + 1 + (6 + 12 * b) * age - 14 * age * age;
+      powder.place(
+        PUFFS + i,
+        from.x + places[o + 3]! * out,
+        y,
+        from.z + places[o + 5]! * out,
+        (1.4 + 4.8 * Math.sqrt(age)) * (0.75 + 0.5 * c),
+        y - 40,
+        Math.min(1, age * 7) * (1 - age) ** 0.8 * 0.9 * left,
+        c,
+      );
+    }
+  }
+
   /** The cloud it pushes ahead and drags behind: born at the front, it swells, rises and is left hanging. */
   private showPowder(time: number, front: number): void {
     const { powder, seeds, places } = this;
@@ -148,7 +216,9 @@ export class Avalanche {
     const left = late < 0 ? 1 : 1 - late / CLEAR_S;
     powder.mesh.visible = left > 0;
     if (left <= 0) return;
-    for (let i = 0; i < PUFFS; i++) {
+    this.showPlume();
+    if (time < 0) for (let i = 0; i < PUFFS; i++) powder.place(i, 0, 0, 0, 0, 0, 0, 0);
+    else for (let i = 0; i < PUFFS; i++) {
       const a = seeds[i * 4 + 3]!;
       const b = seeds[i * 4 + 1]!;
       const c = seeds[i * 4 + 2]!;
@@ -178,6 +248,7 @@ export class Avalanche {
   dispose(): void {
     this.lumps.geometry.dispose();
     this.lumps.dispose();
+    this.loose.dispose();
     this.powder.dispose();
     this.heap.geometry.dispose();
   }

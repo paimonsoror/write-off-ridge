@@ -6,14 +6,15 @@ import { createTrackLayout } from '../track/layout.ts';
 import { Avalanche } from './avalanche.ts';
 import { eventClocks } from './conditions.ts';
 import { Lightning } from './lightning.ts';
+import type { SlideClock } from './slide-clock.ts';
 import { Timeline } from './timeline.ts';
 
 const FRAME = 1 / 60;
 const STEP = 1 / 120;
-const START = 980;
+const START = 940;
 const layout = createTrackLayout(1, COLD_SHOULDER);
 const { course, conditions } = layout;
-const clocks = eventClocks(course.plan);
+const clocks = eventClocks(course.plan) as SlideClock[];
 const slide = new Avalanche(course, clocks[0]!, new THREE.MeshBasicMaterial());
 const timeline = new Timeline(clocks, conditions!);
 
@@ -55,8 +56,11 @@ function drive(seconds: number, every: number): { shots: Map<number, ReturnType<
 }
 
 describe('weather in replays', () => {
+  const warnings: string[] = [];
+  timeline.onStart = (clock) => warnings.push(`${clock.kind} ${clock.apart(START + 26 * timeline.elapsed).toFixed(0)}`);
   const { shots, carS } = drive(12, 37);
   const history = timeline.history();
+  const heard = [...warnings];
 
   it('writes down when the slope let go, as the physics had it', () => {
     assert.equal(history.length, 1);
@@ -98,6 +102,19 @@ describe('weather in replays', () => {
     timeline.seek(2, [Infinity]);
     for (let i = 0; i < 240; i++) timeline.update(FRAME, 1000 + i * 0.4);
     assert.equal(clocks[0]!.time, -1);
+  });
+
+  it('gives warning once, a few seconds ahead, before anything has come down', () => {
+    assert.deepEqual(heard, ['snow 100']);
+    timeline.reset();
+    timeline.seek(history[0]! + 1, history);
+    assert.equal(clocks[0]!.front, -Infinity);
+    slide.show(START);
+    assert.ok(picture().isVisible && picture().heap === 0 && picture().lumps.length === 0);
+    timeline.seek(history[0]! - 1, history);
+    for (let i = 0; i < 120; i++) timeline.update(FRAME, START);
+    assert.ok(clocks[0]!.time > 0);
+    assert.deepEqual(warnings, heard);
   });
 
   it('lightning strikes at the same moments in every run, and thunders only when it is live', () => {

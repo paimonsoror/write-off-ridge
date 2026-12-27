@@ -59,6 +59,7 @@ export function createTrackView(layout: TrackLayout, renderer: THREE.WebGLRender
 
   const lightning = weather?.lightning ?? null;
   if (lightning) lightning.onStrike = (distance) => view.onLightning?.(distance);
+  if (weather) weather.onSlide = (distance, kind) => view.onSlide?.(distance, kind);
 
   const start = layout.spawn.position;
   setWindow(0);

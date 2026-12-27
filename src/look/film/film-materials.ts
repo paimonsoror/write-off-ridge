@@ -28,9 +28,11 @@ const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
       vec4 turf = texture2D(uGrain, vFilmAt.xz * 0.31 + vFilmAt.yy * 0.17);
       float drift = texture2D(uGrain, vFilmAt.xz * 0.017).a;
       vec3 soil = natural(diffuseColor.rgb);
+      float white = snowy(diffuseColor.rgb);
       float blades = mix(0.5, turf.b, 1.0 - smoothstep(20.0, 110.0, vViewPosition.z));
-      diffuseColor.rgb = mix(soil * vec3(0.5, 0.56, 0.52), soil * vec3(1.32, 1.24, 1.0), blades * 0.75 + drift * 0.3) * (0.82 + 0.36 * turf.r);`,
-    shape: 'normal = normalize(normal + (viewMatrix * vec4((turf.b - 0.5) * 0.5, 0.0, (turf.r - 0.5) * 0.5, 0.0)).xyz * (1.0 - smoothstep(10.0, 70.0, vViewPosition.z)));',
+      diffuseColor.rgb = mix(soil * vec3(0.5, 0.56, 0.52), soil * vec3(1.32, 1.24, 1.0), blades * 0.75 + drift * 0.3) * (0.82 + 0.36 * turf.r);
+      diffuseColor.rgb = mix(diffuseColor.rgb, SNOW * (0.93 + 0.1 * turf.r), white);`,
+    shape: 'normal = normalize(normal + (1.0 - 0.75 * white) * (viewMatrix * vec4((turf.b - 0.5) * 0.5, 0.0, (turf.r - 0.5) * 0.5, 0.0)).xyz * (1.0 - smoothstep(10.0, 70.0, vViewPosition.z)));',
   },
   cliff: {
     color: /* glsl */ `
@@ -38,17 +40,22 @@ const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
       vec4 bed = texture2D(uRock, face);
       vec4 chip = texture2D(uRock, vMapUv * vec2(1.9, 1.6) + 0.37);
       float drift = texture2D(uGrain, vMapUv * vec2(0.11, 0.16)).a;
+      float white = snowy(diffuseColor.rgb);
       vec3 stone = natural(diffuseColor.rgb);
       // The drawn bands are far apart in tone. Real beds are cousins.
       stone = mix(stone, stone / max(dot(stone, LUMA), 0.02) * 0.3, 0.5);
       stone *= mix(vec3(0.86, 0.92, 1.04), vec3(1.1, 1.0, 0.9), drift);
       diffuseColor.rgb = stone * (0.42 + 0.72 * bed.b + 0.34 * (chip.b - 0.4)) * mix(0.62, 1.0, bed.a) * (0.72 + 0.56 * drift);
-      filmShade = mix(0.5, 1.0, bed.a) * (0.5 + 0.75 * bed.b);`,
+      filmShade = mix(0.5, 1.0, bed.a) * (0.5 + 0.75 * bed.b);
+      // Snow lies over the ledges and fills whatever is under it.
+      diffuseColor.rgb = mix(diffuseColor.rgb, SNOW * (0.94 + 0.1 * drift), white);
+      filmShade = mix(filmShade, 1.0, white);`,
     shape: /* glsl */ `
       {
         vec3 w = toWorld(normal);
         vec3 along = normalize(vec3(-w.z, 0.0, w.x) + 1e-4);
         vec2 slope = (bed.rg - 0.5) * 2.0 + (chip.rg - 0.5) * 1.1;
+        slope *= 1.0 - 0.82 * white;
         w = normalize(w + along * slope.x + cross(along, w) * slope.y);
         normal = normalize((viewMatrix * vec4(w, 0.0)).xyz);
       }`,
@@ -60,9 +67,10 @@ const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
       vec4 trees = texture2D(uLeaf, vFilmAt.xz * 0.034);
       vec4 stands = texture2D(uGrain, vFilmAt.xz * 0.0041);
       vec4 bed = texture2D(uRock, vec2(vFilmAt.x + vFilmAt.z, vFilmAt.y * 2.0) * 0.021);
+      float white = snowy(diffuseColor.rgb);
       vec3 land = natural(diffuseColor.rgb);
       float l = dot(land, LUMA);
-      float wood = smoothstep(0.4, 0.56, stands.r + (0.12 - l) * 0.9) * (1.0 - steep);
+      float wood = smoothstep(0.4, 0.56, stands.r + (0.12 - l) * 0.9) * (1.0 - steep) * (1.0 - white);
       vec4 turf = texture2D(uGrain, vFilmAt.xz * 0.23);
       float close = 1.0 - smoothstep(25.0, 130.0, vViewPosition.z);
       float blades = mix(0.5, turf.b, close);
@@ -71,6 +79,7 @@ const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
       vec3 meadow = mix(land * vec3(0.5, 0.58, 0.5), land * vec3(1.3, 1.22, 1.0), blades * 0.7 + stands.a * 0.35) * (0.82 + 0.36 * turf.r);
       vec3 crowns = mix(vec3(0.022, 0.05, 0.018), vec3(0.1, 0.15, 0.035), trees.b * 0.8 + trees.a * 0.35);
       diffuseColor.rgb = mix(mix(meadow, crowns, wood), land * (0.45 + 0.75 * bed.b), steep);
+      diffuseColor.rgb = mix(diffuseColor.rgb, SNOW * (0.86 + 0.24 * bed.b), white);
       filmShade = mix(1.0, 0.45 + 0.7 * trees.b, wood);`,
     shape: /* glsl */ `
       {
@@ -104,10 +113,13 @@ const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
       // Ragged at the rim, where leaves stick out.
       if (leafy * (0.5 - dot(normalize(vNormal), normalize(vViewPosition))) > leaves.b * 0.9) discard;
       vec4 bed = texture2D(uRock, tuft * 0.4);
+      float white = snowy(diffuseColor.rgb);
+      leafy *= 1.0 - white;
       vec3 green = natural(diffuseColor.rgb);
       diffuseColor.rgb = mix(green * (0.45 + 0.8 * bed.b), green * mix(vec3(0.3, 0.4, 0.4), vec3(1.6, 1.45, 1.0), leaves.b * 0.75 + leaves.a * 0.3), leafy);
+      diffuseColor.rgb = mix(diffuseColor.rgb, SNOW, white);
       filmShade = mix(0.9, 0.35 + 0.8 * leaves.b, leafy);`,
-    shape: 'normal = normalize(normal + vec3(mix(bed.rg, leaves.rg, leafy) - 0.5, 0.0) * mix(1.1, 1.7, leafy));',
+    shape: 'normal = normalize(normal + (1.0 - 0.8 * white) * vec3(mix(bed.rg, leaves.rg, leafy) - 0.5, 0.0) * mix(1.1, 1.7, leafy));',
   },
   plain: {
     color: /* glsl */ `
@@ -119,6 +131,7 @@ const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
         float low = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
         // Grey things are metal or stone and take a sheen; painted ones a little gloss.
         filmGloss = vec2(0.35 + 0.65 * (1.0 - smoothstep(0.05, 0.25, (high - low) / max(high, 0.01))), 0.42);
+        filmGloss.x *= step(snowy(diffuseColor.rgb), 0.5);
       }`,
     shape: '',
   },
@@ -173,10 +186,11 @@ function applyStandard(shader: Shader, role: Role, isCraft: boolean): void {
     .replace('#include <clearcoat_normal_fragment_begin>', 'vec3 clearcoatNormal = nonPerturbedNormal;');
   if (role === 'body') {
     f = `uniform vec3 uGapPaint;\n${f}`;
-    // Gaps between panels are 8 mm wide. Thinner than a pixel they would break into dashes, so they fade instead.
+    // Gaps between panels are 8 mm wide, less when seen from the side. Thinner than a pixel they would break into dashes, so they fade instead.
     f = f.replace('PhysicalMaterial material;', `{
   float gap = step(0.94, vSurf.x) * step(max(diffuseColor.r, diffuseColor.g), 0.003);
-  diffuseColor.rgb = mix(diffuseColor.rgb, uGapPaint * 0.42, gap * (1.0 - smoothstep(1.3, 3.2, 0.008 * uPixels / vViewPosition.z)));
+  float wide = 0.008 * uPixels / vViewPosition.z * abs(dot(normal, normalize(vViewPosition)));
+  diffuseColor.rgb = mix(diffuseColor.rgb, uGapPaint * mix(0.9, 0.42, smoothstep(0.4, 1.0, wide)), gap * (1.0 - smoothstep(1.3, 3.2, wide)));
 }
 PhysicalMaterial material;`);
   }

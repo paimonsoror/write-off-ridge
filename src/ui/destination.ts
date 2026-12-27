@@ -26,6 +26,7 @@ export function createDestination(onChange: () => void): Destination {
       const place = findPlace(selected);
       name.set(place.name);
       root.setAttribute('aria-label', `Where to: ${place.name}. Change`);
+      image.style.background = place.sky?.color ?? '';
       const src = poster(place.id);
       if (image.getAttribute('src') !== src) image.src = src;
     },

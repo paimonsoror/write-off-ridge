@@ -512,6 +512,50 @@ export const CABIN_SHAPES: Readonly<Record<CarModelId, CabinShape>> = {
   ice_cream_truck: { baseX: 0.97, roofX: 0.9, baseFront: -0.74, roofFront: -0.6, roofRear: 0.98, baseRear: 1, bonnet: { top: 0.51, rear: -0.73 } },
 };
 
+// ---------------------------------------------------------------- deep water and side wind
+
+/** BALANCE. m of water, from the bottom of the tires up, that floats a vehicle: up to half its body, within these. */
+export const FLOAT_DRAFT = [0.6, 0.9] as const;
+/** The floats sit this far out, as a share of half the width and length, and never closer than this to the middle, m: a rider's legs. */
+export const FLOAT_SPREAD = 0.85;
+export const FLOAT_LENGTH = 0.8;
+export const FLOAT_LEAST_SPREAD = 0.5;
+/** Pushed right under, water lifts with this many times the weight. */
+export const FLOAT_MOST_LIFT = 1.8;
+/** BALANCE. Resistance to going up and down in it: 1/s, and 1/m for a hard slap. Low values bob, high ones wallow. */
+export const FLOAT_DAMPING = 2.6;
+export const FLOAT_SLAP = 0.6;
+/** Coming out of it fast, it holds on with this share of the weight. */
+export const FLOAT_HOLD = 0.5;
+/** m/s: a surface that jumps moves the car no faster than this. */
+export const FLOAT_MOST_RISE = 4;
+/** With more than this share afloat it is off its tires for good: no flight, no tumble, no driver's aids. */
+export const AFLOAT_SHARE = 0.3;
+/** The current takes hold between these shares, so a flooded road still drives like a road. */
+export const FLOAT_GRIP = [0.25, 0.85] as const;
+/** BALANCE. How soon it moves with the current, s, and the hardest that may pull, m/s^2. */
+export const FLOAT_CARRY_SECONDS = 0.8;
+export const FLOAT_MOST_PULL = 18;
+/** m/s: slower than this isn't a current worth pointing along. */
+export const FLOAT_RUNNING = 4;
+/** BALANCE. What steering and pedals still do, m/s^2, and how far off downstream full steering turns the nose, rad. */
+export const FLOAT_NUDGE = 3;
+export const FLOAT_STEER_ANGLE = 0.45;
+/** Turning downstream: rad/s per rad off, at most, rad/s, and how firmly, 1/s. */
+export const FLOAT_TURN = 1.2;
+export const FLOAT_TURN_RATE = 1.2;
+export const FLOAT_TURN_DAMPING = 2.5;
+/** 1/s, on top of what the floats do. */
+export const FLOAT_ROCK_DAMPING = 1;
+
+/** m from the ground to the roof that catches `RoadConditions.push` in full; more catches more, by this power. */
+export const PUSH_HEIGHT = 1.4;
+export const PUSH_HEIGHT_POWER = 0.75;
+/** What a machine with its rider on top catches. */
+export const PUSH_RIDE_SHARE = 0.9;
+/** It leans a vehicle over with this much, rad/s^2 per m/s^2. */
+export const PUSH_LEAN = 0.07;
+
 // ---------------------------------------------------------------- props
 
 export const PROP_FRICTION = 0.6;
@@ -520,6 +564,11 @@ export const PROP_LINEAR_DAMPING = 0.15;
 export const PROP_ANGULAR_DAMPING = 0.4;
 /** Of a ball the weather has thrown, 1/s: it should run away down the mountain, not settle like a barrel. */
 export const BALL_DAMPING = 0.02;
+/** Depth that floats a prop, as a share of its height, and its drag up and down in the water, 1/s. */
+export const PROP_DRAFT = 0.6;
+export const PROP_WATER_DAMPING = 3;
+/** Whether water has reached a sleeping prop is looked up every this many steps. */
+export const PROP_WATER_CHECK_STEPS = 12;
 /** Props that fall this far below their start are parked for good. */
 export const PROP_MAX_FALL = 120;
 

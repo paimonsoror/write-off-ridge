@@ -13,6 +13,7 @@ import type { FilmStyle } from '../styles.ts';
 import { filmRoadTexture } from './road-map.ts';
 import { SkyPainter } from './sky-painter.ts';
 import { shapeUp } from './soft-shapes.ts';
+import type { Softness } from './soft-shapes.ts';
 
 const { smoothstep } = THREE.MathUtils;
 const color = (): { value: THREE.Color } => ({ value: new THREE.Color() });
@@ -21,6 +22,16 @@ const tint = (into: { value: THREE.Color }, [hex, power]: Tint): void => void in
 /** Particle kinds, as in the game's particle pool. */
 const FLAME = 2;
 const SPARK = 1;
+
+const FLANK: Softness = { color: true };
+const FAR_BUSH: Softness = { rounds: 0 };
+const BUSH: Softness = { rounds: 1 };
+
+/** Move a point along an axis to the nearest whole step. */
+function snap(point: THREE.Vector3, axis: THREE.Vector3, step: number): void {
+  const along = point.dot(axis);
+  point.addScaledVector(axis, Math.round(along / step) * step - along);
+}
 
 /** A look lit like an animated film. It moves the sun, repaints the sky and re-dresses materials, and touches nothing it cannot put back. */
 export class FilmLook {
@@ -61,6 +72,9 @@ export class FilmLook {
   private stillFor = 0;
   private canFocus = true;
   private readonly toSun = new THREE.Vector3(0.52, 0.72, 0.46).normalize();
+  /** The course's light from everywhere. It jumps when lightning strikes. */
+  private around: THREE.HemisphereLight | null = null;
+  private calmPower = Infinity;
   /** Colours the course gave its own sky. */
   private skyColors: Record<string, THREE.IUniform> | null = null;
   private height = 1;
@@ -74,9 +88,9 @@ export class FilmLook {
   private readonly sunLight = new THREE.Color();
 
   constructor(renderer: THREE.WebGLRenderer) {
-    const anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    const anisotropy = Math.min(2, renderer.capabilities.getMaxAnisotropy());
     this.maps = createGrainMaps(anisotropy);
-    this.road = filmRoadTexture(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
+    this.road = filmRoadTexture(Math.min(6, renderer.capabilities.getMaxAnisotropy()));
     this.u.uGrain.value = this.maps.grain;
     this.u.uRock.value = this.maps.rock;
     this.u.uLeaf.value = this.maps.leaf;
@@ -94,7 +108,7 @@ export class FilmLook {
     }));
   }
 
-  setKind(kind: FilmKind, { edges = 2, contact = true, glow = true, focus = true }: NonNullable<FilmStyle['spare']> = {}): void {
+  setKind(kind: FilmKind, { edges = 0, contact = true, glow = true, focus = true }: NonNullable<FilmStyle['spare']> = {}): void {
     this.pass.setExtras(edges, contact, glow);
     this.canFocus = focus;
     if (kind !== this.kind) this.place = -1;
@@ -117,11 +131,15 @@ export class FilmLook {
     const place = scene.fog instanceof THREE.Fog ? scene.fog.color.getHex() : 0;
     if (place === this.place) return;
     this.place = place;
-    const { sun, skyColors } = this;
+    const { sun, skyColors, around } = this;
+    this.calmPower = Infinity;
     const mood = (this.mood = moodFor(this.kind!, place, () => ({
       toSun: this.toSun,
       sunColor: sun?.color ?? new THREE.Color(0xfff3df),
       sunPower: sun?.intensity ?? 3.9,
+      above: around?.color ?? new THREE.Color(0xdcebfb),
+      below: around?.groundColor ?? new THREE.Color(0xc7a578),
+      fillPower: around?.intensity ?? 1.7,
       zenith: (skyColors?.['zenith']?.value as THREE.Color | undefined) ?? new THREE.Color(0x2f7fd8),
       middle: (skyColors?.['middle']?.value as THREE.Color | undefined) ?? new THREE.Color(0x9ccbee),
       haze: new THREE.Color(place),
@@ -155,13 +173,18 @@ export class FilmLook {
   }
 
   adopt(root: THREE.Object3D): void {
-    root.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      const { material } = object as THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>;
-      if (Array.isArray(material)) for (const m of material) this.dress(m, object);
-      else this.dress(material, object);
-    });
+    root.traverse(this.meet);
   }
+
+  /** Kept, because it is handed out every frame. */
+  private readonly meet = (object: THREE.Object3D): void => {
+    if (object instanceof THREE.DirectionalLight) this.sun ??= object;
+    else if (object instanceof THREE.HemisphereLight) this.around ??= object;
+    if (!(object instanceof THREE.Mesh)) return;
+    const { material } = object as THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>;
+    if (Array.isArray(material)) for (const m of material) this.dress(m, object);
+    else this.dress(material, object);
+  };
 
   private dress(material: THREE.Material, mesh: THREE.Mesh): void {
     const isNew = changeInto(material, this.kind!);
@@ -178,11 +201,11 @@ export class FilmLook {
     }
     if (role === 'flank') {
       this.hasCliff = true;
-      shapeUp(mesh.geometry, true, { color: true });
+      shapeUp(mesh.geometry, true, FLANK);
     } else if (role === 'bush') {
       // Far bushes are specks: sharing corners is all they need.
       const isFar = !mesh.receiveShadow && mesh.geometry.getAttribute('position').count < 180;
-      shapeUp(mesh.geometry, true, { rounds: isFar ? 0 : 1 });
+      shapeUp(mesh.geometry, true, isFar ? FAR_BUSH : BUSH);
     }
     if (role === 'body') this.matchGaps(material, mesh.geometry);
     if (!isNew) return;
@@ -238,12 +261,9 @@ export class FilmLook {
   private survey(scene: THREE.Scene): void {
     this.pools.length = 0;
     this.hasCliff = false;
-    this.sun = this.subject = null;
+    this.sun = this.around = this.subject = null;
     this.adopt(scene);
-    scene.traverse((o) => {
-      if (o instanceof THREE.DirectionalLight) this.sun ??= o;
-      else if ((o.name.startsWith('car-') || o.name.startsWith('ride-')) && !o.name.includes('effects') && o.parent === scene) this.subject = o;
-    });
+    for (const o of scene.children) if ((o.name.startsWith('car-') || o.name.startsWith('ride-')) && !o.name.includes('effects')) this.subject = o;
   }
 
   /** Aim the game's sun where this look wants it. Whole texels only, so that shadow edges don't crawl. */
@@ -258,10 +278,8 @@ export class FilmLook {
     this.right.crossVectors(camera.up, uSunDir.value).normalize();
     this.up.crossVectors(uSunDir.value, this.right).normalize();
     const v = this.v.copy(target.position);
-    for (const [axis, size] of [[this.right, (camera.right - camera.left) / mapSize.x], [this.up, (camera.top - camera.bottom) / mapSize.y]] as const) {
-      const along = v.dot(axis);
-      v.addScaledVector(axis, Math.round(along / size) * size - along);
-    }
+    snap(v, this.right, (camera.right - camera.left) / mapSize.x);
+    snap(v, this.up, (camera.top - camera.bottom) / mapSize.y);
     position.copy(v).addScaledVector(uSunDir.value, distance);
     light.updateMatrixWorld();
     this.sunLight.copy(this.u.uSunColor.value).multiplyScalar(1 / light.intensity);
@@ -315,11 +333,13 @@ export class FilmLook {
     const isMoving = this.stillFor < 4;
     if (this.kind === 'tabletop' && isMoving) {
       // A model photographed from close by: soft at both ends, sharp for as far as anybody needs to steer.
-      pass.focus.set(Math.min(4.5, distance * 0.7), 95, 260, 0.7);
+      pass.focus.set(Math.min(3.5, distance * 0.6), 95, 260, 0.4);
+      pass.isQuick = true;
       pass.isStill = false;
       pass.focusing = distance < 1.7 || !this.canFocus ? 0 : 1;
       return;
     }
+    pass.isQuick = false;
     const isRide = subject.name.startsWith('ride-');
     const depth = isRide ? 1.1 : 2.9;
     pass.focus.set(Math.max(0.4, distance - depth), distance + depth, isRide ? 9 : 16, 0.8);
@@ -335,6 +355,10 @@ export class FilmLook {
     camera.updateMatrixWorld();
     this.tendFire(camera);
     this.focus(camera);
+    const power = this.around?.intensity ?? 1;
+    this.calmPower = Math.min(this.calmPower, power);
+    // Lightning lights the air as well as the ground: the whole picture jumps.
+    this.pass.flash = this.calmPower > 0 ? Math.min(3, power / this.calmPower - 1) : 0;
     this.u.uPixels.value = (camera.projectionMatrix.elements[5]! * this.height) / 2;
     const light = this.sun;
     if (light) this.aimSun(light);

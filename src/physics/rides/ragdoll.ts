@@ -1,9 +1,10 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { RIDER_PARTS } from '../../shared/contract.ts';
-import type { Pose, Quat, RiderPart, RoadConditions, Vec3 } from '../../shared/contract.ts';
+import type { DeepWater, Pose, Quat, RiderPart, RoadConditions, Vec3 } from '../../shared/contract.ts';
 import { RIDER_BODY } from '../../shared/rider-body.ts';
 import { limitTurn } from '../ball-joint.ts';
-import { lerp } from '../math.ts';
+import { clamp, lerp } from '../math.ts';
+import * as T from '../tuning.ts';
 import { mix, mixRotation } from '../world.ts';
 import { compose, createPose, LINKS, pointOn } from './pose.ts';
 import type { Link } from './pose.ts';
@@ -183,6 +184,8 @@ export class Ragdoll {
       for (const collider of this.colliders) collider.setCollisionGroups(HITS_EVERYTHING);
     }
     if (conditions) this.slideOn(conditions);
+    if (conditions?.push) this.blow(dt, conditions.push);
+    if (conditions?.water) this.swim(dt, conditions.water);
     this.stopAtWalls();
     this.rejoin();
     this.settle();
@@ -194,6 +197,36 @@ export class Ragdoll {
     if (friction === this.friction) return;
     this.friction = friction;
     for (const collider of this.colliders) collider.setFriction(friction);
+  }
+
+  private blow(dt: number, push: Vec3): void {
+    const { bodies, v } = this;
+    if (bodies[0]!.isSleeping()) return;
+    for (const body of bodies) {
+      body.linvel(v);
+      v.x += push.x * dt; v.y += push.y * dt; v.z += push.z * dt;
+      body.setLinvel(v, true);
+    }
+  }
+
+  /** Bobs along with whatever is under water. */
+  private swim(dt: number, water: DeepWater): void {
+    const { bodies, now, v, w: current } = this;
+    const at = now[0]!.position;
+    const level = water.surfaceAt(at);
+    if (level < at.y - R.SWIM_REACH) return;
+    water.currentAt(at, current);
+    for (let i = 0; i < bodies.length; i++) {
+      const wet = clamp((level - now[i]!.position.y) / R.SWIM_DEPTH, 0, 1);
+      if (wet === 0) continue;
+      const body = bodies[i]!;
+      const along = Math.min(1, (dt * wet) / R.SWIM_SECONDS);
+      body.linvel(v);
+      v.x += (current.x - v.x) * along;
+      v.y += dt * wet * (T.GRAVITY * R.SWIM_LIFT + (current.y - v.y) * R.SWIM_DAMPING);
+      v.z += (current.z - v.z) * along;
+      body.setLinvel(v, true);
+    }
   }
 
   /** The hips never end a step on the far side of something solid. */

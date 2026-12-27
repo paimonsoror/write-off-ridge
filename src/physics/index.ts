@@ -76,6 +76,7 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
   private readonly snapshot: Uint8Array;
   private readonly surfaces: Course['surfaces'];
   private readonly props: Prop[];
+  private waterStep = 0;
   private readonly propById: ReadonlyMap<number, Prop>;
   private world: RAPIER.World | null = null;
   private readonly sim: Vehicle;
@@ -178,6 +179,7 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
     this.trailer.attach(world, this.sim, this.car.body);
     this.vehicle.trailer = this.trailer.published;
     this.track.conditions?.reset?.();
+    this.waterStep = 0;
     this.damageModel.reset(params);
     this.smash.reset();
     this.tumble.reset();
@@ -264,6 +266,11 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
     if (trailer.isActive) trailer.drive(T.FIXED_DT);
     body.linvel(this.velocityBefore);
     body.angvel(this.spinBefore);
+    const water = sim.conditions?.water;
+    if (water) {
+      this.waterStep = (this.waterStep + 1) % T.PROP_WATER_CHECK_STEPS;
+      for (let i = 0; i < this.props.length; i++) this.props[i]!.float(T.FIXED_DT, water, i % T.PROP_WATER_CHECK_STEPS === this.waterStep);
+    }
     this.stepWorld();
     body.translation(this.position);
     body.rotation(this.rotation);
@@ -373,6 +380,7 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
     out.handbrake = sim.handbrake;
     out.brakeHeat01 = sim.brakeHeat;
     out.isAirborne = sim.isAirborne;
+    if (sim.conditions?.water) out.isAfloat = sim.isAfloat;
     out.airTimeSeconds = sim.airTime;
     out.nitrous01 = sim.nitrous.isFitted ? sim.nitrous.gas01 : undefined;
     out.isBoosting = sim.nitrous.isBoosting;
