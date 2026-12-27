@@ -527,7 +527,7 @@ export class Vehicle {
       (this.brakeRest < T.BRAKE_COOL_DELAY_FROM && !this.isReversing ? T.BRAKE_DRAG_SHARE : 0);
     const heating =
       this.groundedCount > 0 && !dead
-        ? work * T.BRAKE_HEAT_RATE * (speed / (speed + T.BRAKE_HEAT_HALF_SPEED)) * (p.mass / p.stockMass) * p.brakeToil
+        ? work * T.BRAKE_HEAT_RATE * (speed / (speed + T.BRAKE_HEAT_HALF_SPEED * p.heft)) * (p.mass / p.stockMass) * p.brakeToil
         : 0;
     this.brakeHeat = clamp(this.brakeHeat + (heating - cooling) * dt, 0, 1);
   }

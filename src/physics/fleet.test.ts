@@ -113,6 +113,23 @@ describe('weight', () => {
     }
   });
 
+  test('downhill, cold brakes always manage one hard stop; dragged all the way down, they give out', async () => {
+    const hill = await on({ grade: 0.09, length: 3000, width: 200 });
+    const stops = (): boolean => run(hill, 25, drive(0, 1), () => hill.vehicle.forwardSpeed < 0.5) < 25;
+    for (const id of FLEET) {
+      for (const speed of [90, 110]) {
+        hill.reset(stock(id));
+        hill.launch({ speed: kmh(speed) });
+        assert.ok(stops(), `${id} runs away from ${speed}`);
+      }
+      if (specOf(id).stock.massKg < 5000) continue;
+      hill.reset(stock(id));
+      hill.launch({ speed: kmh(80) });
+      run(hill, 60, () => drive(0, hill.vehicle.speedKmh > 80 ? 0.6 : 0), () => hill.vehicle.position.z < -900);
+      assert.ok(!stops(), `${id} stops after dragging its brakes`);
+    }
+  });
+
   test('they plough through what stops a car', async () => {
     const p = await on({
       length: 300,

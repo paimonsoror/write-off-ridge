@@ -211,7 +211,7 @@ export const BRAKE_HEAT_RATE = 0.21;
 export const BRAKE_DRAG_SHARE = 0.02;
 /** Heating never drops below this share of the full rate, however faded the brakes are. */
 export const BRAKE_HEAT_FADED_SHARE = 0.12;
-/** Speed at which heating reaches half its high-speed rate. */
+/** Speed at which heating reaches half its high-speed rate; times heft, or a truck's brakes would give out at walking pace. */
 export const BRAKE_HEAT_HALF_SPEED = 3;
 /** BALANCE. Share of the heat lost per second with the brakes released: BASE + PER_SPEED * v. */
 export const BRAKE_COOL_BASE = 0.0015;
