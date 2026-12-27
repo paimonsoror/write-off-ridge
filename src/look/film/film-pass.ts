@@ -299,6 +299,13 @@ function sceneTarget(width: number, height: number, samples: number, hasAlpha = 
   });
 }
 
+/** The most looks per pixel, up to `wanted`, that the graphics chip has for the scene's colours. It may well have none: this kind is optional. */
+export function edgesFor(renderer: THREE.WebGLRenderer, wanted: number): number {
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+  const counts = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.R11F_G11F_B10F, gl.SAMPLES) as Int32Array | null;
+  return Math.min(wanted, Math.max(0, ...(counts ?? [])));
+}
+
 /** What the glow's copies are divided by. Every step costs a millisecond's tenth or two, so there are few. */
 const GLOW_SHARES = [4, 8, 32, 128] as const;
 /** How much of the next smaller copy goes over each. The largest stays as it is: it doubles as the soft background of the scale model. */

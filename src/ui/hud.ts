@@ -112,6 +112,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
   const controls = h(
     'div',
     { class: 'hud-controls' },
+    keyButton('Pause', 'P', 'Stop the clock', () => callbacks.onPause(true)),
     keyButton('Finish', 'Esc', 'End the run here and file the claim', () => callbacks.onFinishRun()),
     keyButton('Restart', 'R', 'Start again with the same setup', () => callbacks.onRestart()),
     mute,

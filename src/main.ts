@@ -1,5 +1,6 @@
 import { createIntro } from './intro/index.ts';
 import type { Game } from './core/game.ts';
+import { prepareGrain } from './look/film/grain-source.ts';
 import type { StyleName } from './look/index.ts';
 
 const app = document.querySelector<HTMLElement>('#app')!;
@@ -13,6 +14,7 @@ const query = new URLSearchParams(location.search);
 const debug = query.get('debug');
 const LOOKS: Readonly<Record<string, StyleName | null>> = { a: 'inked', b: 'refined', c: 'film', d: 'tabletop', off: null };
 const style = LOOKS[query.get('look')?.toLowerCase() ?? 'c'];
+if (style === 'film' || style === 'tabletop') prepareGrain();
 
 let game: Game | null = null;
 const start = (): void => {
@@ -76,9 +78,17 @@ try {
   }
 } catch (error) {
   console.error(error);
+  const canDraw = document.createElement('canvas').getContext('webgl2') !== null;
   intro.showError({
     title: "It won't start",
-    message: 'This game needs WebGL 2, and your browser could not provide it.',
-    advice: "Turn on hardware acceleration in your browser's settings, close other heavy tabs, then try again.",
+    ...(canDraw
+      ? {
+          message: 'Something went wrong while the game was loading. Your graphics are fine.',
+          advice: 'Check your connection and try again. If it keeps happening, try Chrome or Firefox.',
+        }
+      : {
+          message: 'This game needs WebGL 2, and your browser could not provide it.',
+          advice: "Turn on hardware acceleration in your browser's settings, close other heavy tabs, then try again.",
+        }),
   });
 }

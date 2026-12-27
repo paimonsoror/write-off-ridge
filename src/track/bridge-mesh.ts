@@ -326,6 +326,9 @@ class Works {
       slab(0, 0, 0.62, 4.7, half, 0.05, asphalt);
       for (const v of [-0.6, 0.15, 0.85]) slab(-0.6, v * half * 0.8, 0.7, 0.14, half * 0.2, 0.04, white);
       slab(4.2, 0, 0.7, 0.12, half, 0.04, yellow);
+      // What carried it, on the back. Looks only: nothing here can be driven into.
+      for (const u of [-3.5, 0, 3.5]) slab(u, -0.2 - 0.3 * hash2(n, Math.round(u), 11), -0.95, 0.26, half, 0.38, girder);
+      for (const v of [-0.75, -0.25, 0.25, 0.75]) slab(0, v * half, -0.78, 4.7, 0.14, 0.2, truss);
       for (let i = 0; i < 9; i++) {
         const u = -4.6 + i * 1.15;
         const long = 0.6 + 1.3 * hash2(n, i, 9);

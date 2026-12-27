@@ -162,6 +162,44 @@
     display: flex;
     gap: 0.4em;
   }
+  /* The road stays in view: it is still there, only it isn't moving. */
+  .pause {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    display: grid;
+    place-items: center;
+    background: rgb(5 26 22 / 0.34);
+  }
+  .pause-card {
+    display: grid;
+    justify-items: center;
+    gap: 0.7em;
+    padding: 1.5em 1.9em 1.4em;
+    background: var(--paper);
+    border-radius: 0.6em;
+    box-shadow: var(--lift);
+    h2 {
+      font-size: 1.9em;
+      font-weight: 900;
+      line-height: 1;
+    }
+  }
+  .pause-go {
+    grid-auto-flow: column;
+    gap: 0.6em;
+    width: 13em;
+    height: 3.7em;
+    margin-top: 0.3em;
+    strong {
+      padding-top: 0.1em;
+      font-size: 1.6em;
+    }
+  }
+  .pause-rest {
+    display: flex;
+    gap: 0.6em;
+  }
   .act-icon {
     padding: 0.2em 0.5em;
     svg {

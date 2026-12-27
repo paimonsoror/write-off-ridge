@@ -3,7 +3,7 @@ import { h } from './dom.ts';
 
 export interface DrivingKeys {
   readonly root: HTMLElement;
-  /** The garage opens: the list is there on somebody's very first visit, and otherwise away. */
+  /** The garage opens: the list is there on the very first visit of somebody with a keyboard, and otherwise away. */
   greet(): void;
   setNitrous(isFitted: boolean): void;
 }
@@ -34,6 +34,7 @@ export function createDrivingKeys(): DrivingKeys {
     hint('Handbrake, and tricks in the air', 'Space'),
     nitrous,
     hint('Camera', 'C'),
+    hint('Pause', 'P'),
     hint('Restart', 'R'),
     hint('Mute', 'M'),
   );
@@ -51,7 +52,7 @@ export function createDrivingKeys(): DrivingKeys {
   });
   return {
     root,
-    greet: () => setOpen(isFirstVisit()),
+    greet: () => setOpen(!matchMedia('(pointer: coarse)').matches && isFirstVisit()),
     setNitrous(isFitted) {
       nitrous.hidden = !isFitted;
     },

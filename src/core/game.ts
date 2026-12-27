@@ -104,6 +104,7 @@ export class Game {
   private readonly marquee = new Marquee(() => this.seen.position);
   /** Kept so the shaders every car shares stay loaded while cars are swapped. */
   private readonly warmCars: VehicleView[] = [];
+  private areRidesWarm = false;
   /** The downhill run, which is also where the garage stands. */
   private readonly highway: Course;
   /** The stage or other course visited last, kept for another go. */
@@ -130,6 +131,10 @@ export class Game {
   private fitted: ResolvedVehicle;
   private config: VehicleConfig;
   private lastFrameMs = 0;
+  /** The run stands still, and so does the computer: nothing is worked out or drawn. */
+  private isPaused = false;
+  /** Seconds until a run that stood still moves again. */
+  private resumeIn = 0;
   private countdown = 0;
   private countdownShown = 0;
   private endingFor = 0;
@@ -176,16 +181,20 @@ export class Game {
   ): Promise<Game> {
     const breathe = async (fraction: number, label: string) => {
       onProgress(fraction, label);
-      await nextFrame();
+      // While Firefox builds shaders it has no frames to give. Use the time.
+      await Promise.race([nextFrame(), new Promise((resolve) => setTimeout(resolve, 50))]);
     };
     const renderer = createRenderer(stage);
+    // Firefox stops everything to show an empty picture for as long as the driver is busy, unless there is none to show.
+    renderer.domElement.style.display = 'none';
+    // First, so that the graphics driver can build its shaders while the land takes shape.
+    const look = style && createLook(renderer, STYLES[style]);
     const highway = await createHighway(renderer, (label, fraction) => breathe(fraction, label));
-    const game = new Game(stage, uiRoot, renderer, highway, style);
+    const game = new Game(stage, uiRoot, renderer, highway, look);
     // The graphics driver compiles shaders on its own threads while the cars are being built.
     const warming = [game.compileShaders()];
-    // The first build of a vehicle is the slow one. These are seen straight away, and between them have
-    // every kind of paint; the others are built as they are picked.
-    const first = new Set([game.config.modelId, ...TITLE_SHOTS.map(({ config }) => config.modelId), 'moped' as const]);
+    // The first build of a vehicle is the slow one. These are seen straight away; the others are built as they are picked.
+    const first = new Set([game.config.modelId, ...TITLE_SHOTS.map(({ config }) => config.modelId)]);
     for (const [i, modelId] of [...first].entries()) {
       await breathe(0.55 + (i / first.size) * 0.4, `Polishing the ${specOf(modelId).name}`);
       warming.push(game.warmUp(createVehicleView(modelId)));
@@ -194,7 +203,7 @@ export class Game {
     game.audio.start();
     await breathe(0.96, 'Filling in the forms');
     game.nextTitleShot();
-    await Promise.all([...warming, game.compileShaders()]);
+    await Promise.all([...warming, game.compileShaders(), game.look?.ready]);
     for (const car of game.warmCars.splice(1)) car.dispose();
     game.start();
     await nextFrame();
@@ -202,7 +211,7 @@ export class Game {
     return game;
   }
 
-  private constructor(stage: HTMLElement, uiRoot: HTMLElement, renderer: THREE.WebGLRenderer, highway: Course, style: StyleName | null) {
+  private constructor(stage: HTMLElement, uiRoot: HTMLElement, renderer: THREE.WebGLRenderer, highway: Course, look: Look | null) {
     this.stage = stage;
     this.course = this.highway = highway;
     const { track, physics } = highway;
@@ -213,7 +222,7 @@ export class Game {
     this.cameraMode = this.save.camera;
 
     this.renderer = renderer;
-    this.look = style && createLook(this.renderer, STYLES[style]);
+    this.look = look;
     this.scene.add(this.marquee.mesh);
     this.showCourse();
 
@@ -260,6 +269,7 @@ export class Game {
       locateOnCar: (spot) => this.locateOnCar(spot),
       onRestart: () => this.launch(),
       onFinishRun: () => this.finishRun('retired'),
+      onPause: (isPaused) => (isPaused ? this.pause() : this.resume()),
       onTweak: () => this.cover(() => this.enterGarage()),
       onToggleMute: (muted) => this.setMuted(muted),
       onCycleCamera: () => this.cycleCamera(),
@@ -274,8 +284,10 @@ export class Game {
         if (this.phase === 'title') this.onTitleConfirm?.();
         else if (this.phase === 'garage') this.launchFromGarage();
         else if (this.phase === 'summary' || this.phase === 'replay') this.launch();
+        else if (this.isPaused) this.resume();
       },
       onFinish: () => (this.phase === 'replay' ? this.exitReplay() : this.finishRun('retired')),
+      onPause: () => (this.isPaused ? this.resume() : this.pause()),
       onToggleMute: () => this.toggleMuted(),
       onCycleCamera: () => this.cycleCamera(),
       onWatchReplay: () => (this.phase === 'replay' ? this.exitReplay() : this.watchReplay()),
@@ -284,6 +296,7 @@ export class Game {
     this.ui.setMuted(this.audio.muted);
     this.ui.setCamera(this.cameraMode);
 
+    document.addEventListener('visibilitychange', this.onVisibility);
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(stage);
     this.resize();
@@ -292,6 +305,7 @@ export class Game {
   private start(): void {
     this.rig.drivingLift = TITLE_LIFT;
     this.rig.resize(this.stage.clientWidth, this.stage.clientHeight);
+    this.renderer.domElement.style.display = '';
     this.renderer.setAnimationLoop((now) => this.frame(now));
   }
 
@@ -307,11 +321,19 @@ export class Game {
     await this.renderer.compileAsync(parts, this.rig.camera, this.scene);
   }
 
+  /** Rides have paint and cloth of their own, and nobody needs them before the garage. Called where a stumble doesn't show. */
+  private warmRides(): void {
+    if (this.areRidesWarm) return;
+    this.areRidesWarm = true;
+    void this.warmUp(createVehicleView('moped'));
+  }
+
   // ------------------------------------------------------------ phases
 
   /** Cut to the next staged crash behind the title screen. */
   private nextTitleShot(): void {
     this.titleShot = (this.titleShot + 1) % TITLE_SHOTS.length;
+    if (this.titleShot > 0) this.warmRides();
     const shot = TITLE_SHOTS[this.titleShot]!;
     this.titleLeft = shot.seconds;
     this.titleDriver = createAutopilot(this.track, shot.driver);
@@ -407,10 +429,11 @@ export class Game {
   }
 
   private showCourse(): void {
-    const { root, environment, fog, toSun } = this.course.view;
+    const { view } = this.course;
+    const { root, fog, toSun } = view;
     this.look?.setSun(toSun);
     this.scene.add(root);
-    this.scene.environment = environment;
+    this.scene.environment = this.look && !this.look.usesEnvironment ? null : view.environment;
     this.scene.fog = new THREE.Fog(fog.color, fog.near, fog.far);
   }
 
@@ -429,6 +452,7 @@ export class Game {
 
   enterGarage(): void {
     this.phase = 'garage';
+    this.warmRides();
     this.rig.drivingLift = 0;
     this.input.isDriving = false;
     this.audio.silence();
@@ -511,7 +535,48 @@ export class Game {
     if (this.revFor <= 0) this.audio.silence();
   }
 
+  private pause(): void {
+    if (this.isPaused || (this.phase !== 'racing' && this.phase !== 'countdown')) return;
+    this.isPaused = true;
+    this.input.isDriving = false;
+    this.audio.silence();
+    this.renderer.setAnimationLoop(null);
+    this.ui.setPaused(true);
+  }
+
+  /** Counts down first, unless the start is still being counted down anyway. */
+  private resume(): void {
+    if (!this.isPaused) return;
+    this.endPause();
+    if (this.phase === 'racing') this.resumeIn = 3 * COUNTDOWN_STEP_S;
+  }
+
+  private endPause(): void {
+    this.resumeIn = 0;
+    if (!this.isPaused) return;
+    this.isPaused = false;
+    this.input.isDriving = true;
+    this.lastFrameMs = 0;
+    this.ui.setPaused(false);
+    this.renderer.setAnimationLoop((now) => this.frame(now));
+  }
+
+  private countBackIn(dt: number): void {
+    const before = Math.ceil(this.resumeIn / COUNTDOWN_STEP_S - 1e-6);
+    this.resumeIn -= dt;
+    const left = Math.ceil(this.resumeIn / COUNTDOWN_STEP_S - 1e-6);
+    if (left === before && this.resumeIn + dt < 3 * COUNTDOWN_STEP_S) return;
+    this.ui.flash(left > 0 ? String(left) : 'Go', 600);
+    this.audio.beep(left <= 0);
+  }
+
+  /** Whoever looks at something else isn't driving. The autopilot is. */
+  private readonly onVisibility = (): void => {
+    if (document.hidden && !this.driver) this.pause();
+  };
+
   private launch(): void {
+    this.endPause();
     this.marquee.show(null, 0, 0);
     this.save.config = this.config;
     this.audio.start();
@@ -561,6 +626,7 @@ export class Game {
 
   private finishRun(outcome: RunOutcome): void {
     if (this.phase !== 'racing' && this.phase !== 'countdown') return;
+    this.endPause();
     this.phase = 'ending';
     this.outcome = outcome;
     this.endingFor = 0;
@@ -683,7 +749,7 @@ export class Game {
   }
 
   private cycleCamera(): void {
-    if (this.phase === 'title' || this.phase === 'garage' || this.phase === 'summary') return;
+    if (this.isPaused || this.phase === 'title' || this.phase === 'garage' || this.phase === 'summary') return;
     const isReplay = this.phase === 'replay';
     const current = isReplay ? this.replayCamera : this.cameraMode;
     const next = CAMERA_MODES[(CAMERA_MODES.findIndex((c) => c.mode === current) + 1) % CAMERA_MODES.length]!.mode;
@@ -816,10 +882,11 @@ export class Game {
   private frame(now: number): void {
     const frameMs = this.lastFrameMs === 0 ? 16 : now - this.lastFrameMs;
     this.lastFrameMs = now;
-    if (this.phase === 'racing') this.quality.sample(frameMs);
+    if (this.phase === 'racing' && this.resumeIn <= 0) this.quality.sample(frameMs);
     const dt = Math.min(frameMs / 1000, 0.1);
 
     if (this.phase === 'replay') this.playReplay(dt);
+    else if (this.resumeIn > 0) this.countBackIn(dt);
     else {
       if (this.phase === 'title') this.playTitle(dt);
       else if (this.phase === 'garage') this.playRev(dt);
@@ -833,6 +900,10 @@ export class Game {
       this.look.canPose = this.phase === 'garage' || this.phase === 'ending' || this.phase === 'summary';
       this.look.sitter = this.seen === this.physics.vehicle ? null : this.seen.position;
     }
+    this.render();
+  }
+
+  private render(): void {
     (this.look ?? this.renderer).render(this.scene, this.rig.camera);
   }
 
@@ -1040,11 +1111,14 @@ export class Game {
     this.rig.resize(w, h);
     this.marquee.resize(w, h);
     if (this.phase === 'garage') this.frameGarage();
+    // A new size wipes the picture.
+    if (this.isPaused) this.render();
   }
 
   dispose(): void {
     this.renderer.setAnimationLoop(null);
     this.resizeObserver.disconnect();
+    document.removeEventListener('visibilitychange', this.onVisibility);
     this.input.dispose();
     this.rig.dispose();
     this.audio.dispose();

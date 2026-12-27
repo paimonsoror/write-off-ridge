@@ -733,6 +733,8 @@ export interface UiCallbacks {
   onRestart(): void;
   /** End the run now and show the summary. */
   onFinishRun(): void;
+  /** Stop the clock, or start it again; the game then calls `setPaused`. */
+  onPause(isPaused: boolean): void;
   /** Back to the garage, keeping the current config. */
   onTweak(): void;
   onToggleMute(muted: boolean): void;
@@ -783,6 +785,8 @@ export interface GameUi {
   setMuted(muted: boolean): void;
   /** Reflect the current camera (saved preference at start-up, C key, or button). Must not call back. */
   setCamera(mode: CameraMode): void;
+  /** The run stands still, with ways on from there over the dashboard. */
+  setPaused(isPaused: boolean): void;
   /** Short centre-screen message, e.g. a countdown or "FINISH". */
   flash(message: string, durationMs?: number): void;
   dispose(): void;

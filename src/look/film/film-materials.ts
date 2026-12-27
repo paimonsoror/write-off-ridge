@@ -5,7 +5,7 @@ import { LAMBERT_LIGHT, LIGHT_PARS, STANDARD_LIGHT } from './film-light.ts';
 import type { FilmKind } from './moods.ts';
 
 /** What a surface is made of, as far as this look cares. */
-export type Role = 'road' | 'ground' | 'cliff' | 'flank' | 'leaf' | 'bush' | 'crown' | 'lane' | 'marks' | 'plain' | 'body' | 'cloth' | 'cabin' | 'glass' | 'neon';
+export type Role = 'road' | 'ground' | 'cliff' | 'crag' | 'flank' | 'leaf' | 'bush' | 'crown' | 'lane' | 'marks' | 'works' | 'falls' | 'plain' | 'body' | 'cloth' | 'cabin' | 'glass' | 'neon';
 
 type Shader = THREE.WebGLProgramParametersWithUniforms;
 
@@ -45,10 +45,11 @@ const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
   },
   cliff: {
     color: /* glsl */ `
-      vec2 face = vMapUv * vec2(0.74, 0.5);
-      vec4 bed = texture2D(uRock, face);
-      vec4 chip = texture2D(uRock, vMapUv * vec2(1.9, 1.6) + 0.37);
-      float drift = texture2D(uGrain, vMapUv * vec2(0.11, 0.16)).a;
+      // The sheet starts afresh on every piece of wall. Beds of rock run level through the whole hill.
+      vec2 wall = abs(toWorld(normalize(vNormal)).y) > 0.72 ? vFilmAt.xz / 9.0 : vec2(vMapUv.x, vFilmAt.y / 6.0);
+      vec4 bed = texture2D(uRock, wall * vec2(0.74, 0.5));
+      vec4 chip = texture2D(uRock, wall * vec2(1.9, 1.6) + 0.37);
+      float drift = texture2D(uGrain, wall * vec2(0.11, 0.16)).a;
       float white = snowy(diffuseColor.rgb);
       vec3 stone = natural(diffuseColor.rgb);
       // The drawn bands are far apart in tone. Real beds are cousins.
@@ -148,6 +149,41 @@ const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
   },
   // Painted ground that brings its own wet or frosty shine.
   lane: { color: '#ifdef USE_MAP\n  diffuseColor *= texture2D(map, vMapUv);\n#endif\nfilmSparkle = snowy(diffuseColor.rgb);', shape: '' },
+  // Concrete and steel too big to be bare: rain has run down them for years.
+  works: {
+    color: /* glsl */ `
+      #ifdef USE_MAP
+        diffuseColor *= texture2D(map, vMapUv);
+      #endif
+      {
+        vec3 faces = abs(toWorld(normalize(vNormal)));
+        bool isLevel = faces.y > max(faces.x, faces.z);
+        vec2 on = isLevel ? vFilmAt.xz : faces.x > faces.z ? vFilmAt.zy : vFilmAt.xy;
+        float high = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+        float grey = 1.0 - smoothstep(0.25, 0.6, (high - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b))) / max(high, 0.01));
+        float isClose = 1.0 - smoothstep(30.0, 140.0, vViewPosition.z);
+        float runs = texture2D(uGrain, on * (isLevel ? vec2(0.12) : vec2(0.21, 0.035))).a;
+        float speck = texture2D(uGrain, on * 0.55).g;
+        diffuseColor.rgb *= mix(1.0, (0.66 + 0.62 * runs) * (0.86 + 0.28 * speck), grey * isClose);
+        filmGloss = vec2(0.6 * grey * (1.0 - 0.6 * runs), 0.42) * step(snowy(diffuseColor.rgb), 0.5);
+      }`,
+    shape: '',
+  },
+  // Falling water: clear where it is thin, white where it breaks, and no edge anywhere.
+  falls: {
+    color: /* glsl */ `
+      {
+        vec4 thin = texture2D(map, vMapUv);
+        // Whole steps down the sheet only, or it would jump each time its scroll starts over.
+        vec4 broken = texture2D(map, vMapUv * vec2(0.71, 2.0) + vec2(0.17, 0.0));
+        float foam = smoothstep(0.3, 1.0, thin.r * thin.a) * 0.6 + smoothstep(0.3, 1.0, broken.r * broken.a) * 0.5;
+        float across = abs(fract(vMapUv.x) - 0.5) * 2.0;
+        diffuseColor.rgb *= mix(vec3(0.3, 0.5, 0.55), vec3(0.95), foam);
+        diffuseColor.a = (0.42 + 0.58 * foam) * (1.0 - smoothstep(0.35 + 0.45 * foam, 1.0, across));
+        filmGloss = vec2(0.5, 0.3);
+      }`,
+    shape: '',
+  },
   plain: {
     color: /* glsl */ `
       #ifdef USE_MAP
@@ -169,6 +205,16 @@ const DETAIL: Partial<Record<Role, { color: string; shape: string }>> = {
       }`,
     shape: '',
   },
+};
+
+/** The walls beside a jump: many times larger than a cliff, so their beds wander and lose their chips with distance. They keep more of the paint they came with. */
+DETAIL.crag = {
+  color: DETAIL.cliff!.color
+    .replace('vec4 bed =', 'wall += (texture2D(uGrain, wall * 0.037).ra - 0.5) * vec2(0.6, 0.35);\n      vec4 bed =')
+    .replace('float drift =', 'chip = mix(chip, vec4(0.5, 0.5, 0.4, 0.5), smoothstep(20.0, 80.0, vViewPosition.z));\n      float drift =')
+    .replace('vec3 stone = natural(diffuseColor.rgb);', 'vec3 stone = mix(natural(diffuseColor.rgb), diffuseColor.rgb, 0.4);')
+    .replace('vec2(0.74, 0.5)', 'vec2(0.5, 0.3)'),
+  shape: DETAIL.cliff!.shape,
 };
 
 /** Dark strips thinner than two pixels or so would break into dashes, so far off they take on the colour next to them. */
@@ -276,6 +322,8 @@ export function filmShader(shader: Shader, role: Role, uniforms: Record<string, 
     .replace('#include <common>', `#include <common>\n${VERTEX_PARS}`)
     .replace('#include <project_vertex>', `#include <project_vertex>\n${VERTEX_MAIN}`);
   if (role === 'body') shader.vertexShader = `attribute vec4 aBeside;\nattribute vec4 aFacing;\nuniform float uPixels;\n${shader.vertexShader}`.replace(VERTEX_MAIN, `${VERTEX_MAIN}\n${shader.vertexShader.includes('vBodyNormal') ? CLOSE_GAPS : ''}`);
+  // Ledges would cut a fall seen from the side to pieces. This moves it nearer without moving it on the screen, and only at a distance: up close, a car has to be able to come out of one.
+  if (role === 'falls') shader.vertexShader = shader.vertexShader.replace(VERTEX_MAIN, `${VERTEX_MAIN}\ngl_Position = projectionMatrix * vec4(mvPosition.xyz * (1.0 - min(0.04, 1.8 / max(1.0, -mvPosition.z))), 1.0);`);
   if (role === 'leaf' && !isCraft) {
     shader.vertexShader = `varying vec3 vCorner;\nflat varying float vLeaf;\n${shader.vertexShader}`.replace(
       VERTEX_MAIN,
@@ -290,7 +338,7 @@ export function filmShader(shader: Shader, role: Role, uniforms: Record<string, 
   if (role === 'bush' || role === 'crown') shader.fragmentShader = `#define FILM_BUSH\n${role === 'crown' ? '#define FILM_CROWN\n' : ''}${shader.fragmentShader}`;
   if (role === 'road' || role === 'lane' || role === 'marks') shader.fragmentShader = `#define FILM_ROAD\n${shader.fragmentShader}`;
   if (role === 'ground' || role === 'lane') shader.fragmentShader = `#define FILM_SPARKLE\n${shader.fragmentShader}`;
-  if (role === 'leaf' || role === 'cliff' || role === 'flank' || role === 'bush' || role === 'crown') shader.fragmentShader = `#define FILM_UPRIGHT\n${shader.fragmentShader}`;
+  if (role === 'leaf' || role === 'cliff' || role === 'crag' || role === 'flank' || role === 'bush' || role === 'crown') shader.fragmentShader = `#define FILM_UPRIGHT\n${shader.fragmentShader}`;
   if (role === 'cloth') shader.fragmentShader = `#define FILM_CLOTH\n${shader.fragmentShader}`;
 }
 
@@ -303,7 +351,7 @@ export function roleOf(material: THREE.Material, mesh: THREE.Mesh): Role {
   }
   const { map, transparent, name } = material as THREE.MeshLambertMaterial;
   if (name === 'lamp' && map) return 'neon';
-  const known = NAMED[name];
+  const known = NAMED[name || mesh.name];
   if (known) return known;
   if (transparent) return 'plain';
   if (name === 'road') return map && isPale(map) ? 'lane' : 'road';
@@ -312,8 +360,8 @@ export function roleOf(material: THREE.Material, mesh: THREE.Mesh): Role {
   return 'plain';
 }
 
-/** Names the track gives its materials. Only these get grain, veins or bark: anything else is paint, metal or cloth. */
-const NAMED: Partial<Record<string, Role>> = { ground: 'ground', plain: 'ground', cliff: 'cliff', mountain: 'flank', leaf: 'leaf', plant: 'bush', crown: 'crown', 'ploughed-lane': 'lane', 'road-paint': 'marks' };
+/** Names the track gives its materials, and the jumps their meshes. Only these get grain, veins or bark: anything else is paint, metal or cloth. */
+const NAMED: Partial<Record<string, Role>> = { ground: 'ground', plain: 'ground', cliff: 'cliff', mountain: 'flank', leaf: 'leaf', plant: 'bush', crown: 'crown', 'ploughed-lane': 'lane', 'road-paint': 'marks', waterfall: 'falls', landmark: 'works', 'ground rock': 'crag', 'ground soil': 'ground', 'ground slab': 'works' };
 
 /** Snow on the road? */
 function isPale(map: THREE.Texture): boolean {

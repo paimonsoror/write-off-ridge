@@ -9,6 +9,7 @@ import { h } from './dom.ts';
 import { createFlash } from './flash.ts';
 import { createGarage } from './garage.ts';
 import { createHud } from './hud.ts';
+import { createPause } from './pause.ts';
 import { warmPictures } from './pictures.ts';
 import { createPostRun } from './post-run.ts';
 import { createReplay } from './replay.ts';
@@ -20,12 +21,15 @@ export function createGameUi(container: HTMLElement, callbacks: UiCallbacks): Ga
     garage.startOnStages();
     callbacks.onTweak();
   });
+  const pause = createPause(callbacks);
   const replay = createReplay(callbacks);
   const flash = createFlash();
   const root = h('div', { class: 'wo-ui' }, flash.root);
   container.append(root);
   // The title comes first: these wait until the browser has nothing better to do.
-  requestIdleCallback(warmPictures, { timeout: 6000 });
+  // Safari can't tell when that is.
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(warmPictures, { timeout: 6000 });
+  else setTimeout(warmPictures, 3000);
 
   /** Only the active screen is in the document, so hidden controls can't hold focus or cost layout. */
   let current: HTMLElement | null = null;
@@ -72,6 +76,7 @@ export function createGameUi(container: HTMLElement, callbacks: UiCallbacks): Ga
       replay.camera.set(mode, isChange && current === replay.root);
     },
     setMuted: (muted) => hud.setMuted(muted),
+    setPaused: (isPaused) => pause.show(isPaused ? hud.root : null),
     flash: (message, durationMs = 900) => flash.show(message, durationMs),
     dispose() {
       flash.clear();

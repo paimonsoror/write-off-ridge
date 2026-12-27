@@ -56,7 +56,7 @@ export interface VehicleView {
 export interface TrackView {
   /** Terrain, road, obstacles, scenery, sky and lights. */
   readonly root: Group;
-  /** Prefiltered sky for `scene.environment`, so paint and glass have something to reflect. */
+  /** Prefiltered sky for `scene.environment`, so paint and glass have something to reflect. Slow the first time; leave it alone if the look has no use for it. */
   readonly environment: Texture;
   /** Horizon colour and range for `scene.fog`. */
   readonly fog: { color: number; near: number; far: number };

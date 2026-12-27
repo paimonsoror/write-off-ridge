@@ -138,8 +138,9 @@ export function backdropMesh(geometry: THREE.BufferGeometry, material: THREE.Mat
 
 export class Sky {
   readonly root = new THREE.Group();
-  readonly environment: THREE.Texture;
-  private readonly environmentTarget: THREE.WebGLRenderTarget;
+  private environmentTarget: THREE.WebGLRenderTarget | null = null;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly dome: THREE.Mesh;
   private readonly sea: THREE.Mesh;
   private readonly seaTime = { value: 0 };
   private readonly clouds: THREE.Mesh;
@@ -149,6 +150,7 @@ export class Sky {
   private readonly materials: THREE.Material[] = [];
 
   constructor(renderer: THREE.WebGLRenderer, seaLevel: number, spec: SkySpec = COAST.sky) {
+    this.renderer = renderer;
     const haze = new THREE.Color(spec.haze);
     const sun = sunDirection(spec);
     const skyMaterial = backdropMaterial(
@@ -170,16 +172,9 @@ export class Sky {
     clouds.name = 'clouds';
     clouds.userData.look = spec.clouds;
 
+    this.dome = dome;
     this.clouds = clouds;
     this.drift = -(spec.clouds.speed ?? 0) / CLOUDS_AWAY_M;
-
-    // The car reflects sky and clouds above, warm ground below.
-    const environmentScene = new THREE.Scene();
-    environmentScene.add(dome, clouds);
-    const generator = new THREE.PMREMGenerator(renderer);
-    this.environmentTarget = generator.fromScene(environmentScene, 0.01, 0.1, 10);
-    this.environment = this.environmentTarget.texture;
-    generator.dispose();
 
     const seaMaterial = new THREE.ShaderMaterial({
       vertexShader: SEA_VERTEX,
@@ -230,6 +225,17 @@ export class Sky {
     return land;
   }
 
+  /** For cars to reflect: sky and clouds above, warm ground below. Made when first asked for, which takes a while. */
+  get environment(): THREE.Texture {
+    if (!this.environmentTarget) {
+      const scene = new THREE.Scene().add(this.dome.clone(), this.clouds.clone());
+      const generator = new THREE.PMREMGenerator(this.renderer);
+      this.environmentTarget = generator.fromScene(scene, 0.01, 0.1, 10);
+      generator.dispose();
+    }
+    return this.environmentTarget.texture;
+  }
+
   update(dtSeconds: number, focus: { x: number; z: number }): void {
     this.seaTime.value += dtSeconds;
     this.sea.position.x = focus.x;
@@ -242,7 +248,7 @@ export class Sky {
   dispose(): void {
     for (const geometry of this.geometries) geometry.dispose();
     for (const material of this.materials) material.dispose();
-    this.environmentTarget.dispose();
+    this.environmentTarget?.dispose();
   }
 }
 

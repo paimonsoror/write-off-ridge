@@ -14,6 +14,10 @@ export { STYLES } from './styles.ts';
 export type { InkStyle, LookStyle, StyleName } from './styles.ts';
 
 export interface Look {
+  /** Whether it draws reflections from `scene.environment`. If not, it brings a sky of its own. */
+  readonly usesEnvironment: boolean;
+  /** Everything it draws with has arrived. Wait for this before showing a first picture. */
+  readonly ready: Promise<void>;
   /**
    * Prepare materials in anything newly added to the scene (car, track, debris). Safe to call again.
    * Drawing does this too; calling it first lets `renderer.compileAsync` build the right shaders.
@@ -87,6 +91,12 @@ export function createLook(renderer: THREE.WebGLRenderer, first: LookStyle = STY
   fit();
 
   return {
+    get usesEnvironment() {
+      return !isFilm;
+    },
+    get ready() {
+      return film?.ready ?? Promise.resolve();
+    },
     adopt(root) {
       if (isFilm) return film!.prepare(root);
       if (film) {

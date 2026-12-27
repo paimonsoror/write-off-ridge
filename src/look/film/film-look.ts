@@ -5,7 +5,7 @@ import { changeInto } from '../wardrobe.ts';
 import { clearIce, NIGHT_FRAGMENT, seaFragment, SKY_FRAGMENT, SPARK_FRAGMENT, SPARK_VERTEX } from './film-backdrop.ts';
 import { filmShader, roleOf } from './film-materials.ts';
 import type { Role } from './film-materials.ts';
-import { FilmPass } from './film-pass.ts';
+import { FilmPass, edgesFor } from './film-pass.ts';
 import type { Still } from './film-pass.ts';
 import { createGrainMaps } from './grain-maps.ts';
 import type { GrainMaps } from './grain-maps.ts';
@@ -134,8 +134,13 @@ export class FilmLook {
     }));
   }
 
+  /** Until then the ground has no grain. */
+  get ready(): Promise<void> {
+    return this.maps.ready;
+  }
+
   setKind(kind: FilmKind, { edges = 0, contact = true, glow = true, focus = true }: NonNullable<FilmStyle['spare']> = {}): void {
-    this.pass.setExtras(edges, contact, glow);
+    this.pass.setExtras(edgesFor(this.renderer, edges), contact, glow);
     this.canFocus = focus;
     if (kind !== this.kind) this.place = -1;
     this.kind = kind;

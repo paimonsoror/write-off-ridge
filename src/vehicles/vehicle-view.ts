@@ -442,6 +442,8 @@ export class CarView implements VehicleView {
   private addInstanced(g: THREE.BufferGeometry, data: PartData, count: number, parent: THREE.Object3D): THREE.InstancedMesh {
     const m = new THREE.InstancedMesh(g, this.materials.body, count);
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    // White, unless told otherwise. With and without colours of their own they would need a shader each.
+    m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3).fill(1), 3);
     m.frustumCulled = false;
     m.castShadow = m.receiveShadow = true;
     castPartially(m, data.shadowCount);

@@ -1,4 +1,4 @@
-import { CABINET_FRONT, CABINET_SIDE, LIVERY, liveryShift, numberCell, numberShift } from './atlas.ts';
+import { CABINET_FRONT, CABINET_SIDE, CONTAINER_RIBS, LIVERY, liveryShift, numberCell, numberShift } from './atlas.ts';
 import type { UvRect } from './atlas.ts';
 import type { ModelBuilder, Skin } from './model-builder.ts';
 import { BOAT, BUS, CABINET, CAR, CARAVAN, CONTAINER } from './prop-shapes.ts';
@@ -53,7 +53,14 @@ export function drawCar(b: ModelBuilder, fixed?: Fixed): void {
 export function drawContainer(b: ModelBuilder, fixed?: Fixed): void {
   const { halfLength: l, halfHeight: h, halfDepth: d } = CONTAINER;
   const [side, end] = [livery('container', 'side', fixed), livery('container', 'end', fixed)];
-  b.box([0, 0, 0], [d, h, l], { ...side }, { left: side, right: side, front: end, back: end, bottom: { color: 0x3a3f47 } });
+  b.box([0, 0, 0], [d, h, l], side, { front: end, back: end, top: null, bottom: { color: 0x3a3f47 } });
+  // Ribs run across the roof.
+  const roof: Skin = fixed ? { uv: moved(CONTAINER_RIBS, liveryShift('container', fixed.livery)) } : { uv: CONTAINER_RIBS, part: 1 };
+  const bays = 12;
+  for (let i = 0; i < bays; i++) {
+    const [z0, z1] = [-l + (2 * l * i) / bays, -l + (2 * l * (i + 1)) / bays];
+    b.quad([d, h, z1], [d, h, z0], [-d, h, z0], [-d, h, z1], roof);
+  }
   // Corner posts and castings, proud of the walls.
   for (const x of [-1, 1]) for (const z of [-1, 1]) for (const y of [-1, 1]) b.box([x * (d - 0.07), y * (h - 0.07), z * (l - 0.1)], [0.09, 0.09, 0.12], 0x2b2f36);
   // Read from the air by a car coming down the course, with the container lying across it.

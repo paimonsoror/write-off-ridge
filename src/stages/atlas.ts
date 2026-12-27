@@ -44,6 +44,8 @@ export const LIVERY = {
   bus: { side: cell(0, 1312, 500, 200), end: cell(502, 1312, 138, 200), top: 1312, height: 200 },
   caravan: { side: cell(0, 1712, 440, 168), end: cell(442, 1712, 198, 168), top: 1712, height: 168 },
 } as const;
+/** Two ribs of a container's wall, clear of its lettering. */
+export const CONTAINER_RIBS = cell(13, 1038, 25, 116);
 const LIVERY_WIDTH = 640;
 
 export function liveryShift(kind: keyof typeof LIVERY, i: number): readonly [number, number] {
@@ -106,14 +108,14 @@ function lettering(ctx: Ctx, value: string, x: number, y: number, width: number,
   ctx.restore();
 }
 
-/** Slightly wavering pen line round a panel. */
+/** The soft shade of the seam round a panel. */
 function keyline(ctx: Ctx, rng: Rng, x: number, y: number, w: number, h: number, width: number): void {
-  ctx.strokeStyle = 'rgba(12,26,24,0.92)';
+  ctx.strokeStyle = 'rgba(20,30,40,0.25)';
   ctx.lineCap = 'round';
   const corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]] as const;
   corners.forEach(([ax, ay], i) => {
     const [bx, by] = corners[(i + 1) % 4]!;
-    ctx.lineWidth = width * rng.range(0.8, 1.25);
+    ctx.lineWidth = width * rng.range(0.4, 0.62);
     ctx.beginPath();
     ctx.moveTo(ax, ay);
     ctx.quadraticCurveTo((ax + bx) / 2 + rng.range(-1, 1), (ay + by) / 2 + rng.range(-1, 1), bx, by);

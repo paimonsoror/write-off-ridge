@@ -93,6 +93,7 @@ const ui = createGameUi(document.querySelector<HTMLElement>('#ui')!, {
   locateOnCar: () => ({ x: 0.5, y: 0.5 }),
   onRestart: record('restart'),
   onFinishRun: record('finish'),
+  onPause: (isPaused) => ui.setPaused(isPaused),
   onTweak: record('tweak'),
   onToggleMute: record('mute'),
   onCycleCamera() {

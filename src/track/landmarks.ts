@@ -6,10 +6,10 @@ import { addIdol, idolSpout } from './idols.ts';
 import { START_WALL, START_WALL_S, archRing } from './layout.ts';
 import type { Centerline } from './centerline.ts';
 import type { Course } from './layout.ts';
-import { createRng, hash2, lerp } from './rng.ts';
+import { clamp, createRng, hash2, lerp } from './rng.ts';
 import { SpanBuilder, mixRgb, rgb, scaleRgb } from './span-mesh.ts';
 import type { Rgb, SpanMesh, Uv } from './span-mesh.ts';
-import { COLUMN_COUNT, COL_CLIFF_BASE } from './terrain-grid.ts';
+import { COL_CLIFF_BASE } from './terrain-grid.ts';
 import { waterfallTexture } from './textures.ts';
 
 /** Things to steer by and look at: rock arches, waterfalls, and life out over the bay. */
@@ -21,6 +21,7 @@ export interface Landmarks {
 }
 
 const FLAT: readonly [Uv, Uv, Uv, Uv] = [[0, 0], [1, 0], [1, 1], [0, 1]];
+const WHITE: Rgb = [1, 1, 1];
 
 export function buildLandmarks(course: Course, seaLevel: number, rockMaterial: THREE.Material): Landmarks {
   const rock = new SpanBuilder();
@@ -184,40 +185,67 @@ function addStartWall(out: SpanBuilder, course: Course): void {
   }
 }
 
-/** A ribbon laid down the cliff's own facets, a hand's breadth proud of the rock. */
-function addWaterfall(out: SpanBuilder, course: Course, s: number): void {
-  const { terrain, line } = course;
-  const row = terrain.rows.findIndex((r) => r.s >= s);
+/** Where water comes down the cliff: its two edges from the top to the verge, and at which of those steps it strikes rock. */
+export interface Fall {
+  steps: (readonly [Vec3, Vec3])[];
+  strikes: number[];
+}
+
+/**
+ * Down the cliff between a row and the next. Water leaves every brink level and falls clear of the rock. A ledge too deep
+ * to clear catches it, and it runs on to the next brink from there.
+ */
+export function fallAt({ terrain, line }: Pick<Course, 'terrain' | 'line'>, row: number): Fall {
   const { positions } = terrain;
-  const next = terrain.rows[row + 1];
-  out.span(terrain.rows[row].s, next.s);
-  const proud = 0.22;
-  const edge = (r: number, column: number, inward: number): Vec3 => {
-    const a = terrain.vertex(r, column) * 3;
-    const b = terrain.vertex(r === row ? row + 1 : row, column) * 3;
-    const f = line.frame(terrain.rows[r].s);
-    const mix = (k: number): number => lerp(positions[a + k], positions[b + k], inward);
-    return { x: mix(0) + f.right.x * proud, y: mix(1) + 0.12, z: mix(2) + f.right.z * proud };
+  const { right } = line.frame(terrain.rows[row].s);
+  const mix = (a: Vec3, b: Vec3, t: number, down = t): Vec3 => ({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, down), z: lerp(a.z, b.z, t) });
+  const on = (r: number, column: number): Vec3 => {
+    const o = terrain.vertex(r, column) * 3;
+    // A hand's breadth proud of the rock.
+    return { x: positions[o] + right.x * 0.22, y: positions[o + 1] + 0.12, z: positions[o + 2] + right.z * 0.22 };
   };
-  let run = 0;
-  for (let column = 0; column < COL_CLIFF_BASE; column++) {
+  const edges = (column: number): [Vec3, Vec3] => {
+    const [a, b] = [on(row, column), on(row + 1, column)];
     // Narrow at the brink, spreading as it falls.
-    const w0 = lerp(0.3, 0.12, column / COL_CLIFF_BASE);
-    const w1 = lerp(0.3, 0.12, (column + 1) / COL_CLIFF_BASE);
-    const a = edge(row, column, w0);
-    const b = edge(row, column + 1, w1);
-    const c = edge(row + 1, column + 1, w1);
-    const d = edge(row + 1, column, w0);
-    const length = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / 7;
-    out.quad(a, b, c, d, [[0, -run], [0, -run - length], [1, -run - length], [1, -run]], [1, 1, 1]);
-    run += length;
+    const inward = lerp(0.3, 0.12, column / COL_CLIFF_BASE);
+    return [mix(a, b, inward), mix(a, b, 1 - inward)];
+  };
+  const outward = ([a, b]: readonly [Vec3, Vec3], [c, d]: readonly [Vec3, Vec3]): number => ((c.x + d.x - a.x - b.x) * right.x + (c.z + d.z - a.z - b.z) * right.z) / 2;
+  const steps: Fall['steps'] = [edges(0)];
+  const strikes: number[] = [];
+  // Even columns are brinks; the odd one after each is the foot of its face, at the back of the next ledge.
+  for (let column = 0; column < COL_CLIFF_BASE; column += 2) {
+    const [brink, foot] = [edges(column), edges(column + 1)];
+    const isVerge = column + 1 === COL_CLIFF_BASE;
+    const next = isVerge ? (foot.map((p) => ({ x: p.x + right.x * 1.3, y: p.y, z: p.z + right.z * 1.3 })) as [Vec3, Vec3]) : edges(column + 2);
+    const reach = 0.75 * Math.sqrt(Math.max(0, brink[0].y - foot[0].y));
+    const across = clamp((reach - outward(brink, foot)) / Math.max(0.01, outward(foot, next)), 0.15, isVerge ? 0.6 : 1);
+    const landing = [mix(foot[0], next[0], across), mix(foot[1], next[1], across)] as const;
+    for (const t of [0.12, 0.4, 0.7, 1]) steps.push([mix(brink[0], landing[0], Math.sqrt(t), t), mix(brink[1], landing[1], Math.sqrt(t), t)]);
+    if (across === 1) continue;
+    strikes.push(steps.length - 1);
+    steps.push(next);
   }
-  // Splash apron on the verge.
-  const o = terrain.vertex(row, COL_CLIFF_BASE) * 3;
-  const o2 = o + COLUMN_COUNT * 3;
-  const f = line.frame(terrain.rows[row].s);
-  const at = (k: number, lateral: number): Vec3 => ({ x: positions[k] + f.right.x * lateral, y: positions[k + 1] + 0.1, z: positions[k + 2] + f.right.z * lateral });
-  out.quad(at(o, 0), at(o, 1.3), at(o2, 1.3), at(o2, 0), [[0, 0], [0, 0.2], [1, 0.2], [1, 0]], [0.9, 0.97, 1]);
+  return { steps, strikes };
+}
+
+function addWaterfall(out: SpanBuilder, course: Course, s: number): void {
+  const row = course.terrain.rows.findIndex((r) => r.s >= s);
+  const at = course.terrain.rows[row].s;
+  const { steps, strikes } = fallAt(course, row);
+  addRibbon(out, at + 2, steps);
+  // Spray, in half a disc that faces the road. Its rim is the clear edge of the sheet, squeezed until its streaks are drops.
+  const { right } = course.line.frame(at);
+  for (const i of strikes) {
+    const [a, b] = steps[i];
+    const [x, y, z] = [(a.x + b.x) / 2, (a.y + b.y) / 2 - 0.1, (a.z + b.z) / 2];
+    const rim = (k: number): Vec3 => {
+      const angle = (k / 8) * Math.PI;
+      const [side, up] = [Math.cos(angle) * 0.85, Math.sin(angle) * (1.1 + 0.35 * hash2(i, k, 23))];
+      return { x: x + (b.x - a.x) * side + right.x * 0.3, y: y + up, z: z + (b.z - a.z) * side + right.z * 0.3 };
+    };
+    for (let k = 0; k < 8; k++) out.tri({ x, y, z }, rim(k), rim(k + 1), [[0.5, i * 0.3], [0.99, i * 0.3 + k * 0.7], [0.99, i * 0.3 + (k + 1) * 0.7]], [WHITE, WHITE, WHITE]);
+  }
 }
 
 /** Water coming down over the front of an arch, right across the road. */

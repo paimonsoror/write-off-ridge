@@ -4,6 +4,7 @@ export interface InputActions {
   onRestart(): void;
   onConfirm(): void;
   onFinish(): void;
+  onPause(): void;
   onToggleMute(): void;
   onCycleCamera(): void;
   onWatchReplay(): void;
@@ -44,6 +45,9 @@ export class KeyboardInput {
             break;
           case 'KeyC':
             actions.onCycleCamera();
+            break;
+          case 'KeyP':
+            actions.onPause();
             break;
           case 'KeyV':
             actions.onWatchReplay();

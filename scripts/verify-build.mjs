@@ -1,10 +1,12 @@
 // Pre-deploy gate for the production bundle. Start `npm run preview` first, then:
-//   node scripts/verify-build.mjs [http://localhost:4173] [play|jumps|leaks|fps|courses] [a|b|c|d]
+//   node scripts/verify-build.mjs [http://localhost:4173] [play|start|jumps|leaks|fps|courses] [a|b|c|d]
 // `play` checks assets, console, launch by click and keyboard, survival stages, courses and leaks.
-// `jumps` is only the part of `play` with the survival stages and the rides, `leaks` only the one about memory.
+// `jumps` is only the part of `play` with the survival stages and the rides, `leaks` only the one about memory,
+// `start` only the one about browsers that lack something.
 // `fps` measures frame rate and needs a quiet computer, `courses` only that on the courses after the first.
 // `all`, or nothing, is everything, one after the other. The letter picks a graphics style, as ?look= does.
 import { mkdirSync } from 'node:fs';
+import { freemem } from 'node:os';
 import { LINEUP } from '../src/shared/vehicle-catalog.ts';
 import { COURSES } from '../src/track/courses/index.ts';
 import { launchBrowser } from './browser.mjs';
@@ -12,8 +14,10 @@ import { launchBrowser } from './browser.mjs';
 const base = process.argv[2] ?? 'http://localhost:4173';
 const part = process.argv[3] ?? 'all';
 const look = process.argv[4];
-if (!['all', 'play', 'jumps', 'leaks', 'fps', 'courses'].includes(part)) throw new Error(`Unknown part: ${part}`);
+if (!['all', 'play', 'start', 'jumps', 'leaks', 'fps', 'courses'].includes(part)) throw new Error(`Unknown part: ${part}`);
 const shots = '.shots/verify';
+/** With less memory free than this, checks run one after another. A game with its browser takes about one gigabyte. */
+const SPARE_BYTES = 4 * 2 ** 30;
 mkdirSync(shots, { recursive: true });
 const problems = [];
 const note = (label, ok, detail = '') => {
@@ -24,8 +28,9 @@ const note = (label, ok, detail = '') => {
 const EXPECTED_TYPE = { js: /javascript/, css: /css/, svg: /svg/, woff2: /font|octet/, woff: /font|octet/, wasm: /wasm/, png: /png/, webp: /webp/, glb: /gltf|octet/, jpg: /jpeg/ };
 
 /** Opens a page and records anything that would be a red line in the console or network tab. */
-async function open(browser, path, size, ready = (page) => page.getByRole('button', { name: /^launch/i }).first()) {
+async function open(browser, path, size, ready = (page) => page.getByRole('button', { name: /^launch/i }).first(), prepare = async () => {}) {
   const page = await browser.newPage({ viewport: size });
+  await prepare(page);
   const issues = [];
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) issues.push(`${m.type()}: ${m.text()}`); });
   page.on('pageerror', (e) => issues.push(`exception: ${e.message}`));
@@ -102,6 +107,14 @@ async function checkPlayerInput({ page, issues }) {
   note('D steers right', after > before + 0.2, `${before.toFixed(1)} -> ${after.toFixed(1)} m`);
   await page.screenshot({ path: `${shots}/driving.png` });
   await page.keyboard.up('KeyW');
+  const clock = () => page.evaluate(() => window.__game.judge.elapsed);
+  await page.keyboard.press('KeyP');
+  const stopped = await clock();
+  await page.waitForTimeout(600);
+  const still = await clock();
+  await page.getByRole('button', { name: /^carry on/i }).click();
+  await play(0.3);
+  note('P stops the clock, and Carry on starts it again', still === stopped, `${stopped.toFixed(2)} -> ${still.toFixed(2)} -> ${(await clock()).toFixed(2)} s`);
   await page.keyboard.press('Escape');
   await phase(page, 'summary');
   await page.waitForTimeout(700);
@@ -267,6 +280,33 @@ async function checkCourseLeaks({ page, issues }) {
   note('no console errors while travelling', issues.length === 0, issues.join(' | '));
 }
 
+/** Browsers that lack something: the game starts without what it can do without, and otherwise says what is missing. */
+async function checkOtherBrowsers(browser) {
+  const size = { width: 1280, height: 720 };
+  // Safari has never had it.
+  const { page, issues } = await open(browser, '/?debug', size, undefined, (p) => p.addInitScript(() => {
+    delete window.requestIdleCallback;
+    delete window.cancelIdleCallback;
+  }));
+  await phase(page, 'garage');
+  note('starts without requestIdleCallback, as in Safari', issues.length === 0, issues.join(' | '));
+  await page.close();
+
+  const notice = (p) => p.getByRole('alert').filter({ hasText: "It won't start" });
+  const noWebGl = await open(browser, '/', size, notice, (p) => p.addInitScript(() => {
+    const own = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : own.call(this, kind, ...rest); };
+  }));
+  note('without WebGL 2 the player is told so', /needs WebGL 2/.test(await notice(noWebGl.page).innerText()));
+  await noWebGl.page.close();
+
+  const noDownload = await open(browser, '/', size, notice, (p) => p.route(/\/assets\/game-[^/]*\.js$/, (route) => route.abort()));
+  const text = await notice(noDownload.page).innerText();
+  note('a broken download is not blamed on the graphics', /check your connection/i.test(text) && !/WebGL/.test(text), text.replace(/\s+/g, ' ').slice(0, 120));
+  await noDownload.page.screenshot({ path: `${shots}/broken-download.png` });
+  await noDownload.page.close();
+}
+
 /** A graphics driver that restarts takes the picture with it. The player is told, and can go on. */
 async function checkLostPicture({ page, issues }) {
   if (await page.evaluate(() => window.__game.phase) !== 'garage') await page.getByRole('button', { name: /tweak/i }).click();
@@ -416,6 +456,18 @@ const guard = (name, job) => {
   const began = Date.now();
   return job.catch((e) => note(name, false, e.message.split('\n')[0])).finally(() => console.log(`      ${name} took ${((Date.now() - began) / 1000).toFixed(0)} s`));
 };
+/** Runs jobs side by side, but starts another only while the computer has memory to spare. There is always one running. */
+async function asMemoryAllows(jobs) {
+  const running = new Set();
+  for (const job of jobs) {
+    while (running.size > 0 && freemem() < SPARE_BYTES) await Promise.race([...running, new Promise((r) => setTimeout(r, 2000))]);
+    const run = job().finally(() => running.delete(run));
+    running.add(run);
+    // A game takes a while to grow to its full size. Until then the next one would think there is room.
+    await Promise.race([run, new Promise((r) => setTimeout(r, 12000))]);
+  }
+  await Promise.all(running);
+}
 /** Runs checks one after another in the same game. After a failure the next one gets a fresh page. */
 async function onOnePage(checks) {
   let opened = null;
@@ -435,14 +487,16 @@ async function onOnePage(checks) {
 try {
   if (part === 'all' || part === 'play') {
     // Loading the game is most of the work, so checks that can share a page do.
-    await Promise.all([
-      guard('plain load', checkPlainLoad(browser)),
-      onOnePage({ 'player input': checkPlayerInput, 'cameras and replay': checkCamerasAndReplay, 'lost picture': checkLostPicture }),
-      onOnePage({ survival: checkSurvival, rides: checkRides, trailer: checkTrailer, travelling: checkCourseLeaks }),
-      onOnePage({ courses: checkCourses }),
-      guard('leak check', checkLeaks(browser)),
+    await asMemoryAllows([
+      () => onOnePage({ survival: checkSurvival, rides: checkRides, trailer: checkTrailer, travelling: checkCourseLeaks }),
+      () => onOnePage({ 'player input': checkPlayerInput, 'cameras and replay': checkCamerasAndReplay, 'lost picture': checkLostPicture }),
+      () => onOnePage({ courses: checkCourses }),
+      () => guard('leak check', checkLeaks(browser)),
+      () => guard('plain load', checkPlainLoad(browser)),
+      () => guard('other browsers', checkOtherBrowsers(browser)),
     ]);
   }
+  if (part === 'start') await guard('other browsers', checkOtherBrowsers(browser));
   if (part === 'jumps') await onOnePage({ survival: checkSurvival, rides: checkRides });
   if (part === 'leaks') await guard('leak check', checkLeaks(browser));
   // Alone on the GPU, otherwise the numbers mean nothing.

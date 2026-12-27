@@ -130,6 +130,28 @@ vec2 inHeap(float azimuth, float elevation) {
 
 const HEAP = /* glsl */ `
 ${HEAP_PARS}
+/** \`heap\` at three points at once. Calling it three times takes Windows three times as long to compile, more than a second in Firefox. */
+vec3 heaps(vec3 x, vec3 y) {
+  vec3 rough;
+  for (int k = 0; k < 3; k++) {
+    vec2 q = vec2(x[k], y[k]);
+    q += (vec2(fbm(q * 2.3 + uSeed), fbm(q * 2.3 + uSeed + 31.0)) - 0.5) * 0.34;
+    x[k] = q.x;
+    y[k] = q.y;
+    rough[k] = (fbm(q * 3.1 + uSeed) - 0.5) * 0.34 + (fbm(q * 10.0) - 0.5) * 0.07;
+  }
+  vec3 top = vec3(-1.0);
+  for (int i = 0; i < ${PUFFS}; i++) {
+    vec4 puff = uPuffs[i];
+    vec3 dx = x - puff.x, dy = y - puff.y;
+    vec3 away = dx * dx + dy * dy;
+    vec3 h = puff.z * puff.z - away;
+    vec3 z = mix(puff.z - 0.22 - sqrt(away), sqrt(max(h, 0.0)) + puff.w, vec3(greaterThan(h, vec3(0.0))));
+    vec3 m = clamp(0.5 + 0.5 * (top - z) / 0.09, 0.0, 1.0);
+    top = mix(z, top, m) + 0.09 * m * (1.0 - m);
+  }
+  return top + rough;
+}
 void main() {
   vec3 d = skyRay(vUv);
   float azimuth = atan(d.x, -d.z);
@@ -137,13 +159,14 @@ void main() {
   vec2 q = inHeap(azimuth, elevation);
   gl_FragColor = vec4(0.0);
   if (abs(q.x) > uHeap.z + 0.9) return;
-  float t = heap(q);
+  const float E = 0.075;
+  vec3 around = heaps(q.x + vec3(0.0, E, 0.0), q.y + vec3(0.0, 0.0, E));
+  float t = around.x;
   float base = smoothstep(-0.2, 0.06, q.y + (fbm(q * 3.0 + uSeed) - 0.5) * 0.3);
   float ragged = 0.12 + 0.2 * (1.0 - smoothstep(0.0, 0.5, q.y));
   float cover = min(1.0, smoothstep(0.0, ragged, t) * base * uShown.x);
   if (cover < 0.003) return;
-  const float E = 0.075;
-  vec2 slope = vec2(heap(q + vec2(E, 0.0)) - t, heap(q + vec2(0.0, E)) - t) / E;
+  vec2 slope = (around.yz - t) / E;
   // A crisp edge still takes two or three texels, or it would show them.
   cover *= smoothstep(0.0, length(slope) * 0.0045 / uHeap.w, t);
   vec3 n = normalize(vec3(-slope * 0.5, 1.0));

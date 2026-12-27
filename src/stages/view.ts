@@ -61,7 +61,9 @@ export function createStageView(layout: StageLayout, renderer: THREE.WebGLRender
   sky.update(0, start);
   return {
     root,
-    environment: sky.environment,
+    get environment() {
+      return sky.environment;
+    },
     fog: { color: HAZE_COLOR, near: 160, far: 2300 },
     update(dtSeconds, focus, distanceMeters) {
       sun.follow(focus);

@@ -85,7 +85,9 @@ export function createTrackView(layout: TrackLayout, renderer: THREE.WebGLRender
 
   const view: TrackView = {
     root,
-    environment: sky.environment,
+    get environment() {
+      return sky.environment;
+    },
     fog: { color: spec.sky.haze, near: spec.light.fogNear, far: spec.light.fogFar },
     toSun: sunDirection(spec.sky),
     update(dtSeconds, focus, distanceMeters, vehicle) {
