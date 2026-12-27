@@ -4,7 +4,7 @@
  *   lineup=1 | fleet         the cars, or the big ones, in a row
  *   jack=deg troll=deg       bend at the hitch, and roll of the trailer; loose=1 lets go of it
  *   thits=zone:pts:x:y:z,..  hits on the trailer, in its own space
- *   look=1                   drawn with the game's inked look
+ *   look=1                   drawn as in the game
  *   view=a,b,...             one or more of the VIEWS below, tiled; with lineup=1, view=cockpit|hood tiles all six
  *   view=cockpit | hood      the car's own camera mounts
  *   from=x,y,z&at=x,y,z&fov  free camera instead of a named view

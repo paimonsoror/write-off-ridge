@@ -20,7 +20,7 @@ import { LOOKS } from './track-looks.ts';
  *   car    1 = show a car-sized box for scale
  *   drive  km/h: fly the camera along the course and report frame times
  *   hud    0 = hide the read-out
- *   look   0 = plain render, without the ink; or a style: film, inked, refined...
+ *   look   0 = plain render; or a style: film (default), inked, refined...
  *   still  1 = draw only when `window.__track.show({ d, x, ... })` is called, with the clock stopped
  * Arrow keys / WASD move, drag looks around, C toggles colliders.
  */

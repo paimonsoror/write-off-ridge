@@ -1,7 +1,7 @@
 // Pre-deploy gate for the production bundle. Start `npm run preview` first, then:
-//   node scripts/verify-build.mjs [http://localhost:4173] [play|jumps|fps|courses] [a|b|c|d]
+//   node scripts/verify-build.mjs [http://localhost:4173] [play|jumps|leaks|fps|courses] [a|b|c|d]
 // `play` checks assets, console, launch by click and keyboard, survival stages, courses and leaks.
-// `jumps` is only the part of `play` with the survival stages and the rides.
+// `jumps` is only the part of `play` with the survival stages and the rides, `leaks` only the one about memory.
 // `fps` measures frame rate and needs a quiet computer, `courses` only that on the courses after the first.
 // `all`, or nothing, is everything, one after the other. The letter picks a graphics style, as ?look= does.
 import { mkdirSync } from 'node:fs';
@@ -12,7 +12,7 @@ import { launchBrowser } from './browser.mjs';
 const base = process.argv[2] ?? 'http://localhost:4173';
 const part = process.argv[3] ?? 'all';
 const look = process.argv[4];
-if (!['all', 'play', 'jumps', 'fps', 'courses'].includes(part)) throw new Error(`Unknown part: ${part}`);
+if (!['all', 'play', 'jumps', 'leaks', 'fps', 'courses'].includes(part)) throw new Error(`Unknown part: ${part}`);
 const shots = '.shots/verify';
 mkdirSync(shots, { recursive: true });
 const problems = [];
@@ -321,7 +321,8 @@ async function checkLeaks(browser) {
     `geometries ${first.geometries}->${restarted.geometries}, textures ${first.textures}->${restarted.textures}`);
 
   // Cycle everything in the garage six times. Scenery drifting in and out of view moves the count a little, so
-  // compare the most either half needed: a real leak grows with every lap.
+  // compare the most either half needed: a real leak grows with every lap. Some of a car is only drawn after a
+  // few frames, so count once the picture has settled.
   // Hold the camera still first: scenery turning into view loads its geometry and looks like a leak.
   await page.evaluate(() => { window.__game.enterGarage(); window.__game.rig.frameOrbit({ spin: 0 }); });
   await page.waitForTimeout(1500);
@@ -330,7 +331,7 @@ async function checkLeaks(browser) {
     const frame = () => new Promise((r) => requestAnimationFrame(r));
     for (const modelId of ids) { g.preview({ ...g.config, modelId }); await frame(); await frame(); }
     g.preview({ ...g.config, modelId: ids[0] });
-    await frame(); await frame();
+    for (let i = 0; i < 20; i++) await frame();
     return { geometries: g.renderer.info.memory.geometries, textures: g.renderer.info.memory.textures };
   }, LINEUP);
   const most = async () => {
@@ -443,6 +444,7 @@ try {
     ]);
   }
   if (part === 'jumps') await onOnePage({ survival: checkSurvival, rides: checkRides });
+  if (part === 'leaks') await guard('leak check', checkLeaks(browser));
   // Alone on the GPU, otherwise the numbers mean nothing.
   if (['all', 'fps', 'courses'].includes(part)) {
     for (const { id, name } of COURSES.slice(1)) await guard(`frame rate at ${name}`, checkFrameRate(browser, { width: 1920, height: 1080 }, 12, 'chase', null, id));

@@ -7,12 +7,12 @@ const stage = document.querySelector<HTMLElement>('#stage')!;
 const uiRoot = document.querySelector<HTMLElement>('#ui')!;
 
 // ?debug exposes the running game and goes straight to the garage; ?debug=title stays on the title
-// screen; ?debug=autopilot lets the test driver take the wheel. ?look=a to d tries another
-// graphics style: today's ink, a finer pen, an animated film, a scale model. ?look=off has none.
+// screen; ?debug=autopilot lets the test driver take the wheel. ?look= tries another
+// graphics style than the animated film: a = pen and ink, b = a finer pen, d = a scale model. ?look=off has none.
 const query = new URLSearchParams(location.search);
 const debug = query.get('debug');
 const LOOKS: Readonly<Record<string, StyleName | null>> = { a: 'inked', b: 'refined', c: 'film', d: 'tabletop', off: null };
-const style = LOOKS[query.get('look')?.toLowerCase() ?? 'a'];
+const style = LOOKS[query.get('look')?.toLowerCase() ?? 'c'];
 
 let game: Game | null = null;
 const start = (): void => {

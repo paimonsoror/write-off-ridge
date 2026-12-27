@@ -41,7 +41,7 @@ On your roof? Hold left or right to roll back over.
 - **Mods**: tires, suspension, wings, body kits, exhausts and nitrous. They change how the car drives and sounds, and most of them can be torn off
 - **Air control** that levels the car for you, hands it to you, or leaves it to physics
 - **Five cameras**, including the driver's seat, and slow-motion replays of your best stunt
-- **A hand-inked look**, with outlines and pen hatching drawn live
+- **The look of an animated film**: low sun, deep air and soft shadows, lit differently on every course
 
 ## Run it locally
 
@@ -67,7 +67,7 @@ npm test
 | `src/weather` | Rain, snow, fog, wind and lightning, and what they do to grip and cars |
 | `src/vehicles` | Car models built in code, their interiors, dents, loose panels, smoke and fire. `rides` holds the bikes and their riders |
 | `src/mods` | What each part does, how it sounds and when it breaks off |
-| `src/look` | The inked, cel-shaded drawing style |
+| `src/look` | How the game is drawn: the animated-film look, plus the older inked style (`?look=a`) |
 | `src/stages` | Survival mode: the stages, their scenery and the scoring |
 | `src/core` | Game loop, cameras, sound, stunts and replays |
 | `src/ui` | Garage, dashboard and the damage claim |

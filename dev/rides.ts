@@ -9,7 +9,7 @@
  *   speed=<km/h>, t=<s>      speed and seconds simulated (defaults depend on the scene)
  *   lean, pitch=<deg>, steer=<-1..1>, damage=<0..100>, lost=<wheel indices>
  *   after=<s>                seconds between the throw and the picture
- *   look=1                   drawn with the game's inked look
+ *   look=1                   drawn as in the game
  *   tumble=<n>               n solid hits, three to a frame, while rolling; reports the cost per frame
  *   replay=1                 repair, feed every impact back at once, and compare with the original wreck
  *   repair=1                 repair, and compare every buffer with a new ride's

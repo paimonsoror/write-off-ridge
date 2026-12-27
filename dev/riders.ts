@@ -6,7 +6,7 @@
  *   kmh, at=<m>                speed at the start, and metres to the ramp or wall
  *   times=<s>,<s>,...          moments to draw, one tile each
  *   cam=chase|front|side|face|cockpit|low   where from, in a run (default chase, as in the game)
- *   ink=0                      without the drawn look, in soft light: what the materials do by themselves
+ *   ink=0                      without the game's look, in soft light: what the materials do by themselves
  *   warm=<n>                   frames a parked rider lives through before each picture (default 40)
  *   live=1                     keep running in real time instead
  *   from=x,y,z&look=x,y,z&fov  camera for cast and faces, relative to each rider's head for faces

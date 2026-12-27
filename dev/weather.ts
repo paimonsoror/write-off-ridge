@@ -17,7 +17,7 @@ import { LOOKS } from './track-looks.ts';
  *   course  id (cold_shoulder); car: model id (muscle_gt)
  *   from    metres down the course to start at, `at` metres right of the middle, already doing `kmh`
  *   auto    cruising speed in km/h: let the robot drive. Otherwise arrow keys or WASD, space for the handbrake
- *   look    0 = plain render, without the ink; or a style: film, inked, refined...
+ *   look    0 = plain render; or a style: film (default), inked, refined...
  *   still   1 = stopped clock; `window.__drive.show({ from, at, kmh, auto, seconds })` runs ahead and draws one picture
  * R starts over.
  */

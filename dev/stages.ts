@@ -17,7 +17,7 @@ import { createVehicleView } from '../src/vehicles/index.ts';
  *   time    seconds to simulate before the picture (0)
  *   sheet   n: a whole attempt as a contact sheet of n frames
  *   live    1 = keep running and start over when it ends
- *   look    0 = without the ink; hud 0 = no read-out; col 1 = colliders
+ *   look    0 = plain render; hud 0 = no read-out; col 1 = colliders
  */
 const params = new URLSearchParams(location.search);
 const num = (key: string, fallback: number): number => (params.has(key) ? Number(params.get(key)) : fallback);

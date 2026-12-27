@@ -84,6 +84,8 @@ export class FilmLook {
   private pace = 0;
   private lastAt = 0;
   private canFocus = true;
+  /** Whether standing still makes a portrait. */
+  canPose = true;
   private readonly toSun = new THREE.Vector3(0.52, 0.72, 0.46).normalize();
   /** The course's light from everywhere. It jumps when lightning strikes. */
   private around: THREE.HemisphereLight | null = null;
@@ -401,7 +403,7 @@ export class FilmLook {
     // At speed nobody sees where a post meets the grass, and every millisecond counts. Crashes are slow enough to get it back.
     pass.touch = 1 - smoothstep(this.pace, 5, 11);
     this.wasAt.copy(subject.position);
-    this.stillFor = moved < 0.012 ? Math.min(40, this.stillFor + 1) : 0;
+    this.stillFor = moved < 0.012 && this.canPose ? Math.min(40, this.stillFor + 1) : 0;
     const distance = this.v.setFromMatrixPosition(camera.matrixWorld).distanceTo(subject.position);
     const isMoving = this.stillFor < 4;
     if (this.kind === 'tabletop' && isMoving) {

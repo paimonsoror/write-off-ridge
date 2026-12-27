@@ -1,8 +1,17 @@
 import tailwindcss from '@tailwindcss/vite';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
+import type { Plugin } from 'vite';
 
-export default defineConfig({
-  plugins: [tailwindcss()],
+/** Link previews need whole addresses. Vercel says at build time where the site will be; anywhere else they stay relative. */
+function linkPreview(domain: string | undefined): Plugin {
+  return {
+    name: 'link-preview',
+    transformIndexHtml: (html) => (domain ? html.replace(/(<meta (?:property|name)="(?:og:url|og:image|twitter:image)" content=")\//g, `$1https://${domain}/`) : html),
+  };
+}
+
+export default defineConfig(({ mode }) => ({
+  plugins: [tailwindcss(), linkPreview(loadEnv(mode, import.meta.dirname, 'VERCEL_')['VERCEL_PROJECT_PRODUCTION_URL'])],
   build: {
     target: 'es2022',
     outDir: 'dist',
@@ -22,4 +31,4 @@ export default defineConfig({
   },
   server: { host: '127.0.0.1', port: 5173, strictPort: true },
   preview: { host: '127.0.0.1', port: 4173, strictPort: true },
-});
+}));

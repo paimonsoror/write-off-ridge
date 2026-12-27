@@ -172,7 +172,7 @@ export class Game {
     stage: HTMLElement,
     uiRoot: HTMLElement,
     onProgress: (fraction: number, label: string) => void = () => {},
-    style: StyleName | null = 'inked',
+    style: StyleName | null = 'film',
   ): Promise<Game> {
     const breathe = async (fraction: number, label: string) => {
       onProgress(fraction, label);
@@ -213,8 +213,7 @@ export class Game {
     this.cameraMode = this.save.camera;
 
     this.renderer = renderer;
-    this.look = style && createLook(this.renderer);
-    if (style) this.look!.setStyle(STYLES[style]);
+    this.look = style && createLook(this.renderer, STYLES[style]);
     this.scene.add(this.marquee.mesh);
     this.showCourse();
 
@@ -827,6 +826,8 @@ export class Game {
       this.trackView.update(dt * this.pace, this.seen.position, this.judge.cursor, this.physics.vehicle);
       this.rig.update(dt, this.seen);
     }
+    // Whoever stops halfway still has to see what is coming, or who is staring.
+    if (this.look) this.look.canPose = this.phase === 'garage' || this.phase === 'ending' || this.phase === 'summary';
     (this.look ?? this.renderer).render(this.scene, this.rig.camera);
   }
 

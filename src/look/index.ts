@@ -22,6 +22,8 @@ export interface Look {
   /** Replaces renderer.render(scene, camera). */
   render(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
   resize(width: number, height: number, pixelRatio: number): void;
+  /** Whether a car that stands still is on show, with everything behind it going soft. On unless switched off. */
+  canPose: boolean;
   /** Take the light from a course (`TrackView.toSun`). Without one, the coast's sun. */
   setSun(toSun?: Vec3): void;
   /** Change how everything is drawn. Between ink styles this is instant; to or from any other it rebuilds shaders, so do it behind a cover. */
@@ -29,44 +31,55 @@ export interface Look {
   dispose(): void;
 }
 
-/** The game's drawn look: light in hard steps, pen strokes in the shade, ink around everything. */
-export function createLook(renderer: THREE.WebGLRenderer): Look {
+/** Everything it takes to draw with ink. */
+interface Pen {
+  sheet: THREE.Texture;
+  uniforms: InkUniforms;
+  pass: InkPass;
+}
+
+function createPen(renderer: THREE.WebGLRenderer): Pen {
   const sheet = createInkTexture();
-  const uniforms: InkUniforms = {
-    uInkMap: { value: sheet },
-    uInkTone: { value: new THREE.Vector4() },
-    uInkPrint: { value: new THREE.Vector3(0, 1080, 0) },
-  };
   const pass = new InkPass();
+  pass.compile(renderer);
+  return { sheet, pass, uniforms: { uInkMap: { value: sheet }, uInkTone: { value: new THREE.Vector4() }, uInkPrint: { value: new THREE.Vector3(0, 1080, 0) } } };
+}
+
+/** How the game is drawn: a frame from an animated film, unless another style is asked for. */
+export function createLook(renderer: THREE.WebGLRenderer, first: LookStyle = STYLES.film): Look {
   const size = new THREE.Vector2();
   const sun = SUN_DIRECTION.clone();
   const fit = (): void => {
     renderer.getDrawingBufferSize(size);
-    pass.setSize(size.x, size.y);
-    uniforms.uInkPrint.value.y = size.y;
+    if (isFilm) film!.setSize(size.x, size.y);
+    if (!pen) return;
+    pen.pass.setSize(size.x, size.y);
+    pen.uniforms.uInkPrint.value.y = size.y;
   };
-  /** Made the first time it is asked for. */
+  /** Each is made the first time it is asked for. */
   let film: FilmLook | null = null;
+  let pen: Pen | null = null;
   let isFilm = false;
-  /** Built the first time the pen is needed. */
-  let hasPen = false;
+  let canPose = true;
   const setStyle = (style: LookStyle): void => {
     isFilm = 'film' in style;
     if ('film' in style) {
       if (!film) {
         film = new FilmLook(renderer);
         film.setSun(sun);
+        film.canPose = canPose;
       }
       film.setKind(style.film, style.spare);
       return;
     }
+    const { uniforms, pass } = (pen ??= createPen(renderer));
     uniforms.uInkTone.value.set(style.cel, style.shade, style.hatch, style.scuffs);
     uniforms.uInkPrint.value.x = style.dots;
     uniforms.uInkPrint.value.z = pass.calm = style.calm ?? 0;
     pass.pen.set(style.outline, style.weight, style.crease, style.punch);
     pass.width = style.width;
   };
-  setStyle(STYLES.inked);
+  setStyle(first);
   fit();
 
   return {
@@ -76,22 +89,26 @@ export function createLook(renderer: THREE.WebGLRenderer): Look {
         sharpen(root);
         renderer.setRenderTarget(null);
       }
-      if (!hasPen) pass.compile(renderer);
-      hasPen = true;
-      inkMaterials(root, uniforms);
+      inkMaterials(root, pen!.uniforms);
     },
     render(scene, camera) {
       fit();
       if (isFilm) {
-        film!.setSize(size.x, size.y);
         film!.render(renderer, scene, camera);
         return;
       }
       if (film) sharpen(scene);
-      inkMaterials(scene, uniforms);
-      pass.render(renderer, scene, camera, sun);
+      inkMaterials(scene, pen!.uniforms);
+      pen!.pass.render(renderer, scene, camera, sun);
     },
     resize: fit,
+    get canPose() {
+      return canPose;
+    },
+    set canPose(value) {
+      canPose = value;
+      if (film) film.canPose = value;
+    },
     setSun(toSun) {
       if (toSun) sun.set(toSun.x, toSun.y, toSun.z);
       else sun.copy(SUN_DIRECTION);
@@ -100,8 +117,8 @@ export function createLook(renderer: THREE.WebGLRenderer): Look {
     setStyle,
     dispose() {
       film?.dispose();
-      pass.dispose();
-      sheet.dispose();
+      pen?.pass.dispose();
+      pen?.sheet.dispose();
     },
   };
 }
