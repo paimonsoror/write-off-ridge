@@ -12,7 +12,7 @@ export interface TouchGlass {
   draw(): void;
 }
 
-const LABELS: Readonly<Record<Pad['id'], string>> = { left: '◀', right: '▶', brake: 'Brake', boost: 'Gas!' };
+const LABELS: Readonly<Record<Pad['id'], string>> = { left: '◀', right: '▶', brake: 'Brake', boost: 'Nitrous' };
 /** What the brake is for once there is no road under it. */
 const IN_THE_AIR = 'Flick!';
 /** Where the steering waits until a thumb comes down, from the left and from the bottom. */
