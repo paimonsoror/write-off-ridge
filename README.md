@@ -6,11 +6,13 @@ Tune a car, launch it down three kilometres of ramps, gaps and concrete pillars,
 
 Or skip the road: **survival mode** sends you off a ski jump over forty parked cars, fourteen buses, a stranded fishing fleet or a freight train, and counts what you clear.
 
+Or give up on arriving altogether: in a **crash test** you steer through claim forms that multiply the damage, have the best accident you can, and set off the airbag to have it again.
+
 Runs entirely in the browser. No server, no accounts, no downloads.
 
 ## Play
 
-Pick a vehicle, change its setup, choose one of seven downhill courses or eight survival jumps, and press **Launch**.
+Pick a vehicle, change its setup, choose one of seven downhill courses, eight survival jumps or the crash test, and press **Launch**.
 
 | Key | On the road | In the air |
 |---|---|---|
@@ -39,6 +41,7 @@ On a phone, hold it sideways. The gas works itself: the left thumb slides to ste
 - **Eight cars and six heavies**, from an 80s coupe to a school bus and a fire engine, each with its own interior, engine note and way of falling apart
 - **Six rides**: two motorcycles, a quad, two scooters and a tricycle, each with a rider who may not stay on it. The run lasts as long as they keep sliding
 - **Eight survival stages**, scored on what you clear, how far you fly, tricks, the landing and what is left of the car
+- **A crash test**: three rounds in the same vehicle, one airbag each, and points for everything that goes wrong
 - **Setup sliders** for weight, springs, damping, ride height, grip, downforce, chassis strength and crash bounce
 - **Mods**: tires, suspension, wings, body kits, exhausts and nitrous. They change how the car drives and sounds, and most of them can be torn off
 - **Air control** that levels the car for you, hands it to you, or leaves it to physics
@@ -71,6 +74,7 @@ npm test
 | `src/mods` | What each part does, how it sounds and when it breaks off |
 | `src/look` | How the game is drawn: the animated-film look, plus the older inked style (`?look=a`) |
 | `src/stages` | Survival mode: the stages, their scenery and the scoring |
+| `src/crash` | Crash tests: the yard, its scenery and the scoring |
 | `src/core` | Game loop, cameras, sound, stunts and replays |
 | `src/ui` | Garage, dashboard and the damage claim |
 | `src/intro` | Loading and title screens |
@@ -88,6 +92,7 @@ Useful while developing:
 ```sh
 node scripts/playtest.ts --drivers expert,rookie   # simulated drivers, no browser (add --cars rides for the bikes)
 node scripts/stage-playtest.ts                     # the same for the survival stages
+node scripts/crash-balance.ts --cars all           # the same for the crash test
 node scripts/verify-build.mjs                      # drives every course in a running preview, in Chrome
 node scripts/verify-build.mjs http://localhost:4173 fps   # only the frame rate; needs a quiet computer
 node scripts/verify-phone.mjs                      # plays the phone version with touches only
