@@ -10,6 +10,8 @@
   /* Clear of notches, round corners and the bar to swipe up from. */
   --l: max(16px, env(safe-area-inset-left));
   --r: max(16px, env(safe-area-inset-right));
+  /* What the buttons on a claim take up, with the space beside them. */
+  --acts: 196px;
   --b: max(12px, env(safe-area-inset-bottom));
   --t: max(8px, env(safe-area-inset-top));
 }
@@ -716,7 +718,7 @@
 .strip {
   position: absolute;
   left: var(--l);
-  right: calc(var(--r) + 196px);
+  right: calc(var(--r) + var(--acts));
   bottom: calc(var(--b) + 4px);
   display: flex;
   align-items: flex-end;
@@ -843,7 +845,7 @@
   z-index: 1;
   left: var(--l);
   top: calc(var(--t) + 6px);
-  right: calc(var(--r) + 196px);
+  right: calc(var(--r) + var(--acts));
   bottom: calc(var(--b) + 4px);
   display: grid;
   grid-template: 100% / 1fr 1fr;
@@ -910,6 +912,9 @@
 }
 /* Room for both, one above the other. */
 @media (min-height: 560px) {
+  .claim {
+    --acts: 214px;
+  }
   .strip {
     right: var(--r);
     flex-direction: column;
@@ -922,7 +927,7 @@
     margin-bottom: -46px;
   }
   .photos {
-    margin-right: 196px;
+    margin-right: var(--acts);
   }
   .sheet {
     right: var(--r);
@@ -995,41 +1000,11 @@
   transition: transform 0.4s;
 }
 
-/* Ink doesn't show on the dark. */
-.phone .lobby .choice[aria-checked='true'] {
-  box-shadow: inset 0 0 0 3px var(--yellow);
-}
-
 /* A phone laid open has room for bigger pictures. */
 @media (min-height: 560px) {
-  .lobby .choice {
-    min-width: 136px;
-    padding: 10px 16px;
-  }
-  .lobby .choice img {
-    height: 72px;
-  }
   .trip img {
     height: 300px;
   }
-}
-
-.brand {
-  position: absolute;
-  left: var(--l);
-  top: calc(var(--t) + 6px);
-  width: min(22vw, 190px);
-}
-.phone .brand .boot-word {
-  width: 100%;
-}
-.brand svg {
-  display: block;
-  width: 100%;
-}
-.cover .aside {
-  font-size: 0.9em;
-  opacity: 0.72;
 }
 
 .cover.turn-me {

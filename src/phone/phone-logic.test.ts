@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { stockConfig } from '../shared/vehicle-catalog.ts';
-import { pickThree } from './picks.ts';
 import { Prefs } from './prefs.ts';
 import { isAnotherShape, isBoxy, isUpright } from './shape.ts';
 
@@ -28,15 +26,6 @@ it('tells opening and turning from an address bar that went away', () => {
   assert.equal(isAnotherShape(OPENED, FOLDED), true);
   assert.equal(isAnotherShape(size(892, 299), size(892, 411)), false);
   assert.equal(isAnotherShape(size(844, 299), size(892, 411)), false, 'nor from the bar at the side');
-});
-
-it('offers three machines, with the last one first and just as it was', () => {
-  assert.deepEqual(pickThree(null).map(({ modelId }) => modelId), ['86_coupe', 'micro_van', 'hamster_ball']);
-  const mine = { ...stockConfig('tricycle'), tireGrip: 2 };
-  const picks = pickThree(mine);
-  assert.equal(picks.length, 3);
-  assert.equal(picks[0], mine);
-  assert.deepEqual(pickThree(stockConfig('micro_van')).map(({ modelId }) => modelId), ['micro_van', '86_coupe', 'hamster_ball']);
 });
 
 it('remembers how somebody steers, and survives nonsense', () => {

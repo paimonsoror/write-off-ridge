@@ -6,7 +6,7 @@ import { leaderText } from '../ui/board-words.ts';
 import { BUILDS, matchBuild } from '../ui/builds.ts';
 import { h } from '../ui/dom.ts';
 import { partPicture, picture, portrait, poster, shortName } from '../ui/pictures.ts';
-import { boardAt, findPlace } from '../ui/places.ts';
+import { boardAt, findPlace, PLACES } from '../ui/places.ts';
 import { refusalFor } from '../ui/refusals.ts';
 import { NO_PARTS, rollerParts } from '../ui/roller-parts.ts';
 import { TUNABLES, matchPreset, presetConfig, presetsFor, settingName, tunablesFor } from '../ui/tuning.ts';
@@ -118,7 +118,7 @@ export function createYard(callbacks: UiCallbacks, onPlaces: () => void): Yard {
     return h(
       'div',
       { class: 'drawer', 'data-id': shown },
-      h('nav', {}, tab('machine', 'Machine'), tab('setup', 'Setup'), tab('parts', 'Parts'), tap('done', () => open(null), 'Done')),
+      h('nav', {}, tab('machine', 'Vehicle'), tab('setup', 'Setup'), tab('parts', 'Parts'), tap('done', () => open(null), 'Done')),
       DRAWERS[shown](),
     );
   }
@@ -127,7 +127,7 @@ export function createYard(callbacks: UiCallbacks, onPlaces: () => void): Yard {
     const place = findPlace(placeId);
     const { name, style } = specOf(config.modelId);
     const best = stages && place.best(stages);
-    const where = tap('where card', onPlaces, picture(poster(placeId)), h('span', {}, place.name, h('small', {}, (stages && leaderText(boardAt(stages, placeId))) ?? best?.text ?? place.facts)));
+    const where = tap('where card', onPlaces, picture(poster(placeId)), h('span', {}, place.name, h('small', {}, (stages && leaderText(boardAt(stages, placeId))) ?? best?.text ?? `Next stop, one of ${PLACES.length}`)));
     where.setAttribute('aria-label', `Where to? ${place.name}`);
     const tag = h('div', { class: 'tag card' }, ...(drawer ? [name] : []), h('small', {}, style));
 
@@ -137,7 +137,7 @@ export function createYard(callbacks: UiCallbacks, onPlaces: () => void): Yard {
       const [back, on] = [tap('arrow prev', () => step(-1), '‹'), tap('arrow next', () => step(1), '›')];
       back.setAttribute('aria-label', 'Previous machine');
       on.setAttribute('aria-label', 'Next machine');
-      root.replaceChildren(where, tag, back, on, tap('quiet change', () => open('machine'), 'Change something'), tap('loud go', () => callbacks.onLaunch(config), 'Launch'));
+      root.replaceChildren(where, tag, back, on, tap('quiet change', () => open('machine'), 'Vehicle & parts'), tap('loud go', () => callbacks.onLaunch(config), 'Launch'));
     }
     const row = root.querySelector('.row');
     if (row && scrolled !== undefined) row.scrollLeft = scrolled;

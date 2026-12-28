@@ -114,7 +114,7 @@ export function createClaim(callbacks: UiCallbacks): Claim {
       h(
         'div',
         { class: 'acts' },
-        h('div', {}, tap('quiet', () => callbacks.onTweak(), 'Yard'), ...(canReplay ? [tap('quiet', () => { closeSheet(); callbacks.onWatchReplay(); }, 'Watch it')] : [])),
+        h('div', {}, tap('quiet', () => callbacks.onTweak(), 'Garage'), ...(canReplay ? [tap('quiet', () => { closeSheet(); callbacks.onWatchReplay(); }, 'Watch it')] : [])),
         tap('loud', () => callbacks.onRestart(), 'Again'),
       ),
     );

@@ -1,24 +1,26 @@
 import './phone.css';
 import type { Game, Handheld } from '../core/game.ts';
 import { SaveData } from '../core/save-data.ts';
+import { createIntro } from '../intro/index.ts';
 import type { Start } from '../main.ts';
 import { Thumbs } from '../touch/thumbs.ts';
 import { whyItFailed } from '../trouble.ts';
 import type { Trouble } from '../trouble.ts';
 import type { Bar } from './bar.ts';
 import { breath, createTrip, createTroubleScreen, createTurnMe } from './covers.ts';
-import { createLobby, createWayBack } from './lobby.ts';
-import { FIRST_PLACE, pickThree } from './picks.ts';
 import { Prefs } from './prefs.ts';
 import type { Readout, Times } from './readout.ts';
 import { isUpright, pageShape } from './shape.ts';
 import { createPhoneUi } from './ui.ts';
+import { createWayBack } from './way-back.ts';
 import { takeWholeScreen } from './whole-screen.ts';
 
 /** The same width of road on a long low screen as on a square one. */
 const ACROSS: Handheld['across'] = { narrowest: 76, widest: 96 };
 /** First what is hardly missed. The glow goes last, together with what only shows on a parked car. */
 const SPARING: Handheld['sparing'] = [{ contact: false }, { contact: false, glow: false, focus: false }];
+/** Where somebody's very first run is: over in twenty seconds, and nothing to steer around. */
+const FIRST_PLACE = 'forty_cars';
 /** After this many times there is more wrong than another try would mend. */
 const MAX_LOSSES = 3;
 
@@ -31,10 +33,9 @@ const LOST: Trouble = {
 /** Where the next run goes, as far as the save knows. */
 const nextPlace = (save: SaveData): string | null => (save.isNew ? FIRST_PLACE : save.stageId);
 
-/** The game for a phone: pick a machine while one jump loads, and off. The yard and everything in it come afterwards. */
+/** The game for a phone: the same opening as on a computer, with a picture where the race would be, then the garage. */
 export async function startPhone({ stage, uiRoot, style, debug, engine }: Start): Promise<void> {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#0b1a18');
-  const brand = document.querySelector('.boot-word');
   const save = new SaveData();
   const prefs = new Prefs();
   const thumbs = new Thumbs(prefs.get('scheme'), pageShape());
@@ -64,37 +65,47 @@ export async function startPhone({ stage, uiRoot, style, debug, engine }: Start)
   const fail = (trouble: Trouble): void => {
     if (hasFailed) return;
     hasFailed = true;
+    intro.dispose();
     put(createTroubleScreen(trouble));
   };
 
-  async function load(startAt: string | null, waiting: Bar): Promise<void> {
+  /** `startAt`: the only place to build, or null for the garage. */
+  async function load(startAt: string | null, next: string | null, waiting: Omit<Bar, 'root'>): Promise<void> {
     const { Game } = await engine;
     let { progress } = waiting;
     const made = await Game.create(stage, uiRoot, {
       createUi: (container, callbacks) => createPhoneUi(container, callbacks, thumbs, prefs, numbers && (() => numbers!.toggle())),
       style,
       onProgress: (fraction, label) => progress(fraction, label),
-      handheld: { startAt, thumbs, across: ACROSS, sparing: SPARING },
+      handheld: { startAt, next, thumbs, across: ACROSS, sparing: SPARING },
     });
     if (hasFailed) return made.dispose();
     made.quality.level = prefs.get('quality');
     made.coverScreen = async (swap, placeId) => {
+      const change = async (): Promise<void> => {
+        await screenTaken;
+        const began = performance.now();
+        try {
+          await swap();
+        } catch (error) {
+          console.error(error);
+          if (game === made) fail(whyItFailed());
+          return;
+        }
+        times.trip = performance.now() - began;
+        // The first picture is the slow one. Nobody has to see it being made.
+        await breath();
+      };
+      if (isOpening) {
+        isOpening = false;
+        return intro.hide(change);
+      }
       const trip = createTrip(placeId);
       ({ progress } = trip);
       put(trip.root);
-      await Promise.all([breath(), screenTaken]);
-      const began = performance.now();
-      try {
-        await swap();
-      } catch (error) {
-        console.error(error);
-        if (game === made) fail(whyItFailed());
-        return;
-      }
-      times.trip = performance.now() - began;
-      // The first picture is the slow one. Nobody has to see it being made.
       await breath();
-      if (game === made) put(null);
+      await change();
+      if (game === made && !hasFailed) put(null);
     };
     game = made;
     if (debug !== null) Object.assign(window, { __game: made });
@@ -105,16 +116,26 @@ export async function startPhone({ stage, uiRoot, style, debug, engine }: Start)
   const setOff = (how: (running: Game) => void): void => {
     if (!game) return;
     screenTaken = takeWholeScreen();
+    game.unlockAudio();
     how(game);
   };
 
-  async function comeBack(wasInYard: boolean): Promise<void> {
+  /** The way out of the opening is a wipe of its own. */
+  let isOpening = true;
+  const intro = createIntro(document.querySelector<HTMLElement>('#app')!, { onStart: () => setOff((running) => running.visitGarage()) }, true);
+
+  /** Until somebody drives off, the garage is where everything leads. */
+  let isForGarage = true;
+  async function comeBack(): Promise<void> {
+    isOpening = false;
+    intro.dispose();
+    const wasInYard = isForGarage;
     const kept = new SaveData();
     const placeId = nextPlace(kept);
     const waiting = createWayBack(wasInYard ? undefined : placeId, () => setOff((running) => (wasInYard ? running.visitGarage() : running.go(kept.config))));
     put(waiting.root);
     if (document.hidden) await new Promise<void>((resolve) => document.addEventListener('visibilitychange', () => resolve(), { once: true }));
-    await load(wasInYard ? null : placeId, waiting);
+    await load(wasInYard ? null : placeId, placeId, waiting);
   }
 
   // Phones do this to games in the background. The event doesn't bubble, so listen on its way down.
@@ -127,9 +148,10 @@ export async function startPhone({ stage, uiRoot, style, debug, engine }: Start)
         lost?.dispose();
         return fail(LOST);
       }
-      const wasInYard = lost.phase === 'garage';
+      // Still in the lobby, it was on its way to one or the other.
+      if (lost.phase !== 'lobby') isForGarage = lost.phase === 'garage';
       lost.dispose();
-      comeBack(wasInYard).catch((error: unknown) => {
+      comeBack().catch((error: unknown) => {
         console.error(error);
         fail(whyItFailed());
       });
@@ -148,23 +170,13 @@ export async function startPhone({ stage, uiRoot, style, debug, engine }: Start)
     });
   }
 
-  const lobby = createLobby({
-    picks: pickThree(save.isNew ? null : save.config),
-    placeId: nextPlace(save),
-    brand,
-    onGo: (config) => setOff((running) => running.go(config)),
-    onYard: save.isNew ? null : () => setOff((running) => running.visitGarage()),
-  });
-  put(lobby.root);
-  document.querySelector('#boot')?.remove();
-
   try {
     if (debug !== null) {
       numbers = (await import('./readout.ts')).createReadout(() => game, times);
       uiRoot.append(numbers.root);
     }
-    await breath();
-    await load(nextPlace(save), lobby);
+    intro.setProgress(0.05, 'Collecting the paperwork');
+    await load(null, nextPlace(save), { progress: intro.setProgress, ready: () => void intro.showTitle().then(() => game?.rehearseGarage()) });
     times.ready = performance.now();
     if (debug === 'autopilot') (await import('../core/test-driver.ts')).letTestDriverDrive(game!);
   } catch (error) {

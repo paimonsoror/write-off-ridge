@@ -31,8 +31,11 @@ export interface Intro {
 
 const isCalm = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** `container` holds the #boot element from index.html; everything else is added to it. */
-export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): Intro {
+/**
+ * `container` holds the #boot element from index.html; everything else is added to it. `keepsPhoto`: there is no
+ * live game behind the title, so the picture stays.
+ */
+export function createIntro(container: HTMLElement, callbacks: IntroCallbacks, keepsPhoto = false): Intro {
   const found = container.querySelector<HTMLElement>('#boot');
   if (!found) throw new Error('createIntro needs the #boot markup from index.html');
   const boot = found;
@@ -134,14 +137,14 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
     const button = title.querySelector<HTMLButtonElement>('.boot-start')!;
     const clearLoading = (): void => {
       if (phase === 'error') return;
-      for (const element of [photo, form, run]) element.remove();
+      for (const element of keepsPhoto ? [form, run] : [photo, form, run]) element.remove();
     };
 
     if (isCalm()) {
       boot.append(title);
       await Promise.all([
         play(title, [{ opacity: 0 }, { opacity: 1 }], { duration: 300 }),
-        ...[photo, form, run].map((e) => play(e, [{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' })),
+        ...(keepsPhoto ? [form, run] : [photo, form, run]).map((e) => play(e, [{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' })),
       ]);
       clearLoading();
       focusQuietly(button);
@@ -212,12 +215,14 @@ export function createIntro(container: HTMLElement, callbacks: IntroCallbacks): 
       play(form, [{ transform: 'none' }, { transform: 'translateY(105%) rotate(1.2deg)' }], { duration: 380, easing: 'cubic-bezier(0.5, 0, 0.9, 0.5)', fill: 'forwards' }),
       play(
         photo,
-        [
-          { transform: 'none', easing: 'cubic-bezier(0.2, 0.6, 0.4, 1)' },
-          { transform: 'translate(-1.5%, -3%) rotate(-2deg)', offset: 0.22, easing: 'cubic-bezier(0.5, 0, 0.9, 0.55)' },
-          { transform: 'translate(-9%, 128%) rotate(-15deg)' },
-        ],
-        { duration: 720, fill: 'forwards' },
+        keepsPhoto
+          ? [{ transform: 'none' }, { transform: 'scale(1.035) rotate(-0.8deg)', offset: 0.2, easing: 'ease-in-out' }, { transform: 'scale(1.012) rotate(0.3deg)', offset: 0.6, easing: 'ease-in-out' }, { transform: 'none' }]
+          : [
+              { transform: 'none', easing: 'cubic-bezier(0.2, 0.6, 0.4, 1)' },
+              { transform: 'translate(-1.5%, -3%) rotate(-2deg)', offset: 0.22, easing: 'cubic-bezier(0.5, 0, 0.9, 0.55)' },
+              { transform: 'translate(-9%, 128%) rotate(-15deg)' },
+            ],
+        keepsPhoto ? { duration: 620 } : { duration: 720, fill: 'forwards' },
       ),
       settle(title, before.height * 0.09),
       play(title.querySelector('.boot-print')!, [{ opacity: 0 }, { opacity: 1 }], { duration: 120, delay: 250, fill: 'backwards' }),

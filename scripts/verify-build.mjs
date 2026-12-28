@@ -42,10 +42,10 @@ async function open(browser, path, size, ready = (page) => page.getByRole('butto
     requests++;
     if (r.status() >= 400) issues.push(`http ${r.status()}: ${url.pathname}`);
     if (url.origin !== new URL(base).origin) issues.push(`external request: ${url.href}`);
-    // The SPA rewrite answers missing files with index.html and a 200, so check the type too.
+    // The SPA rewrite answers missing files with index.html and a 200, so check the type too. A 304 carries none.
     const want = EXPECTED_TYPE[url.pathname.split('.').pop()];
     const type = r.headers()['content-type'] ?? '';
-    if (want && !want.test(type)) issues.push(`wrong type for ${url.pathname}: ${type}`);
+    if (want && r.status() === 200 && !want.test(type)) issues.push(`wrong type for ${url.pathname}: ${type}`);
   });
   await page.goto(look ? `${base}${path}${path.includes('?') ? '&' : '?'}look=${look}` : base + path, { waitUntil: 'load' });
   await ready(page).waitFor({ timeout: 40000 });

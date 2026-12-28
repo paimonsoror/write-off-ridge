@@ -139,6 +139,13 @@
     display: none;
   }
 }
+/* Also where the phone version was asked for on a computer. */
+.phone .boot-keys {
+  display: none;
+}
+.phone .boot-tap {
+  display: inline;
+}
 
 /* What is left of the claim form. */
 .boot-print {
@@ -262,6 +269,18 @@
   }
   .boot-wreck {
     bottom: calc(var(--print) + 6.4rem + var(--title) * 0.17);
+  }
+  /* The picture only reaches down to the claim form, so where the picture stays, so does the form. */
+  .phone .boot-title::before {
+    content: '';
+    position: absolute;
+    inset: auto -2rem 0;
+    height: var(--form);
+    background: #f8d3d9;
+    box-shadow: 0 -0.2rem 1.4rem rgb(8 18 36 / 0.36);
+  }
+  .phone .boot-print {
+    box-shadow: 0 2rem #f8d3d9;
   }
   .boot-sign {
     left: 34%;

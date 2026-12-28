@@ -58,11 +58,10 @@ export interface GameSetup {
 
 /** What is different on a phone: thumbs, a small screen, little power, and somebody with a minute to spare. */
 export interface Handheld {
-  /**
-   * Where the first run is. That is all that gets built: no race behind a title, and no mountain to stand the garage
-   * on until somebody goes there.
-   */
+  /** The only place that gets built at first, or null for the mountain the garage stands on. No race behind a title. */
   readonly startAt: string | null;
+  /** Where the next run goes. */
+  readonly next: string | null;
   /** Drives for as long as no key is held. */
   readonly thumbs: InputSource;
   /** See `CameraRig.across`. */
@@ -284,7 +283,7 @@ export class Game {
     this.seen = physics.vehicle;
     this.config = this.save.config;
     this.fitted = resolveVehicle(this.config);
-    this.stageId = handheld ? handheld.startAt : this.save.stageId;
+    this.stageId = handheld ? handheld.next : this.save.stageId;
     // Nothing on a phone changes the camera back.
     this.cameraMode = handheld ? 'chase' : this.save.camera;
 
@@ -599,6 +598,22 @@ export class Game {
     }, placeId);
   }
 
+  /**
+   * The slow parts of the garage, while somebody still looks at the opening on a phone: a machine of the other kind,
+   * and the first picture, which nobody sees.
+   */
+  async rehearseGarage(): Promise<void> {
+    const isIdle = (): boolean => this.phase === 'lobby' && !this.isCovering && !this.isDisposed;
+    if (!isIdle() || !this.highway) return;
+    this.warmRides();
+    await glimpse();
+    if (!isIdle()) return;
+    this.orbitGarage();
+    this.rig.update(0, this.seen);
+    this.trackView.update(0, this.seen.position, 0, this.physics.vehicle);
+    this.render();
+  }
+
   /** To the garage from anywhere, building the mountain it stands on if this is the first time. */
   visitGarage(): void {
     this.cover(async () => {
@@ -625,8 +640,12 @@ export class Game {
       downhill: { lengthMeters: highway.track.lengthMeters, ...this.save.bestOverall() },
       courses: Object.fromEntries(COURSES.slice(1).map(({ id, lengthM }) => [id, { lengthMeters: lengthM, ...this.save.bestOverall(id) }])),
     });
-    this.rig.startOrbit({ radius: 9.4 * this.orbitScale, height: 1.7, spin: 0.16, angle: this.garageAngle });
+    this.orbitGarage();
     this.frameGarage();
+  }
+
+  private orbitGarage(): void {
+    this.rig.startOrbit({ radius: 9.4 * this.orbitScale, height: 1.7, spin: 0.16, angle: this.garageAngle });
   }
 
   private get garageAngle(): number {

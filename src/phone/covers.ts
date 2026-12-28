@@ -22,7 +22,7 @@ export function createTrip(placeId: string | null | undefined): Bar {
     bar.root.classList.remove('is-early');
     bar.progress(fraction, label);
   };
-  if (placeId === undefined) return { ...bar, progress, root: h('section', { class: 'cover' }, h('h1', {}, 'The Yard'), h('p', {}, `${LINEUP.length} machines. All of them ran when parked.`), bar.root) };
+  if (placeId === undefined) return { ...bar, progress, root: h('section', { class: 'cover' }, h('h1', {}, 'The Garage'), h('p', {}, `${LINEUP.length} machines. All of them ran when parked.`), bar.root) };
   const { name, brief } = findPlace(placeId);
   const image = picture(poster(placeId));
   image.loading = 'eager';

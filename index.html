@@ -37,8 +37,8 @@
 
     <link rel="preload" as="font" type="font/woff2" href="/node_modules/@fontsource-variable/overpass/files/overpass-latin-wght-normal.woff2" crossorigin />
     <link rel="preload" as="font" type="font/woff2" href="/node_modules/@fontsource/covered-by-your-grace/files/covered-by-your-grace-latin-400-normal.woff2" crossorigin />
-    <link rel="preload" as="image" type="image/webp" href="/assets/key-jump-road.webp" fetchpriority="high" media="not all and (pointer: coarse)" />
-    <link rel="preload" as="image" type="image/webp" href="/assets/key-jump-car.webp" fetchpriority="high" media="not all and (pointer: coarse)" />
+    <link rel="preload" as="image" type="image/webp" href="/assets/key-jump-road.webp" fetchpriority="high" />
+    <link rel="preload" as="image" type="image/webp" href="/assets/key-jump-car.webp" fetchpriority="high" />
 
     <style>
       html,
@@ -239,25 +239,13 @@
         to { transform: translateY(-0.09rem) rotate(-0.12deg); }
       }
 
-      /* On a phone only the name, until its own first screen arrives a moment later. */
+      /* What a phone has round the edges: a camera hole and round corners. */
       .phone,
       .phone body {
         background: #0b1a18;
       }
-      .phone .boot-photo,
-      .phone .boot-form {
-        display: none;
-      }
-      .phone .boot-run {
-        inset: 0 0 12vh;
-        display: grid;
-        place-content: center;
-        width: auto;
-        transform: none;
-      }
-      .phone .boot-word {
-        width: min(56vw, 90vh);
-        animation: none;
+      .phone #boot {
+        --edge: max(1.25rem, 3.4vw, env(safe-area-inset-left), env(safe-area-inset-right));
       }
 
       @media (max-aspect-ratio: 1/1) {
@@ -316,9 +304,8 @@
       <div id="boot">
         <h1 class="boot-name">Write-Off Ridge</h1>
         <div class="boot-photo" aria-hidden="true">
-          <!-- Phones don't show it, so they don't fetch it. -->
-          <picture><source media="(pointer: coarse)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=" /><img class="boot-road" src="/assets/key-jump-road.webp" alt="" /></picture>
-          <picture><source media="(pointer: coarse)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=" /><img class="boot-car" src="/assets/key-jump-car.webp" alt="" /></picture>
+          <img class="boot-road" src="/assets/key-jump-road.webp" alt="" />
+          <img class="boot-car" src="/assets/key-jump-car.webp" alt="" />
         </div>
         <div class="boot-form">
           <div class="boot-bar"><div class="boot-fill"></div></div>

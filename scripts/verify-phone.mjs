@@ -59,7 +59,7 @@ const loud = (page) => page.locator('.loud:visible').first();
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const phase = (page, name, timeout = 40_000) => page.waitForFunction((n) => window.__game?.phase === n, name, { timeout });
 /** Nothing stands in front of the game any more. */
-const uncovered = (page) => page.waitForFunction(() => !document.querySelector('#ui > .cover:not([hidden])'), null, { timeout: 40_000 });
+const uncovered = (page) => page.waitForFunction(() => !document.querySelector('#ui > .cover:not([hidden]), #boot:not([hidden]), .boot-wipe'), null, { timeout: 40_000 });
 const pauseCard = (page) => page.getByRole('dialog', { name: 'Paused' });
 const isStill = (page) => page.evaluate(async () => {
   const { judge } = window.__game;
@@ -68,9 +68,17 @@ const isStill = (page) => page.evaluate(async () => {
   return judge.elapsed === before;
 });
 
-/** From the first screen to a rolling car. */
+/** From the opening to the garage. */
+async function enter(page) {
+  await page.locator('.boot-title .boot-start').tap({ timeout: 60_000 });
+  await phase(page, 'garage');
+  await uncovered(page);
+}
+
+/** From the opening to a rolling car. */
 async function setOff(page) {
-  await page.locator('.lobby .loud').tap({ timeout: 60_000 });
+  await enter(page);
+  await button(page, 'Launch').tap();
   await phase(page, 'racing');
   await uncovered(page);
 }
@@ -136,13 +144,36 @@ async function checkPlay(browser, size, tag) {
   const phone = await newPhone(browser, size);
   const { page, issues } = await open(phone);
   const shot = (name) => page.screenshot({ path: `${shots}/${tag}-${name}.png` });
-  await page.locator('.lobby .choice').first().waitFor();
-  note('the first screen says where the other machines are', (await page.locator('.lobby').innerText()).includes(`other ${LINEUP.length - 3} machines wait in the Yard`));
-  await page.locator('.lobby .loud').waitFor({ timeout: 60_000 });
-  await checkReach(page, 'first screen');
+  await page.waitForTimeout(400);
+  await shot('loading');
+  const start = page.locator('.boot-title .boot-start');
+  await start.waitFor({ timeout: 60_000 });
+  await page.waitForTimeout(1600);
+  const opening = await page.evaluate(() => {
+    const [b, w] = ['.boot-start', '.boot-wreck'].map((s) => document.querySelector(s).getBoundingClientRect());
+    const pictures = [...document.querySelectorAll('.boot-photo img')];
+    const isIn = (r) => r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+    return { hasPicture: pictures.length === 2 && pictures.every((i) => i.naturalWidth > 500), isIn: isIn(b) && isIn(w), height: Math.round(b.height) };
+  });
+  note('the opening has its picture, the name and one button', opening.hasPicture && opening.isIn && opening.height >= FINGER_PX && (await start.innerText()).trim() === 'Tap to start', JSON.stringify(opening));
+  await shot('title');
+  await enter(page);
+  await page.waitForTimeout(900);
+  await shot('first-garage');
+  const drawn = await page.evaluate(async () => {
+    const { info } = window.__game.renderer;
+    const before = info.render.frame;
+    await new Promise((r) => setTimeout(r, 600));
+    return { frames: info.render.frame - before, isVisible: window.__game.view.root.visible };
+  });
+  note('and behind it stands a machine, being drawn', drawn.frames > 5 && drawn.isVisible, JSON.stringify(drawn));
+  await checkReach(page, 'first garage');
+  await button(page, 'Vehicle & parts').tap();
   await page.getByRole('radio', { name: 'Breadbox' }).tap();
-  await shot('lobby');
-  await setOff(page);
+  await button(page, 'Done').tap();
+  await button(page, 'Launch').tap();
+  await phase(page, 'racing');
+  await uncovered(page);
   note('Launch takes the picked machine to the first jump', await page.evaluate(() => window.__game.config.modelId === 'micro_van' && window.__game.stageRun?.layout.stage.id === 'forty_cars'));
 
   const fingers = await fingersOn(page);
@@ -233,7 +264,7 @@ async function checkPlay(browser, size, tag) {
   await button(page, 'Give up').tap();
   await phase(page, 'summary');
 
-  await button(page, 'Yard').tap();
+  await button(page, 'Garage').tap();
   await phase(page, 'garage');
   await uncovered(page);
   note('nor over the yard', await page.locator('.shout').innerText() === '');
@@ -242,7 +273,7 @@ async function checkPlay(browser, size, tag) {
   await checkReach(page, 'yard');
   await button(page, 'Next machine').tap();
   note('the arrows change the machine', await page.evaluate(() => window.__game.config.modelId) === LINEUP[LINEUP.indexOf('micro_van') + 1]);
-  await button(page, 'Change something').tap();
+  await button(page, 'Vehicle & parts').tap();
   await page.getByRole('radio', { name: 'Bulwark' }).tap();
   await page.waitForTimeout(700);
   await shot('machines');
@@ -396,7 +427,7 @@ async function checkRollers(browser) {
   const { width, height } = FOLDED;
   for (const [i, id] of Object.keys(ROLLER_CATALOG).entries()) {
     const { name } = specOf(id);
-    await button(page, 'Change something').tap();
+    await button(page, 'Vehicle & parts').tap();
     await page.locator('.drawer .choice').nth(LINEUP.indexOf(id)).tap();
     note(`${name}: has a picture`, await page.locator('.drawer .choice[aria-checked="true"] img').evaluate(async (e) => { await e.decode().catch(() => {}); return e.src.includes('/vehicles/') && e.naturalWidth >= 100; }));
     await button(page, 'Parts').tap();
@@ -453,7 +484,7 @@ async function checkRollers(browser) {
     await backToYard(page);
   }
   // Nothing fits on a bike either, and that comes with a letter.
-  await button(page, 'Change something').tap();
+  await button(page, 'Vehicle & parts').tap();
   await page.getByRole('radio', { name: 'Trundle' }).tap();
   await button(page, 'Parts').tap();
   await page.waitForTimeout(500);
@@ -472,7 +503,8 @@ async function checkStart(browser) {
     delete ScreenOrientation.prototype.lock;
     delete window.requestIdleCallback;
   }));
-  await page.locator('.lobby .loud').tap({ timeout: 60_000 });
+  await page.locator('.boot-title .boot-start').tap({ timeout: 60_000 });
+  await button(page, 'Launch').tap({ timeout: 40_000 });
   await button(page, 'Pause').tap({ timeout: 40_000 });
   await pauseCard(page).waitFor();
   note('plays without a whole screen, a lock or idle callbacks, as on an iPhone', issues.length === 0, issues.join(' | '));
@@ -526,7 +558,7 @@ async function checkStart(browser) {
   note('a computer loads nothing meant for a phone', foreign.length === 0, foreign.join(' ') || `${pc.files.length} files`);
   await pc.page.close();
   const forced = await open(computer, '/?debug&ui=phone');
-  await forced.page.locator('.lobby').waitFor();
+  await forced.page.getByText('Tap to start').waitFor({ timeout: 60_000 });
   note('?ui=phone shows a computer the phone version', true);
   await computer.close();
 }
@@ -535,12 +567,20 @@ async function checkStart(browser) {
 async function checkChanges(browser) {
   const phone = await newPhone(browser, UPRIGHT);
   const { page, issues } = await open(phone);
-  await page.locator('.turn-me').waitFor();
+  await page.locator('.boot-title .boot-start').waitFor({ timeout: 60_000 });
+  await page.waitForTimeout(1600);
+  await page.screenshot({ path: `${shots}/upright-title.png` });
+  await page.locator('.boot-title .boot-start').tap();
+  await phase(page, 'garage');
+  await page.locator('#boot').waitFor({ state: 'hidden' });
+  await page.locator('.boot-wipe').waitFor({ state: 'detached' });
   await page.screenshot({ path: `${shots}/upright.png` });
-  note('a phone held upright is asked to turn', await page.locator('.turn-me').isVisible());
+  note('a phone held upright gets the opening, then is asked to turn', await page.evaluate(() => { const e = document.elementFromPoint(innerWidth / 2, innerHeight / 2); return e?.closest('.turn-me') != null; }));
   await page.setViewportSize(FOLDED);
   await page.locator('.turn-me').waitFor({ state: 'hidden' });
-  await setOff(page);
+  await button(page, 'Launch').tap();
+  await phase(page, 'racing');
+  await uncovered(page);
   await page.waitForTimeout(700);
 
   const carryOn = async (label) => {
@@ -631,11 +671,12 @@ async function checkLost(browser) {
   note('graphics lost in a run come back at the same place', await page.evaluate(() => window.__game.stageRun?.layout.stage.id === 'forty_cars'));
   await button(page, 'Pause').tap();
   await button(page, 'Give up').tap();
-  await button(page, 'Yard').tap();
+  await button(page, 'Garage').tap();
   await phase(page, 'garage');
   await uncovered(page);
   await button(page, 'Next machine').tap();
   const chosen = await page.evaluate(() => window.__game.config.modelId);
+  const next = await page.getByRole('button', { name: /^Where to/ }).getAttribute('aria-label');
   await lose();
   await wayBack.waitFor({ timeout: 5000 });
   await button(page, 'Carry on').tap({ timeout: 60_000 });
@@ -644,6 +685,7 @@ async function checkLost(browser) {
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${shots}/back-in-the-yard.png` });
   note('graphics lost in the yard come back with the machine that stood there', await page.evaluate(() => window.__game.config.modelId) === chosen, chosen);
+  note('and with the same place to go to', /Forty Cars/.test(next) && await page.getByRole('button', { name: /^Where to/ }).getAttribute('aria-label') === next, next);
   note('only one picture and one set of screens is left', await page.evaluate(() => document.querySelectorAll('#stage canvas').length === 1 && document.querySelectorAll('.phone-ui').length === 1));
   await lose();
   await button(page, 'Carry on').waitFor({ timeout: 60_000 });
@@ -655,20 +697,16 @@ async function checkLost(browser) {
   await phone.close();
 }
 
-/** Somebody who has been here before goes straight to the yard. */
+/** In the garage, by way of the opening. */
 async function openYard(browser) {
   const phone = await newPhone(browser, FOLDED);
   const { page, issues } = await open(phone);
-  await setOff(page);
-  await page.reload();
-  await page.locator('.lobby').getByRole('button', { name: 'Yard' }).tap({ timeout: 60_000 });
-  await phase(page, 'garage');
-  await uncovered(page);
+  await enter(page);
   return { phone, page, issues };
 }
 
 async function backToYard(page) {
-  await button(page, 'Yard').tap();
+  await button(page, 'Garage').tap();
   await phase(page, 'garage');
   await uncovered(page);
 }
@@ -678,7 +716,7 @@ async function checkMachines(browser) {
   const { phone, page, issues } = await openYard(browser);
   const failed = [];
   for (const id of LINEUP) {
-    await button(page, 'Change something').tap();
+    await button(page, 'Vehicle & parts').tap();
     await page.locator('.drawer .choice').nth(LINEUP.indexOf(id)).tap();
     await button(page, 'Done').tap();
     await page.waitForTimeout(350);
