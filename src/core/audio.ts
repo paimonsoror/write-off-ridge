@@ -213,6 +213,24 @@ export class GameAudio {
     this.kit.ring(this.master, osc, 0.3, isFinal ? 0.5 : 0.16);
   }
 
+  /** Something collected: a note higher every time. */
+  collect(nth: number): void {
+    if (!this.ctx) return;
+    this.kit.burst(this.master, 3200, 1.4, 0.35, 0.12);
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.value = 523 * 2 ** ([0, 4, 7, 12, 16, 19][Math.min(5, Math.max(0, nth - 1))]! / 12);
+    this.kit.ring(this.master, osc, 0.3, 0.4);
+  }
+
+  /** Air into a bag, all at once. */
+  inflate(): void {
+    if (!this.ctx) return;
+    this.kit.thud(this.master, 110, 0.9, 0.35);
+    this.kit.burst(this.master, 520, 0.7, 0.9, 0.28);
+    this.kit.burst(this.master, 2600, 0.6, 0.45, 0.7, 0.05);
+  }
+
   silence(): void {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;

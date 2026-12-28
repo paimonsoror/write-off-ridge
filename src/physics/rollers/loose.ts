@@ -70,6 +70,18 @@ export class LooseRider {
   }
 
   /** After a fixed step. */
+  /** Off the ground again, if they are out. */
+  toss(gain: Vec3): void {
+    const { body, velocity: v } = this;
+    if (!body) return;
+    body.linvel(v);
+    set(v, v.x + gain.x, Math.max(0, v.y) + gain.y, v.z + gain.z);
+    body.setLinvel(v, true);
+    this.fell = v.y;
+    this.outFor = this.stillFor = 0;
+    this.state.isSettled = false;
+  }
+
   sync(dt: number): void {
     const { body, state } = this;
     if (!body) return;

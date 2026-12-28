@@ -1,20 +1,21 @@
 // Pre-deploy gate for the production bundle. Start `npm run preview` first, then:
-//   node scripts/verify-build.mjs [http://localhost:4173] [play|start|jumps|leaks|fps|courses] [a|b|c|d]
+//   node scripts/verify-build.mjs [http://localhost:4173] [play|start|jumps|crash|board|leaks|fps|courses] [a|b|c|d]
 // `play` checks assets, console, launch by click and keyboard, survival stages, courses and leaks.
 // `jumps` is only the part of `play` with the survival stages and the rides, `leaks` only the one about memory,
-// `start` only the one about browsers that lack something.
+// `crash` only the crash tests, `start` only the one about browsers that lack something.
 // `fps` measures frame rate and needs a quiet computer, `courses` only that on the courses after the first.
 // `all`, or nothing, is everything, one after the other. The letter picks a graphics style, as ?look= does.
 import { mkdirSync } from 'node:fs';
 import { freemem } from 'node:os';
 import { LINEUP } from '../src/shared/vehicle-catalog.ts';
+import { CRASH_TESTS } from '../src/crash/plan.ts';
 import { COURSES } from '../src/track/courses/index.ts';
 import { launchBrowser } from './browser.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4173';
 const part = process.argv[3] ?? 'all';
 const look = process.argv[4];
-if (!['all', 'play', 'start', 'jumps', 'board', 'leaks', 'fps', 'courses'].includes(part)) throw new Error(`Unknown part: ${part}`);
+if (!['all', 'play', 'start', 'jumps', 'crash', 'board', 'leaks', 'fps', 'courses'].includes(part)) throw new Error(`Unknown part: ${part}`);
 const shots = '.shots/verify';
 /** With less memory free than this, checks run one after another. A game with its browser takes about one gigabyte. */
 const SPARE_BYTES = 5.5 * 2 ** 30;
@@ -244,6 +245,84 @@ async function checkSurvival({ page, issues }) {
   note('no console errors in survival', issues.length === 0, issues.join(' | '));
 }
 
+/** Three rounds of driving into things on purpose, in what is standing in the garage: the forms, the airbag, the sums, and the way back. */
+async function checkCrashTest({ page, issues }) {
+  for (const { id, name } of CRASH_TESTS) {
+    await goTo(page, name, 'Crash tests');
+    await page.getByRole('button', { name: /^launch/i }).click();
+    await phase(page, 'racing');
+    const seen = await page.evaluate(() => {
+      const g = window.__game;
+      const airbag = document.querySelector('.airbag');
+      const seen = { times: 1, flown: 0, shown: 0, early: getComputedStyle(airbag).display !== 'none', bags: 0 };
+      let had = true;
+      for (let i = 0; i < 60 * 150 && g.phase !== 'summary'; i++) {
+        g.simulate(1 / 60);
+        const { judge } = g.crashRun;
+        seen.times = Math.max(seen.times, judge.times);
+        seen.flown = Math.max(seen.flown, g.physics.vehicle.airTimeSeconds);
+        if (judge.canBlow && airbag.dataset.state === 'ready') seen.shown++;
+        if (had && !judge.hasAirbag) seen.bags++;
+        had = judge.hasAirbag;
+      }
+      return seen;
+    });
+    note(`${name}: forms, a crash and an airbag, every round`, seen.times === 5 && seen.flown > 0.3 && seen.shown > 30 && seen.bags === 3 && !seen.early, JSON.stringify(seen));
+    const run = await page.evaluate((id) => {
+      const { summary } = window.__game;
+      const rounds = summary?.crash?.report.rounds;
+      return rounds && { at: summary.crash.report.spec.id, rounds: rounds.map(({ accidents, times, points }) => [accidents, times, points]), total: summary.score.points, kept: JSON.parse(localStorage.getItem('write-off-ridge:v1')).crashRecords?.[id]?.points, canReplay: summary.canReplay };
+    }, id);
+    const isRight = run?.at === id && run.rounds.length === 3 && run.rounds.every(([a, t, p]) => a > 0 && a * t === p) && run.rounds.reduce((sum, [, , p]) => sum + p, 0) === run.total && run.kept === run.total && run.canReplay;
+    note(`${name}: three rounds add up and are remembered`, isRight, JSON.stringify(run));
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: `${shots}/crash-${id}-claim.png` });
+    const shown = await page.locator('.slip .total strong').textContent();
+    note(`${name}: the claim says so`, shown.includes(run.total.toLocaleString('en-US')), shown);
+    await page.keyboard.press('KeyV');
+    await phase(page, 'replay');
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Escape');
+    await phase(page, 'summary');
+
+    // By hand: the airbag waits for a crash, giving up in the middle counts what there is, and Restart begins with the first round.
+    await page.evaluate(() => { window.__game.testDriver = window.__game.driver; window.__game.driver = null; });
+    await page.keyboard.press('Enter');
+    await phase(page, 'racing');
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(150);
+    const early = await page.evaluate(() => ({ hasAirbag: window.__game.crashRun.judge.hasAirbag, flash: document.querySelector('.flash').textContent, kmh: window.__game.physics.vehicle.speedKmh }));
+    note('no airbag before the crash, and no gas to find', early.hasAirbag && early.flash === 'Crash first' && early.kmh > 70, JSON.stringify(early));
+    await page.keyboard.down('KeyA');
+    await page.waitForFunction(() => window.__game.crashRun.judge.phase !== 'drive', null, { timeout: 15000 });
+    await page.keyboard.up('KeyA');
+    await page.waitForTimeout(400);
+    await page.locator('.airbag').click({ force: true });
+    note('a click sets it off', await page.evaluate(() => !window.__game.crashRun.judge.hasAirbag));
+    // The next round, with the shortest tap on a key there can be.
+    await page.waitForFunction(() => window.__game.crashRun.rounds.length === 1 && window.__game.phase === 'racing' && window.__game.crashRun.judge.phase === 'drive', null, { timeout: 45000 });
+    await page.keyboard.down('KeyD');
+    await page.waitForFunction(() => window.__game.crashRun.judge.canBlow, null, { timeout: 15000 });
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(150);
+    note('so does the quickest tap on Space', await page.evaluate(() => !window.__game.crashRun.judge.hasAirbag));
+    await page.keyboard.up('KeyD');
+    await page.keyboard.press('Escape');
+    await phase(page, 'summary');
+    const given = await page.evaluate(() => window.__game.summary.crash.report.rounds.length);
+    await page.keyboard.press('KeyR');
+    await phase(page, 'racing');
+    const again = await page.evaluate(() => ({ ...window.__game.crashRun.progress }));
+    note('giving up files the rounds there were, and Restart begins at the first', given === 2 && again.round === 1 && again.banked === 0 && again.times === 1, `${given}, ${JSON.stringify(again)}`);
+    await page.evaluate(() => { window.__game.driver = window.__game.testDriver; });
+    await page.keyboard.press('Escape');
+    await phase(page, 'summary');
+    await page.getByRole('button', { name: /tweak/i }).first().click();
+    await phase(page, 'garage');
+  }
+  note('no console errors in a crash test', issues.length === 0, issues.join(' | '));
+}
+
 /** The tricycle, picked by clicking and ridden into the bumps far too fast: somebody has to come off. */
 async function checkRides({ page, issues }) {
   await goTo(page, 'Write-Off Ridge');
@@ -316,7 +395,7 @@ async function checkCourseLeaks({ page, issues }) {
       seen.push({ ...g.renderer.info.memory });
     }
     return seen;
-  }, ['low_tide', ...COURSES.slice(1).map(({ id }) => id)]);
+  }, ['low_tide', ...CRASH_TESTS.map(({ id }) => id), ...COURSES.slice(1).map(({ id }) => id)]);
   const [, second, last] = trips;
   note('changing course leaves GPU memory flat', last.geometries <= second.geometries + 2 && last.textures <= second.textures + 1,
     trips.map((m) => `${m.geometries}/${m.textures}`).join(' -> '));
@@ -534,6 +613,7 @@ try {
       () => onOnePage({ survival: checkSurvival, rides: checkRides, trailer: checkTrailer, travelling: checkCourseLeaks }),
       () => onOnePage({ 'player input': checkPlayerInput, 'cameras and replay': checkCamerasAndReplay, 'lost picture': checkLostPicture }),
       () => onOnePage({ courses: checkCourses }),
+      () => onOnePage({ 'crash test': checkCrashTest }),
       () => onOnePage({ board: checkBoard }),
       () => guard('leak check', checkLeaks(browser)),
       () => guard('plain load', checkPlainLoad(browser)),
@@ -545,11 +625,12 @@ try {
     await guard('other browsers', checkOtherBrowsers(browser));
   }
   if (part === 'board') await onOnePage({ board: checkBoard });
+  if (part === 'crash') await onOnePage({ 'crash test': checkCrashTest });
   if (part === 'jumps') await onOnePage({ survival: checkSurvival, rides: checkRides });
   if (part === 'leaks') await guard('leak check', checkLeaks(browser));
   // Alone on the GPU, otherwise the numbers mean nothing.
   if (['all', 'fps', 'courses'].includes(part)) {
-    for (const { id, name } of COURSES.slice(1)) await guard(`frame rate at ${name}`, checkFrameRate(browser, { width: 1920, height: 1080 }, 12, 'chase', null, id));
+    for (const { id, name } of [...COURSES.slice(1), ...CRASH_TESTS]) await guard(`frame rate at ${name}`, checkFrameRate(browser, { width: 1920, height: 1080 }, 12, 'chase', null, id));
   }
   if (part === 'all' || part === 'fps') {
     await guard('frame rate 720p', checkFrameRate(browser, { width: 1280, height: 720 }, 14, 'cockpit'));

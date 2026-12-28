@@ -253,6 +253,36 @@ class Simulation implements PhysicsEngine, PhysicsDebug {
     else if (this.car) this.launch({});
   }
 
+  airbag(steer: number): void {
+    const side = clamp(steer, -1, 1);
+    const { frameAt, locate } = this.track;
+    const { up, tangent, right } = frameAt(locate(this.vehicle.position).distance);
+    const { rise, ahead, aside, spin } = T.AIRBAG;
+    const gain = {
+      x: up.x * rise + tangent.x * ahead + right.x * side * aside,
+      y: up.y * rise + tangent.y * ahead + right.y * side * aside,
+      z: up.z * rise + tangent.z * ahead + right.z * side * aside,
+    };
+    if (this.isRolling) return this.roller!.blow(gain);
+    if (!this.car) return;
+    const { body } = this.car;
+    const v = body.linvel(this.velocityAfter), w = body.angvel(this.spinAfter);
+    v.x += gain.x;
+    v.y = Math.max(0, v.y) + gain.y;
+    v.z += gain.z;
+    // Over its nose, or over the side it is sent to.
+    const over = spin * (1 - Math.abs(side) * 0.6);
+    w.x += -right.x * over + tangent.x * spin * side;
+    w.y += -right.y * over + tangent.y * spin * side;
+    w.z += -right.z * over + tangent.z * spin * side;
+    body.setLinvel(v, true);
+    body.setAngvel(w, true);
+    this.sim.readBody();
+    this.tumble.start(this.sim, v, w, true);
+    this.sim.isTumbling = true;
+    if (this.vehicle.rider) this.ride.toss(gain);
+  }
+
   counts(): { bodies: number; colliders: number } {
     return { bodies: this.world?.bodies.len() ?? 0, colliders: this.world?.colliders.len() ?? 0 };
   }

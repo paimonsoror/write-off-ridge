@@ -1,13 +1,14 @@
 // Pre-deploy gate for the phone version. Start `npm run preview` first, then:
-//   node scripts/verify-phone.mjs [http://localhost:4173] [folded|opened|board|start|changes|lost|machines|rollers|places|leaks]
+//   node scripts/verify-phone.mjs [http://localhost:4173] [folded|opened|board|start|changes|lost|machines|rollers|places|crash|leaks]
 // Plays with touches only, on a page the size of a folding phone. Nothing here says how fast a real phone is.
 // `folded` and `opened` play from the first screen to the yard and back, on the small screen and the large one.
 // `board` puts names on it, on both screens. `start` is about what gets loaded and what a browser may lack, `changes` about turning, folding and leaving the
 // page in the middle of a run, `lost` about the graphics being taken away. `machines` takes all of them for a drive, `rollers` looks at the ones that are nothing but a wheel,
-// `places` goes everywhere, `leaks` watches memory. `all`, or nothing, is everything, one after the other.
+// `places` goes everywhere, `crash` has a few accidents with a real thumb, `leaks` watches memory. `all`, or nothing, is everything, one after the other.
 import { mkdirSync } from 'node:fs';
 import { ROLLER_CATALOG, ROLLER_SLIDERS } from '../src/shared/roller-catalog.ts';
 import { LINEUP, specOf } from '../src/shared/vehicle-catalog.ts';
+import { CRASH_TESTS } from '../src/crash/plan.ts';
 import { STAGES } from '../src/stages/plans.ts';
 import { COURSES } from '../src/track/courses/index.ts';
 import { launchBrowser } from './browser.mjs';
@@ -647,6 +648,14 @@ async function checkChanges(browser) {
   await page.setViewportSize(FOLDED);
   await page.waitForTimeout(400);
   note('the wreck moves clear of the claim when the phone is opened, and back', below !== beside && (await aim()) === beside, `${beside} -> ${below}`);
+  // Pictures are still being fetched ahead, one by one, and a reload would cut one off.
+  await page.evaluate(async () => {
+    const loaded = () => performance.getEntriesByType('resource').length;
+    for (let seen = -1; seen !== loaded();) {
+      seen = loaded();
+      await new Promise((r) => setTimeout(r, 800));
+    }
+  });
   await page.reload();
   note('and the steering is remembered', await page.evaluate(() => JSON.parse(localStorage.getItem('write-off-ridge:phone')).scheme) === 'sides');
   note('no console errors while it changed', issues.length === 0, issues.join(' | '));
@@ -698,8 +707,8 @@ async function checkLost(browser) {
 }
 
 /** In the garage, by way of the opening. */
-async function openYard(browser) {
-  const phone = await newPhone(browser, FOLDED);
+async function openYard(browser, size = FOLDED) {
+  const phone = await newPhone(browser, size);
   const { page, issues } = await open(phone);
   await enter(page);
   return { phone, page, issues };
@@ -739,7 +748,7 @@ async function checkMachines(browser) {
 async function checkPlaces(browser) {
   const { phone, page, issues } = await openYard(browser);
   const failed = [];
-  const all = [...STAGES.map(({ id, name }) => ({ id, name, tab: /^Jumps/ })), ...COURSES.map(({ id, name }, i) => ({ id: i === 0 ? null : id, name, tab: /^The long way/ }))];
+  const all = [...STAGES.map(({ id, name }) => ({ id, name, tab: /^Jumps/ })), ...COURSES.map(({ id, name }, i) => ({ id: i === 0 ? null : id, name, tab: /^The long way/ })), ...CRASH_TESTS.map(({ id, name }) => ({ id, name, tab: /^Crash tests/ }))];
   for (const { id, name, tab } of all) {
     await page.getByRole('button', { name: /^Where to/ }).tap();
     await page.getByRole('button', { name: tab }).tap();
@@ -754,8 +763,8 @@ async function checkPlaces(browser) {
     const run = await page.evaluate((stage) => {
       const { summary, config } = window.__game;
       const save = JSON.parse(localStorage.getItem('write-off-ridge:v1'));
-      const kept = summary?.stage ? save.stageRecords[stage]?.points : (stage ? save.courseRecords[stage] : save.records)?.[config.modelId]?.bestMeters;
-      return { at: summary?.stage?.report.stage.id ?? summary?.courseId ?? null, kept };
+      const kept = summary?.crash ? save.crashRecords[stage]?.points : summary?.stage ? save.stageRecords[stage]?.points : (stage ? save.courseRecords[stage] : save.records)?.[config.modelId]?.bestMeters;
+      return { at: summary?.crash?.report.spec.id ?? summary?.stage?.report.stage.id ?? summary?.courseId ?? null, kept };
     }, id);
     if (ended !== 'summary' || (id !== null && run.at !== id) || !Number.isFinite(run.kept)) failed.push(`${name}: ${ended}, ${JSON.stringify(run)}`);
     await page.waitForTimeout(250);
@@ -766,6 +775,54 @@ async function checkPlaces(browser) {
   note(`all ${all.length} places are driven and remembered`, failed.length === 0, failed.join('; '));
   note('no console errors anywhere', issues.length === 0, issues.join(' | '));
   await phone.close();
+}
+
+/** A crash test with a thumb on the glass, and the one button there is. */
+async function checkCrash(browser) {
+  for (const [size, label] of [[FOLDED, 'folded'], [OPENED, 'opened']]) {
+    const { phone, page, issues } = await openYard(browser, size);
+    await page.getByRole('button', { name: /^Where to/ }).tap();
+    await page.getByRole('button', { name: /^Crash tests/ }).tap();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${shots}/crash-${label}-places.png` });
+    for (const thing of (await whatIsInTheWay(page)).found) note(`${label}, where to: ${thing}`, false);
+    await page.locator('.poster').first().tap();
+    await page.evaluate(() => { window.__game.driver = null; });
+    await loud(page).tap();
+    await phase(page, 'racing');
+    await uncovered(page);
+    const airbag = page.locator('.airbag');
+    await page.waitForTimeout(300);
+    const before = await page.evaluate(() => ({ kmh: Math.round(window.__game.physics.vehicle.speedKmh), x: window.__game.physics.vehicle.position.x }));
+    // A thumb on the left half, slid to the left.
+    const y = size.height - 90;
+    const fingers = await fingersOn(page);
+    await fingers.press(1, 130, y);
+    for (let x = 121; x >= 76; x -= 9) await fingers.drag(1, x, y);
+    await page.waitForTimeout(500);
+    const after = await page.evaluate(() => window.__game.physics.vehicle.position.x);
+    note(`${label}: it goes by itself and a thumb steers it`, before.kmh > 70 && after < before.x - 0.3, `${before.kmh} km/h, ${before.x.toFixed(1)} to ${after.toFixed(1)} m`);
+    await page.screenshot({ path: `${shots}/crash-${label}-drive.png` });
+    await page.waitForFunction(() => window.__game.crashRun.judge.phase !== 'drive', null, { timeout: 15000 });
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${shots}/crash-${label}-crash.png` });
+    const button = await airbag.boundingBox();
+    await fingers.press(2, button.x + button.width / 2, button.y + button.height / 2);
+    note(`${label}: the airbag is a big button that works with the other thumb still steering`, button.width > 110 && button.x + button.width <= size.width && await page.evaluate(() => !window.__game.crashRun.judge.hasAirbag), JSON.stringify(button));
+    await fingers.lift(2);
+    await fingers.lift(1);
+    await fastForward(page, 150);
+    await page.locator('.claim').waitFor();
+    await page.waitForTimeout(400);
+    const rounds = await page.evaluate(() => window.__game.summary.crash.report.rounds.length);
+    note(`${label}: three rounds, one claim`, rounds === 3, String(rounds));
+    await page.screenshot({ path: `${shots}/crash-${label}-claim.png` });
+    await loud(page).tap();
+    await phase(page, 'racing');
+    note(`${label}: Again starts over`, await page.evaluate(() => window.__game.crashRun.rounds.length === 0));
+    note(`${label}: no console errors in a crash test`, issues.length === 0, issues.join(' | '));
+    await phone.close();
+  }
 }
 
 async function checkLeaks(browser) {
@@ -819,6 +876,7 @@ const PARTS = {
   machines: checkMachines,
   rollers: checkRollers,
   places: checkPlaces,
+  crash: checkCrash,
   leaks: checkLeaks,
 };
 if (part !== 'all' && !(part in PARTS)) throw new Error(`Unknown part: ${part}`);

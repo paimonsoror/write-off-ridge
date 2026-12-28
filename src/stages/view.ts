@@ -82,7 +82,7 @@ export function createStageView(layout: StageLayout, renderer: THREE.WebGLRender
   };
 }
 
-class Sun {
+export class Sun {
   readonly root = new THREE.Group();
   private readonly light = new THREE.DirectionalLight(0xfff3df, 3.9);
   private readonly fill = new THREE.HemisphereLight(0xdcebfb, 0xc7a578, 1.7);

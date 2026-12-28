@@ -1,3 +1,4 @@
+import { CRASH_TESTS } from '../crash/plan.ts';
 import type { VehicleModelId } from '../shared/contract.ts';
 import { isVehicle } from '../shared/vehicle-catalog.ts';
 import { STAGES } from '../stages/plans.ts';
@@ -70,7 +71,7 @@ export const SILLY_NAMES: readonly string[] = [
   'Angry Turnip', 'Loose Screw', 'Oops Again', 'Not My Fault', 'Nobody', 'Mystery Goat', 'Sheep Driver', 'Airbag Andy',
 ];
 
-const PLACES: ReadonlySet<string> = new Set([...COURSES, ...STAGES].map(({ id }) => id));
+const PLACES: ReadonlySet<string> = new Set([...COURSES, ...STAGES, ...CRASH_TESTS].map(({ id }) => id));
 
 /**
  * The ten best runs at every place, on this device only. Falls back to memory when storage is

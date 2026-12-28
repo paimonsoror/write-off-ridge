@@ -29,7 +29,7 @@ export type { RollerConfig } from '../../shared/roller-catalog.ts';
 /** What a roller publishes: a vehicle whose body is the carriage, and how its shell moves on top of that. */
 export type RollerState = VehicleState & { roller: RollerMotion & { counts: RollerCounts } };
 
-export interface RollerPhysics extends Omit<PhysicsEngine, 'vehicle' | 'reset'> {
+export interface RollerPhysics extends Omit<PhysicsEngine, 'vehicle' | 'reset' | 'airbag'> {
   readonly vehicle: RollerState;
   reset(config: RollerConfig, start?: RollingStart): void;
 }
@@ -175,7 +175,12 @@ export class RollerSim implements RollerPhysics {
     // It stands upright whatever the road does, so it touches a little ahead of or behind its middle.
     const height = params.radius + 0.004;
     body.reset(params, { x: at.x + up.x * height, y: at.y + up.y * height, z: at.z + up.z * height }, rotation);
-    if (start) body.rollAt(clamp(start.speedKmh, 0, 500) / 3.6);
+    if (start) {
+      const speed = clamp(start.speedKmh, 0, 500) / 3.6;
+      body.rollAt(speed);
+      // Along the road, also where that goes down. It would hop otherwise.
+      set(body.velocity, ahead.x * speed, ahead.y * speed, ahead.z * speed);
+    }
 
     this.createHull(world);
     this.harm.reset(params);
@@ -243,6 +248,16 @@ export class RollerSim implements RollerPhysics {
 
   halt(): void {
     if (this.world) this.launch({});
+  }
+
+  /** Adds this to however it is moving, and stops it falling first. */
+  blow(gain: Vec3): void {
+    if (!this.world) return;
+    const { velocity } = this.body;
+    set(velocity, velocity.x + gain.x, Math.max(0, velocity.y) + gain.y, velocity.z + gain.z);
+    this.hull.setLinvel(velocity, true);
+    this.offFor = 1;
+    this.loose.toss(gain);
   }
 
   launch({ speed = 0, side = 0, up = 0, lift = 0, rim = speed, lean = 0, leanRate = 0, turnRate = 0 }: RollerLaunch): void {

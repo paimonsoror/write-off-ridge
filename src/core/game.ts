@@ -23,11 +23,14 @@ import { clampConfig, isRide, isRoller, reachOf, specOf } from '../shared/vehicl
 import { resolveVehicle, type ResolvedVehicle } from '../mods/index.ts';
 import { COURSES } from '../track/index.ts';
 import { createVehicleView } from '../vehicles/index.ts';
+import { CATAPULT_KMH, CRASH_CONFIG, scoreSession } from '../crash/index.ts';
 import { AdaptiveQuality } from './adaptive-quality.ts';
 import { createAutopilot, type Autopilot } from './autopilot.ts';
 import { GameAudio } from './audio.ts';
 import { CameraRig } from './camera-rig.ts';
 import { createDestination, createHighway, disposeCourse, resetCourse, type Course, type StageRun } from './course.ts';
+import type { CrashRun } from './crash-run.ts';
+import { group } from '../ui/format.ts';
 import { KeyboardInput, type InputSource } from './input.ts';
 import { frameWreck, takeEvidence } from '../look/evidence.ts';
 import { STYLES, createLook } from '../look/index.ts';
@@ -96,6 +99,11 @@ const TOUCHDOWN_RATE = 0.35;
 const THROW_SLOW_S = 1.1;
 /** The stage judge already waits for the wreck to settle. */
 const STAGE_ENDING_S = 1.3;
+/** The last wreck of a crash test has come to rest already, and its points are up on the screen. */
+const CRASH_ENDING_S = 2.2;
+const ROUND_SHOWN_MS = 2300;
+const CRASH_SLOW_S = 0.7;
+const AIRBAG_SLOW_S = 0.6;
 /** How close to the far end of a landing strip a car is stopped. */
 const LAND_END_M = 7;
 const REPLAY_LEAD_S = 1.6;
@@ -339,6 +347,7 @@ export class Game {
       onHeadline: (headline) => this.marquee.show(headline, stage.clientWidth, stage.clientHeight),
       locateOnCar: (spot) => this.locateOnCar(spot),
       onRestart: () => this.launchAgain(),
+      onAirbag: () => this.blowAirbag(),
       onFinishRun: () => this.finishRun('retired'),
       onPause: (isPaused) => (isPaused ? this.pause() : this.resume()),
       onTweak: () => this.visitGarage(),
@@ -515,6 +524,11 @@ export class Game {
     return this.course.stage;
   }
 
+  /** Null anywhere but at a crash test. */
+  get crashRun(): CrashRun | null {
+    return this.course.crash?.run ?? null;
+  }
+
   /** Go to a stage or another course, building it if need be, or to the first one. Call it with the screen covered. */
   private async travel(id: string | null): Promise<void> {
     if (id === null) return this.climb();
@@ -636,6 +650,7 @@ export class Game {
     this.ui.showGarage({ ...this.config }, {
       selected: this.stageId,
       records: this.save.stageRecords,
+      crashes: this.save.crashRecords,
       board: (placeId) => this.leaderboard.board(placeId),
       downhill: { lengthMeters: highway.track.lengthMeters, ...this.save.bestOverall() },
       courses: Object.fromEntries(COURSES.slice(1).map(({ id, lengthM }) => [id, { lengthMeters: lengthM, ...this.save.bestOverall(id) }])),
@@ -766,19 +781,26 @@ export class Game {
     this.save.config = this.config;
     this.audio.start();
     this.revFor = 0;
-    this.resetRun();
+    this.crashRun?.restart();
+    this.toTheStart(isAtOnce ? 3 : 0);
     this.quality.startRun();
-    this.phase = 'countdown';
-    this.countdown = isAtOnce ? 3 * COUNTDOWN_STEP_S : 0;
-    this.countdownShown = 0;
     this.input.isDriving = true;
-    this.useDrivingCamera(this.cameraMode, this.physics.vehicle);
     this.ui.setCamera(this.cameraMode);
     this.handheld?.thumbs.begin(this.physics.vehicle);
-    this.ui.showHud(this.track.zones, this.track.lengthMeters, this.stageRun?.layout);
+    this.ui.showHud(this.track.zones, this.track.lengthMeters, this.stageRun?.layout, this.crashRun?.progress);
   }
 
-  private resetRun(config = this.config, start?: RollingStart): void {
+  /** Everything as new, with so many of the three counts already over. */
+  private toTheStart(counted: number): void {
+    this.resetRun();
+    this.phase = 'countdown';
+    this.countdown = counted * COUNTDOWN_STEP_S;
+    this.countdownShown = 0;
+    this.useDrivingCamera(this.cameraMode, this.physics.vehicle);
+  }
+
+  private resetRun(given = this.config, start?: RollingStart): void {
+    const config = this.crashRun ? { ...given, ...CRASH_CONFIG } : given;
     this.physics.reset(config, start);
     this.physics.drainImpacts();
     this.physics.drainLostParts();
@@ -818,11 +840,18 @@ export class Game {
   private finishRun(outcome: RunOutcome): void {
     if (this.phase !== 'racing' && this.phase !== 'countdown') return;
     this.endPause();
+    const isUnderWay = this.phase === 'racing';
     this.phase = 'ending';
     this.outcome = outcome;
     this.endingFor = 0;
     this.restFor = 0;
     if (outcome === 'finished' || this.stageRun?.judge.result().hasSurvived) this.banked = copyDamage(this.physics.damage);
+    const { crashRun } = this;
+    if (crashRun) {
+      // Whoever leaves in the middle of a round keeps what it has come to.
+      if (isUnderWay && !crashRun.isResting) this.settleRound(crashRun);
+      return;
+    }
     this.endScore(outcome);
     if (this.stageRun) {
       if (outcome !== 'retired') this.flashResult(this.stageRun);
@@ -846,6 +875,65 @@ export class Game {
     this.score.end({ course: { isFinished, distanceMeters, lengthMeters: this.track.lengthMeters, elapsedSeconds, totaledPercent }, isBackwards: vehicle.forwardSpeed < -1 });
   }
 
+  /** What one round of a crash test has come to. */
+  private settleRound(run: CrashRun): void {
+    this.stunts.flush(this.clock, this.physics.damage);
+    const { accidents, times, points } = run.settle(this.score.report());
+    this.ui.flash(times > 1 && points > 0 ? `${group(accidents)} × ${times} = ${group(points)}` : `${group(points)} points`, ROUND_SHOWN_MS);
+  }
+
+  /** Off without anybody having to find the gas: that is not what is being tested here. */
+  private catapult(): void {
+    this.physics.reset({ ...this.config, ...CRASH_CONFIG }, { distanceMeters: 0, lateral: 0, speedKmh: CATAPULT_KMH });
+    this.physics.drainImpacts();
+    this.physics.drainLostParts();
+    this.audio.inflate();
+    this.rig.kick(0.5);
+  }
+
+  private blowAirbag(): void {
+    const { crash } = this.course;
+    if (this.phase !== 'racing' || this.isPaused || !crash || crash.run.isResting) return;
+    const { judge, steer } = crash.run;
+    if (judge.phase === 'drive') return this.ui.flash('Crash first', 900);
+    if (!judge.canBlow) return;
+    judge.blow();
+    crash.view.inflate(this.seen.position);
+    // Somebody who lay still already gets thrown once more.
+    if (this.thrown?.isDown) this.thrown = { atS: this.clock, from: { ...this.seen.position }, distanceMeters: this.judge.distance, isDown: false };
+    this.physics.airbag(steer);
+    this.audio.inflate();
+    this.rig.kick(0.7);
+    this.slowFor = AIRBAG_SLOW_S;
+  }
+
+  /** One frame of a crash test. Returns the outcome once the last round is over. */
+  private followCrash(run: CrashRun, dt: number): RunOutcome | null {
+    if (run.isResting) {
+      if (run.rest(dt)) {
+        const wasTest = this.isTestRun;
+        run.nextRound();
+        this.toTheStart(1);
+        this.isTestRun = wasTest;
+      }
+      return null;
+    }
+    const { vehicle, damage, movedProps } = this.physics;
+    const { judge } = run;
+    const { latest, phase } = judge;
+    const isOver = judge.update(dt, vehicle, damage, movedProps, this.seen);
+    if (judge.latest !== latest && judge.latest !== null) {
+      this.course.crash!.view.collect(judge.latest);
+      this.audio.collect(judge.times - 1);
+    }
+    if (phase === 'drive' && judge.phase === 'crash') this.slowFor = Math.max(this.slowFor, CRASH_SLOW_S);
+    this.rig.isSoaring = judge.phase === 'crash';
+    run.publish();
+    if (!isOver) return null;
+    this.settleRound(run);
+    return run.isDone ? 'wrecked' : null;
+  }
+
   private flashResult({ judge, layout }: StageRun): void {
     const { cleared, isCleanSweep } = judge.result();
     const { count, unit } = layout.stage;
@@ -859,9 +947,10 @@ export class Game {
     // It has to stay in the picture for as long as the claim is up.
     if (this.outcome === 'finished' || (this.outcome === 'retired' && !this.physics.vehicle.isAirborne)) this.physics.halt();
     const { modelId } = this.config;
-    const best = this.save.record(modelId, this.stageRun ? null : this.course.id);
+    const { crashRun } = this;
+    const best = this.save.record(modelId, this.course.spec ? this.course.id : null);
     this.stunts.flush(this.clock, this.physics.damage);
-    const score = this.score.report();
+    const score = crashRun ? scoreSession(crashRun.rounds) : this.score.report();
     const { totaledPercent } = this.banked ?? this.physics.damage;
     this.summary = {
       outcome: this.outcome,
@@ -885,7 +974,11 @@ export class Game {
         points: score.points, modelId, remembered: score.remembered.name, totaledPercent, isTest: this.isTestRun,
       }),
     };
-    if (this.stageRun) {
+    if (crashRun) {
+      const { spec, forms } = crashRun.course.plan;
+      this.summary.crash = { report: { spec, formCount: forms.length, rounds: [...crashRun.rounds] }, previousBest: this.save.crashRecords[spec.id] ?? null };
+      this.save.submitCrash(spec.id, { points: score.points, modelId });
+    } else if (this.stageRun) {
       const report = this.stageRun.judge.result();
       const { id } = report.stage;
       this.summary.stage = { report, previousBest: this.save.stageRecords[id] ?? null };
@@ -1126,7 +1219,7 @@ export class Game {
 
   private simulate(frameDt: number): void {
     // A short slow-motion beat sells the final hit.
-    const slowed = !this.stageRun && this.phase === 'ending' && this.outcome === 'wrecked' && this.endingFor < WRECK_SLOW_MOTION_S;
+    const slowed = !this.stageRun && !this.crashRun && this.phase === 'ending' && this.outcome === 'wrecked' && this.endingFor < WRECK_SLOW_MOTION_S;
     this.slowFor = Math.max(0, this.slowFor - frameDt);
     this.pace = slowed ? 0.35 : this.slowFor > 0 ? TOUCHDOWN_RATE : 1;
     const dt = frameDt * this.pace;
@@ -1144,7 +1237,10 @@ export class Game {
         this.recorder.recordImpact(this.clock, hit);
         this.stunts.onImpact(hit, this.clock, this.judge.distance);
         this.score.onImpact(hit);
-        if (this.phase === 'racing') this.stageRun?.judge.onImpact(hit);
+        if (this.phase === 'racing') {
+          this.stageRun?.judge.onImpact(hit);
+          this.crashRun?.judge.onImpact(hit);
+        }
       }
       this.audio.impact(hit);
       if (hit.kind !== 'scrape') this.rig.kick(hit.severity);
@@ -1175,9 +1271,10 @@ export class Game {
         // A car parked on a container has no wheel on the ground, but it is not flying.
         if (this.stageRun.touchS !== null) this.judge.longestAirSeconds = longestAir;
         outcome = this.followStage(this.stageRun, dt);
-      } else if (this.score.isGoingNowhere) outcome ??= 'stranded';
+      } else if (this.crashRun) outcome = this.followCrash(this.crashRun, dt);
+      else if (this.score.isGoingNowhere) outcome ??= 'stranded';
       this.telemetry.isFinished = outcome === 'finished';
-      if (this.judge.flippedFor > 0.6 && !this.hasShownRightingHint) {
+      if (this.judge.flippedFor > 0.6 && !this.hasShownRightingHint && !this.crashRun) {
         this.hasShownRightingHint = this.isRightingHintUp = true;
         this.ui.flash('Hold left or right to roll over', 2200);
       }
@@ -1197,8 +1294,8 @@ export class Game {
       const isStill = Math.hypot(v.x, v.y, v.z) < 1.2 && Math.hypot(w.x, w.y, w.z) < 0.4;
       this.restFor = isStill ? this.restFor + frameDt : 0;
       const isTumbling = this.outcome === 'wrecked' || this.outcome === 'overboard';
-      const isDone = isTumbling && this.endingFor > WRECK_MIN_S && this.restFor > WRECK_REST_S;
-      const longest = this.stageRun && this.outcome !== 'retired' ? STAGE_ENDING_S : ENDING_S[this.outcome];
+      const isDone = isTumbling && !this.crashRun && this.endingFor > WRECK_MIN_S && this.restFor > WRECK_REST_S;
+      const longest = this.outcome === 'retired' ? 0 : this.stageRun ? STAGE_ENDING_S : this.crashRun ? CRASH_ENDING_S : ENDING_S[this.outcome];
       // Whoever got there and never lifted runs out of land before the claim is up.
       const isAtTheSea = this.stageRun !== null && this.outcome === 'finished' && this.judge.cursor > this.track.zones.at(-1)!.endM - LAND_END_M;
       if (isDone || isAtTheSea || this.endingFor >= longest) this.showSummary();
@@ -1253,16 +1350,26 @@ export class Game {
         const step = Math.floor(this.countdown / COUNTDOWN_STEP_S) + 1;
         if (step !== this.countdownShown) {
           this.countdownShown = step;
-          this.ui.flash(step <= 3 ? String(4 - step) : 'Go', step <= 3 ? 600 : 800);
+          const { round = 1, rounds } = this.crashRun?.progress ?? {};
+          // By the second round everybody knows how to count.
+          if (round === 1 || step > 3) this.ui.flash(step <= 3 ? String(4 - step) : 'Go', step <= 3 ? 600 : 800);
+          else if (step === 2) this.ui.flash(`Round ${round} of ${rounds}`, 2 * COUNTDOWN_STEP_S * 1000);
           this.audio.beep(step > 3);
-          if (step > 3) this.phase = 'racing';
+          if (step > 3) {
+            this.phase = 'racing';
+            if (this.crashRun) this.catapult();
+          }
         }
         return HOLD_INPUT;
       }
-      case 'racing':
-        if (this.driver) return this.driver();
-        if (!this.handheld || this.input.isHeld) return this.input.read();
-        return this.handheld.thumbs.read(dt, this.physics.vehicle, this.stageRun?.judge.phase ?? null);
+      case 'racing': {
+        const asked = this.askDriver(dt);
+        const { crashRun } = this;
+        if (!crashRun) return asked;
+        const input = crashRun.drive(this.physics.vehicle, asked);
+        if (crashRun.isAskedForAirbag(asked)) this.blowAirbag();
+        return input;
+      }
       case 'ending':
         return this.outcome === 'finished' || this.outcome === 'retired' ? STOP_INPUT : IDLE_INPUT;
       case 'summary':
@@ -1271,6 +1378,12 @@ export class Game {
       default:
         return IDLE_INPUT;
     }
+  }
+
+  private askDriver(dt: number): DriverInput {
+    if (this.driver) return this.driver();
+    if (!this.handheld || this.input.isHeld) return this.input.read();
+    return this.handheld.thumbs.read(dt, this.physics.vehicle, this.stageRun?.judge.phase ?? null);
   }
 
   private updateTelemetry(): void {
@@ -1292,13 +1405,16 @@ export class Game {
     hud.airTimeSeconds = vehicle.airTimeSeconds;
     hud.brakeHeat01 = vehicle.brakeHeat01;
     hud.damage = damage;
-    hud.nitrous01 = vehicle.nitrous01;
+    const crash = this.crashRun?.progress;
+    // Nobody is asked about the gas in a crash test.
+    hud.nitrous01 = crash ? undefined : vehicle.nitrous01;
     hud.isBoosting = vehicle.isBoosting;
     hud.liveStunt = this.score.live;
     hud.lastStunt = this.score.last;
-    hud.stuntPoints = this.score.points;
+    hud.stuntPoints = this.score.points + (crash?.thingPoints ?? 0);
     hud.disasterTimes = this.score.times;
     hud.stage = this.stageRun?.progress;
+    hud.crash = crash;
     this.ui.updateHud(hud);
   }
 

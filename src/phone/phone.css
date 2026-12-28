@@ -407,6 +407,21 @@
   font-weight: 900;
 }
 
+.places .rules {
+  align-self: center;
+  margin: 0 0 0 28px;
+  padding: 0;
+  max-width: 440px;
+  list-style: none;
+}
+.places .rules li + li {
+  margin-top: 14px;
+}
+.places .rules b {
+  display: block;
+  font-size: 1.35em;
+  font-weight: 900;
+}
 .places header .there {
   background: var(--ink);
   color: #fff;
@@ -524,6 +539,9 @@
   text-shadow: 0 2px 3px #000b, 0 0 14px #0008;
   pointer-events: none;
 }
+.is-crash .toll {
+  transform-origin: 0 0;
+}
 .toll.is-bad {
   color: #ffb4a3;
 }
@@ -565,6 +583,48 @@
   border-radius: 4px;
   background: var(--ink);
   color: var(--yellow);
+}
+/* A crash test has no brake and no gas, only a way out. */
+.drive.is-crash :is(.pad-brake, .pad-boost) {
+  display: none;
+}
+.drive .airbag {
+  position: absolute;
+  right: calc(var(--r) + 10px);
+  bottom: calc(var(--b) + 14px);
+  width: 132px;
+  height: 132px;
+  border: 4px solid #fff;
+  border-radius: 50%;
+  background: #e2251f;
+  color: #fff;
+  font-size: 25px;
+  font-weight: 900;
+  box-shadow: 0 6px 0 #7d0f0b, 0 12px 26px #0008;
+  pointer-events: auto;
+  touch-action: none;
+}
+/* Both corners are for steering there. */
+.drive[data-scheme='sides'] .airbag {
+  right: calc(50% - 66px);
+}
+.drive .airbag[data-state='waiting'] {
+  opacity: 0.35;
+  transform: scale(0.72);
+}
+.drive .airbag[data-state='ready'] {
+  animation: airbag-ready 0.5s ease-in-out infinite alternate;
+}
+.drive .airbag[data-state='spent'] {
+  visibility: hidden;
+}
+@keyframes airbag-ready {
+  from {
+    transform: none;
+  }
+  to {
+    transform: scale(1.09);
+  }
 }
 .hint {
   position: absolute;

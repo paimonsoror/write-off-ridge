@@ -17,7 +17,7 @@ const HINTED_RUNS = 2;
 
 /** The screens around the game on a phone. They speak the same language to it as the ones for a computer. */
 export function createPhoneUi(container: HTMLElement, callbacks: UiCallbacks, thumbs: Thumbs, prefs: Prefs, onNumbers: (() => void) | null): GameUi {
-  const drive = createDrive(thumbs, () => callbacks.onPause(true));
+  const drive = createDrive(thumbs, () => callbacks.onPause(true), () => callbacks.onAirbag());
   const claim = createClaim(callbacks);
   const yard = createYard(callbacks, () => {
     open(places.root);
@@ -111,13 +111,13 @@ export function createPhoneUi(container: HTMLElement, callbacks: UiCallbacks, th
       yard.show(config, choice);
     },
     carArea: () => (current === claim.root ? claim : yard).carArea(),
-    showHud(_zones, trackLengthMeters, stage) {
+    showHud(_zones, trackLengthMeters, stage, crash) {
       const counter = thumbs.scheme.isRoller ? 'rollerRuns' : 'runs';
       const runs = prefs.get(counter);
       prefs.set(counter, Math.min(HINTED_RUNS, runs + 1));
       flash('');
       open(drive.root);
-      drive.show(trackLengthMeters, stage ?? null, runs < HINTED_RUNS);
+      drive.show(trackLengthMeters, stage ?? null, crash ?? null, runs < HINTED_RUNS);
     },
     updateHud: (frame) => drive.update(frame),
     showPostRun(summary) {

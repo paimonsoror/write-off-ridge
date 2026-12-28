@@ -24,11 +24,16 @@ const DRIVING_KEYS = new Set([
   'Space', 'KeyF',
 ]);
 
+/** Down and up again between two frames still counts, as long as the next frame isn't later than this. */
+const TAP_MS = 250;
+
 /** All keyboard handling lives here; the UI only shows hints. */
 export class KeyboardInput {
   private readonly held = new Set<string>();
   private readonly input: DriverInput = { throttle: 0, brake: 0, steer: 0, handbrake: false, nitrous: false };
   private readonly abort = new AbortController();
+  /** When Space went down, until somebody has read it. */
+  private tappedAt = -Infinity;
   /** While true, driving keys are swallowed so the page and sliders don't react to them. */
   isDriving = false;
 
@@ -42,6 +47,7 @@ export class KeyboardInput {
         if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
         if (DRIVING_KEYS.has(e.code)) {
           this.held.add(e.code);
+          if (e.code === 'Space' && !e.repeat) this.tappedAt = performance.now();
           if (this.isDriving) e.preventDefault();
           return;
         }
@@ -77,7 +83,7 @@ export class KeyboardInput {
       { signal },
     );
     window.addEventListener('keyup', (e) => this.held.delete(e.code), { signal });
-    window.addEventListener('blur', () => this.held.clear(), { signal });
+    window.addEventListener('blur', () => { this.held.clear(); this.tappedAt = -Infinity; }, { signal });
   }
 
   /** Whether any driving key is down. */
@@ -90,7 +96,8 @@ export class KeyboardInput {
     this.input.throttle = on('KeyW', 'ArrowUp') ? 1 : 0;
     this.input.brake = on('KeyS', 'ArrowDown') ? 1 : 0;
     this.input.steer = (on('KeyD', 'ArrowRight') ? 1 : 0) - (on('KeyA', 'ArrowLeft') ? 1 : 0);
-    this.input.handbrake = this.held.has('Space');
+    this.input.handbrake = this.held.has('Space') || performance.now() - this.tappedAt < TAP_MS;
+    this.tappedAt = -Infinity;
     // Not Shift: tapping it repeatedly pops up the Windows Sticky Keys dialog mid-run.
     this.input.nitrous = this.held.has('KeyF');
     return this.input;

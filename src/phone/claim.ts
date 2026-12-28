@@ -2,6 +2,7 @@ import type { CarArea, RunSummary, UiCallbacks } from '../shared/contract.ts';
 import { bestLines, neighbours, placeText, rememberedText, shortText } from '../ui/board-words.ts';
 import { splitBreakdown } from '../ui/breakdown.ts';
 import { courseClaim } from '../ui/course-claim.ts';
+import { crashClaim } from '../ui/crash-claim.ts';
 import { h } from '../ui/dom.ts';
 import { group } from '../ui/format.ts';
 import { findPlace } from '../ui/places.ts';
@@ -28,12 +29,12 @@ export function createClaim(callbacks: UiCallbacks): Claim {
   let shown: RunSummary | null = null;
 
   function fill(summary: RunSummary): void {
-    const { stage, damage, config, evidence = [], canReplay, score, board, courseId } = summary;
+    const { stage, crash, damage, config, evidence = [], canReplay, score, board, courseId } = summary;
     const breakdown = splitBreakdown(damage, config.modelId);
-    const { headline, note } = stage ? stageClaim(summary, stage, breakdown) : courseClaim(summary, breakdown);
+    const { headline, note } = stage ? stageClaim(summary, stage, breakdown) : crash ? crashClaim(summary, crash) : courseClaim(summary, breakdown);
     const total = `${breakdown.total.toFixed(breakdown.total === 100 ? 0 : 1)}% totaled`;
     const facts = `${headline}, ${total}`;
-    const place = stage?.report.stage.name ?? findPlace(courseId ?? null).name;
+    const place = stage?.report.stage.name ?? crash?.report.spec.name ?? findPlace(courseId ?? null).name;
     const points = score?.points ?? 0;
     const standsAt = !board ? '' : board.rank ? placeText(board.rank, place) : shortText(board.entries, points);
 
@@ -49,7 +50,7 @@ export function createClaim(callbacks: UiCallbacks): Claim {
         ...(score ? [h('q', {}, rememberedText(score.remembered.name))] : []),
         mine
           ? h('ol', { class: 'ten' }, ...neighbours(board!.entries, mine.rank).map((each) => standing(each, each.rank === mine!.rank)))
-          : h('ol', {}, ...(score ? bestLines(score, LINES) : []).map(({ what, points: worth }) => line(what, worth))),
+          : h('ol', {}, ...(score ? bestLines(score, LINES, summary.crash !== undefined) : []).map(({ what, points: worth }) => line(what, worth))),
         h('footer', {}, h('span', {}, facts), tap('more', openSheet, 'The bill ›')),
       );
     }

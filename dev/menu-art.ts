@@ -8,6 +8,7 @@ import { MODS, resolveVehicle } from '../src/mods/index.ts';
 import type { ModLoadout, ModSlot, VehicleModelId } from '../src/shared/contract.ts';
 import { isRide, isRoller, LINEUP, stockConfig } from '../src/shared/vehicle-catalog.ts';
 import { COURSES } from '../src/track/index.ts';
+import { isCrashTest } from '../src/crash/index.ts';
 import { Studio } from './key-art-stage.ts';
 import type { CameraPlan, CarPlan, Fit, ShotPlan, Triple } from './key-art-stage.ts';
 import { canvasOf } from './key-art-strokes.ts';
@@ -155,6 +156,17 @@ const POSTERS: Record<string, Poster> = {
     camera: { from: [-3, 1.2, -73], to: [2.8, 13, -15], fov: 38, roll: -3 },
     shadows: 80, loose: 1.92,
   },
+  // On purpose.
+  fair_wear: {
+    anchor: 200,
+    car: {
+      model: '86_coupe', at: [0.5, 3.5, 8.2], turn: [-22, 34, -52], velocity: [0, 0, 12], droop: 0.12, lead: 0.6,
+      hits: [{ ago: 0.6, zone: 'front', points: 16, at: [0.4, 0, -1] }, { ago: 0.4, zone: 'roof', points: 8, at: [-0.2, 1, 0] }],
+      lost: [[1, 0.35]],
+    },
+    camera: { from: [-1.5, 1.1, 14.6], to: [0.4, 3, 3], fov: 56, roll: -5 },
+    shadows: 60,
+  },
   forty_cars: {
     car: { model: 'muscle_gt', at: [0.1, -5.4, 45], turn: [-16, 14, 16], velocity: [0, -4, 26], droop: 0.12, lead: 0.6 },
     camera: { from: [1.5, -10.6, 54.4], to: [0.1, -7.5, 41], fov: 64, roll: 5 },
@@ -219,13 +231,14 @@ function skyOf([high, middle, low]: Evening): Partial<Mood> {
 
 function poster(id: string, scale: number): HTMLCanvasElement {
   const course = COURSE_OF.get(id);
-  // Courses hang sideways, jumps upright.
-  const [width, height] = course ? [1000 * scale, 700 * scale] : [620 * scale, 1000 * scale];
+  const isTest = isCrashTest(id);
+  // Jumps hang upright, everything else sideways.
+  const [width, height] = course || isTest ? [1000 * scale, 700 * scale] : [620 * scale, 1000 * scale];
   const { anchor, car, camera, sky, sun = sky && [0.78, 0.42, 0.46], shadows = 70, loose, mood } = POSTERS[id]!;
-  const own = studios.get(id) ?? new Studio(document.getElementById('gl')!, course ? { course } : { stage: id });
+  const own = studios.get(id) ?? new Studio(document.getElementById('gl')!, course ? { course } : isTest ? { crash: id } : { stage: id });
   studios.set(id, own);
   const { lipMeters } = own.layout as unknown as { lipMeters: number };
-  return own.shoot({ anchor: anchor ?? lipMeters, cars: [car], camera, sun, shadows, loose, lens: course ? 0 : 0.016, mood: sky ? skyOf(sky) : mood }, width, height);
+  return own.shoot({ anchor: anchor ?? lipMeters, cars: [car], camera, sun, shadows, loose, lens: course || isTest ? 0 : 0.016, mood: sky ? skyOf(sky) : mood }, width, height);
 }
 
 const SETS: Record<string, () => Record<string, Portrait>> = {
@@ -276,7 +289,7 @@ function trim(from: HTMLCanvasElement, width: number, height: number, keep = 1, 
 const cut = ({ plan, width, height, keep, isTight }: Portrait): HTMLCanvasElement => trim(studio.shoot(plan, width * 2, height * 2, 'cars'), width, height, keep, plan.fit?.close !== undefined, isTight);
 
 /** A course only gets its poster once it is on the menu. */
-const isOpen = (id: string): boolean => POSTERS[id]!.anchor === undefined || COURSE_OF.has(id);
+const isOpen = (id: string): boolean => POSTERS[id]!.anchor === undefined || COURSE_OF.has(id) || isCrashTest(id);
 const names = (set: string): string[] => (set === 'stages' ? Object.keys(POSTERS).filter(isOpen) : Object.keys(SETS[set]!()));
 const shoot = (set: string, name: string, scale = 1): HTMLCanvasElement => (set === 'stages' ? poster(name, scale) : cut(SETS[set]!()[name]!));
 

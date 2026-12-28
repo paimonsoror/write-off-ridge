@@ -146,6 +146,17 @@ export class Ragdoll {
     for (const axis of [0, 1, 2] as const) limitTurn(joint, axis, plan[axis][1], tone[0], tone[1]);
   }
 
+  /** All of them at once, whatever they were doing. Nobody who was falling goes on falling. */
+  toss(gain: Vec3): void {
+    const { v } = this;
+    for (const body of this.bodies) {
+      body.linvel(v);
+      v.x += gain.x; v.y = Math.max(0, v.y) + gain.y; v.z += gain.z;
+      body.setLinvel(v, true);
+    }
+    this.time = this.stillFor = 0;
+  }
+
   /** After a fixed step. `isTouching` tells whether a point is still within reach of the machine. */
   update(dt: number, conditions: RoadConditions | null, isNearMachine: (point: Vec3, reach: number) => boolean): void {
     if (!this.isActive) return;

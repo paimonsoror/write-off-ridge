@@ -189,6 +189,14 @@ export class Ride {
     );
   }
 
+  /** Off the ground again, if they have come off. */
+  toss(gain: Vec3): void {
+    if (!this.state.isThrown) return;
+    this.doll.toss(gain);
+    this.state.isSettled = false;
+    this.slowFor = 0;
+  }
+
   /** At the end of a fixed step: is the rider still on, and if not, where are they now? */
   update(dt: number): void {
     const sim = this.sim!;

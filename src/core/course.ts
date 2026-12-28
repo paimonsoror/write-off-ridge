@@ -1,11 +1,15 @@
 import type { PhysicsEngine, StageProgress, TrackLayout } from '../shared/contract.ts';
 import type { TrackView } from '../shared/view-contract.ts';
+import { createCrashLayout, isCrashTest } from '../crash/index.ts';
+import { createCrashView } from '../crash/view.ts';
+import type { CrashView } from '../crash/view.ts';
 import { createPhysics } from '../physics/index.ts';
 import { StageJudge, createStageLayout, createStageView, stageCameras } from '../stages/index.ts';
 import type { StageCamera, StageCourse } from '../stages/index.ts';
 import { COURSES, courseById, createTrackLayout, createTrackView } from '../track/index.ts';
 import type { CourseSpec } from '../track/index.ts';
 import type { WebGLRenderer } from 'three';
+import { CrashRun } from './crash-run.ts';
 import { RunJudge } from './run-judge.ts';
 
 /** What a survival stage adds to a course. */
@@ -23,14 +27,16 @@ export interface StageRun {
 export interface Course {
   /** Null for the first downhill course, which is always there; otherwise the course or stage it is. */
   readonly id: string | null;
-  /** Null at a jump. */
+  /** Null at a jump or a crash test. */
   readonly spec: CourseSpec | null;
   readonly track: TrackLayout;
   readonly physics: PhysicsEngine;
   readonly view: TrackView;
   readonly judge: RunJudge;
-  /** Null on the downhill run. */
+  /** Null anywhere but at a jump. */
   readonly stage: StageRun | null;
+  /** Null anywhere but at a crash test. */
+  readonly crash: { readonly run: CrashRun; readonly view: CrashView } | null;
 }
 
 type Step = (label: string, fraction: number) => Promise<void>;
@@ -43,16 +49,24 @@ export async function createHighway(renderer: WebGLRenderer, breathe: Step): Pro
   await breathe('Pouring the concrete', 0.3);
   const physics = await createPhysics(track);
   await breathe('Planting the palm trees', 0.4);
-  return { id: null, spec, track, physics, view: createTrackView(track, renderer), judge: new RunJudge(track), stage: null };
+  return { id: null, spec, track, physics, view: createTrackView(track, renderer), judge: new RunJudge(track), stage: null, crash: null };
 }
 
-/** Another way down, or a jump. Built when somebody goes there. */
+/** Another way down, a jump or a crash test. Built when somebody goes there. */
 export async function createDestination(id: string, renderer: WebGLRenderer): Promise<Course> {
+  if (isCrashTest(id)) return createCrashTest(id, renderer);
   if (!COURSES.some((course) => course.id === id)) return createStage(id, renderer);
   const spec = courseById(id);
   const track = createTrackLayout(1, spec);
   const physics = await createPhysics(track);
-  return { id, spec, track, physics, view: createTrackView(track, renderer), judge: new RunJudge(track), stage: null };
+  return { id, spec, track, physics, view: createTrackView(track, renderer), judge: new RunJudge(track), stage: null, crash: null };
+}
+
+async function createCrashTest(id: string, renderer: WebGLRenderer): Promise<Course> {
+  const track = createCrashLayout(id);
+  const physics = await createPhysics(track);
+  const view = createCrashView(track, renderer);
+  return { id, spec: null, track, physics, view, judge: new RunJudge(track), stage: null, crash: { run: new CrashRun(track), view } };
 }
 
 async function createStage(id: string, renderer: WebGLRenderer): Promise<Course> {
@@ -73,6 +87,7 @@ async function createStage(id: string, renderer: WebGLRenderer): Promise<Course>
       lipS: null,
       touchS: null,
     },
+    crash: null,
   };
 }
 

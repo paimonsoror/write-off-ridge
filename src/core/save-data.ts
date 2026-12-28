@@ -1,4 +1,5 @@
-import { CAMERA_MODES, type CameraMode, type StageRecord, type VehicleConfig, type VehicleModelId } from '../shared/contract.ts';
+import { CAMERA_MODES, type CameraMode, type CrashRecord, type StageRecord, type VehicleConfig, type VehicleModelId } from '../shared/contract.ts';
+import { CRASH_TESTS } from '../crash/plan.ts';
 import { sanitizeMods } from '../mods/index.ts';
 import { LINEUP, clampConfig, isVehicle, stockConfig } from '../shared/vehicle-catalog.ts';
 import { STAGES } from '../stages/plans.ts';
@@ -23,14 +24,15 @@ interface SaveShape {
   records: CarRecords;
   /** On the others, by course id. */
   courseRecords: Partial<Record<string, CarRecords>>;
-  /** Where the last launch went: a survival stage or another course, or null for the first one. */
+  /** Where the last launch went: a survival stage, a crash test or another course, or null for the first one. */
   stageId: string | null;
   stageRecords: Partial<Record<string, StageRecord>>;
+  crashRecords: Partial<Record<string, CrashRecord>>;
 }
 
 /** Best results and last setup. Falls back to memory when storage is blocked or corrupt. */
 export class SaveData {
-  private data: SaveShape = { config: stockConfig('86_coupe'), muted: false, camera: 'chase', records: {}, courseRecords: {}, stageId: null, stageRecords: {} };
+  private data: SaveShape = { config: stockConfig('86_coupe'), muted: false, camera: 'chase', records: {}, courseRecords: {}, stageId: null, stageRecords: {}, crashRecords: {} };
 
   /** Nobody has played here before, or nothing about it could be read. */
   readonly isNew: boolean = true;
@@ -60,6 +62,11 @@ export class SaveData {
         const { points, cleared, jumpMeters, modelId } = best;
         if (![points, cleared, jumpMeters].every((n) => Number.isFinite(n) && n >= 0)) continue;
         this.data.stageRecords[id] = { points, cleared: Math.min(count, cleared), jumpMeters, modelId };
+      }
+      for (const { id } of CRASH_TESTS) {
+        if (raw?.stageId === id) this.data.stageId = id;
+        const best = raw?.crashRecords?.[id];
+        if (best && isVehicle(best.modelId) && Number.isFinite(best.points) && best.points > 0) this.data.crashRecords[id] = { points: best.points, modelId: best.modelId };
       }
     } catch {
       // Private mode or bad JSON: start fresh.
@@ -144,6 +151,17 @@ export class SaveData {
   submitStage(id: string, attempt: StageRecord): void {
     if (attempt.points <= (this.data.stageRecords[id]?.points ?? 0)) return;
     this.data.stageRecords = { ...this.data.stageRecords, [id]: attempt };
+    this.persist();
+  }
+
+  get crashRecords(): Readonly<Partial<Record<string, CrashRecord>>> {
+    return this.data.crashRecords;
+  }
+
+  /** Keeps it if it beats the best so far. */
+  submitCrash(id: string, attempt: CrashRecord): void {
+    if (attempt.points <= (this.data.crashRecords[id]?.points ?? 0)) return;
+    this.data.crashRecords = { ...this.data.crashRecords, [id]: attempt };
     this.persist();
   }
 

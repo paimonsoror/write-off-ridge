@@ -53,9 +53,9 @@ export function createGameUi(container: HTMLElement, callbacks: UiCallbacks): Ga
       garage.show(config, stages);
     },
     carArea: () => (current === postRun.root ? postRun : garage).carArea(),
-    showHud(zones, trackLengthMeters, stage) {
+    showHud(zones, trackLengthMeters, stage, crash) {
       flash.clear();
-      hud.show(zones, trackLengthMeters, stage);
+      hud.show(zones, trackLengthMeters, stage, crash);
       open(hud.root);
     },
     updateHud: (frame) => hud.update(frame),

@@ -402,6 +402,24 @@ describe('breaking', () => {
     }
   });
 
+  test('an airbag throws whoever is out up once more', () => {
+    for (const id of ALL) {
+      start(hill, id, 70);
+      hill.harm.explode(300, hill.body);
+      run(hill, 17, {}, () => hill.vehicle.rider?.isSettled);
+      const { roller, rider } = hill.vehicle;
+      assert.ok(rider?.isSettled && roller.outside, id);
+      const before = roller.outside.position.y;
+      hill.blow({ x: 0, y: 8, z: -3 });
+      let top = before;
+      run(hill, 1, {}, () => { top = Math.max(top, roller.outside!.position.y); });
+      assert.ok(top > before + 1.5, `${id}: ${before} to ${top}`);
+      assert.equal(rider.isSettled, false);
+      run(hill, 17, {}, () => rider.isSettled);
+      assert.ok(rider.isSettled, `${id} never came to rest again`);
+    }
+  });
+
   test('whoever is out stops on a slope too, and stays there', () => {
     for (const id of ALL) {
       start(hill, id, 70);

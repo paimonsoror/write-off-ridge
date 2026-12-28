@@ -25,6 +25,8 @@ import { restHubY, stockConfig } from '../src/shared/vehicle-catalog.ts';
 import type { VehicleView } from '../src/shared/view-contract.ts';
 import type { TrackView } from '../src/shared/view-contract.ts';
 import type { TrackLayout } from '../src/shared/contract.ts';
+import { createCrashLayout } from '../src/crash/index.ts';
+import { createCrashView } from '../src/crash/view.ts';
 import { createStageLayout, createStageView } from '../src/stages/index.ts';
 import { courseById, COURSES, createTrackLayout, createTrackView } from '../src/track/index.ts';
 import { createVehicleView } from '../src/vehicles/index.ts';
@@ -198,9 +200,10 @@ interface Actor {
   stepTo(t: number): void;
 }
 
-/** A survival stage or a downhill course, by id. The coast if neither. */
+/** A survival stage, a crash test or a downhill course, by id. The coast if none of them. */
 export interface Site {
   stage?: string;
+  crash?: string;
   course?: string;
 }
 
@@ -228,7 +231,11 @@ export class Studio {
     this.renderer.setPixelRatio(1);
     this.renderer.setClearColor(0, 0);
     container.append(this.renderer.domElement);
-    if (place.stage === undefined) {
+    if (place.crash !== undefined) {
+      const test = createCrashLayout(place.crash);
+      this.layout = test;
+      this.track = createCrashView(test, this.renderer);
+    } else if (place.stage === undefined) {
       const layout = createTrackLayout(1, courseById(place.course ?? COURSES[0]!.id));
       this.layout = layout;
       this.track = createTrackView(layout, this.renderer);

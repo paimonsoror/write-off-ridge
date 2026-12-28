@@ -54,6 +54,8 @@ it('picks the lines that brought in the most, and leaves the bill as it is', () 
   const lines = [10, 300, 20, 500].map((points) => ({ kind: 'accident' as const, id: 'pinball', what: String(points), points, why: '' }));
   const score = { points: 830, lines, ways: { drive: 0, tricks: 0, disaster: 830 }, remembered: { id: 'pinball', name: 'Pinball' } };
   assert.deepEqual(bestLines(score, 3).map((l) => l.points), [500, 300, 20]);
+  assert.deepEqual(bestLines(score, score.lines.length, true).map((l) => l.points), score.lines.map((l) => l.points));
+  assert.deepEqual(bestLines(score, 2, true).map((l) => l.points), [500, 300]);
   assert.deepEqual(lines.map((l) => l.points), [10, 300, 20, 500]);
 });
 

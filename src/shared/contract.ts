@@ -406,6 +406,8 @@ export interface PhysicsEngine {
   drainLostParts(): LostPartEvent[];
   /** Takes all the speed out of the vehicle, right where it is. */
   halt(): void;
+  /** One blast of air under whatever is left of it: up, further down the course, and to the side `steer` says, -1 to 1. */
+  airbag(steer: number): void;
   dispose(): void;
 }
 
@@ -432,7 +434,7 @@ export interface ColliderSpec {
 /** A knock-about object. Starts asleep. The course uses the first three, survival stages the rest. */
 export interface DynamicPropSpec {
   id: number;
-  kind: 'barrel' | 'cone' | 'crate' | 'sheep' | 'car' | 'container' | 'bus' | 'caravan' | 'boat' | 'cabinet';
+  kind: 'barrel' | 'cone' | 'crate' | 'sheep' | 'car' | 'container' | 'bus' | 'caravan' | 'boat' | 'cabinet' | 'ball';
   shape: Exclude<ColliderShape, { type: 'trimesh' }>;
   massKg: number;
   position: Vec3;
@@ -607,6 +609,39 @@ export interface StageProgress {
   jumpMeters: number;
 }
 
+// ---------------------------------------------------------------- crash tests
+
+/** How a crash test is going. */
+export interface CrashProgress {
+  /** On the way to an accident, having one, or done with it. */
+  phase: 'drive' | 'crash' | 'over';
+  /** 1 for the first. */
+  round: number;
+  rounds: number;
+  /** What this round's accidents are multiplied by: one more for every form. */
+  times: number;
+  forms: number;
+  formCount: number;
+  hasAirbag: boolean;
+  /** For everything hit in this round. Comes on top of `stuntPoints`. */
+  thingPoints: number;
+  /** Points of the rounds before this one. */
+  banked: number;
+}
+
+export interface CrashReport {
+  spec: import('../crash/plan.ts').CrashSpec;
+  /** How many forms there are to collect in a round. */
+  formCount: number;
+  rounds: readonly import('../crash/score.ts').CrashRound[];
+}
+
+/** The best crash test somewhere, all rounds together. */
+export interface CrashRecord {
+  points: number;
+  modelId: VehicleModelId;
+}
+
 /** The highest-scoring attempt at a stage, in any vehicle. */
 export interface StageRecord {
   points: number;
@@ -620,6 +655,8 @@ export interface StageChoice {
   selected: string | null;
   /** By stage id. Missing means never attempted. */
   records: Readonly<Partial<Record<string, StageRecord>>>;
+  /** Likewise for the crash tests. */
+  crashes?: Readonly<Partial<Record<string, CrashRecord>>>;
   /** The downhill run, with its bests over all vehicles. */
   downhill: DownhillBest;
   /** The other downhill courses, by id. */
@@ -686,6 +723,8 @@ export interface HudFrame extends RunTelemetry {
   disasterTimes?: number;
   /** Only in survival mode. */
   stage?: StageProgress;
+  /** Only in a crash test. */
+  crash?: CrashProgress;
 }
 
 export interface RunSummary {
@@ -720,6 +759,8 @@ export interface RunSummary {
   evidence?: readonly import('../look/evidence.ts').Evidence[];
   /** Only in survival mode, where these are the results that count. */
   stage?: { report: StageReport; previousBest: StageRecord | null };
+  /** Only after a crash test. */
+  crash?: { report: CrashReport; previousBest: CrashRecord | null };
 }
 
 export type CameraMode = 'chase' | 'far' | 'hood' | 'cockpit' | 'trackside';
@@ -748,6 +789,8 @@ export interface UiCallbacks {
   locateOnCar(spot: readonly [x: number, y: number, z: number]): { x: number; y: number };
   /** Restart the run with the same config. */
   onRestart(): void;
+  /** Set off the airbag of a crash test. */
+  onAirbag(): void;
   /** End the run now and show the summary. */
   onFinishRun(): void;
   /** Stop the clock, or start it again; the game then calls `setPaused`. */
@@ -791,8 +834,8 @@ export interface GameUi {
   showGarage(config: VehicleConfig, stages: StageChoice): void;
   /** What the open garage or claim leaves clear for the car. Measures the page, so not for every frame. */
   carArea(): CarArea;
-  /** With a stage, the dashboard is about the jump; otherwise about the way down. */
-  showHud(zones: readonly TrackZone[], trackLengthMeters: number, stage?: StageLayout): void;
+  /** With a stage, the dashboard is about the jump, and with a crash test about that; otherwise about the way down. */
+  showHud(zones: readonly TrackZone[], trackLengthMeters: number, stage?: StageLayout, crash?: CrashProgress): void;
   /** Called every frame while racing; must not allocate heavily or force layout. */
   updateHud(frame: HudFrame): void;
   showPostRun(summary: RunSummary): void;

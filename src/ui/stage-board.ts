@@ -1,10 +1,11 @@
 import type { StageChoice } from '../shared/contract.ts';
 import { leaderText } from './board-words.ts';
 import { button, choices, words } from './buttons.ts';
+import { crashRules } from './crash-words.ts';
 import { h, LiveText } from './dom.ts';
 import { skySign } from './emblems.ts';
 import { picture, poster } from './pictures.ts';
-import { boardAt, JUMPS, PLACES, RUNS } from './places.ts';
+import { boardAt, JUMPS, PLACES, RUNS, TESTS } from './places.ts';
 import type { Place } from './places.ts';
 import { targetStrip } from './stage-art.ts';
 import { standings } from './ten-best.ts';
@@ -20,7 +21,7 @@ interface Poster {
   update(choice: StageChoice): void;
 }
 
-type Page = 'runs' | 'jumps';
+type Page = 'runs' | 'jumps' | 'tests';
 
 /** A way down hangs over its words. A jump is upright, and stands beside them. */
 function createPoster(place: Place, onPick: () => void): Poster {
@@ -103,7 +104,7 @@ function inRows(all: readonly Place[]): (readonly Place[])[] {
   return [all.slice(0, above), all.slice(above)];
 }
 
-/** A wall of posters, over the whole garage: one for the ways down, one for the jumps. Picking a place puts it away. */
+/** A wall of posters, over the whole garage: one for the ways down, one for the jumps, one for the crash tests. Picking a place puts it away. */
 export function createStageBoard(onPick: (id: string | null) => void, onClose: () => void): StageBoard {
   const posters = new Map(PLACES.map((place) => [place.id, createPoster(place, () => onPick(place.id))]));
   const wall = (label: string, className: Page, places: readonly Place[]): HTMLElement =>
@@ -112,16 +113,16 @@ export function createStageBoard(onPick: (id: string | null) => void, onClose: (
       { class: `wall ${className}`, role: 'group', 'aria-label': label },
       ...inRows(places).map((row) => h('div', { class: 'posters' }, ...row.map(({ id }) => posters.get(id)!.root))),
     );
-  const walls: Readonly<Record<Page, HTMLElement>> = { runs: wall('Downhill', 'runs', RUNS), jumps: wall('Jumps', 'jumps', JUMPS) };
+  const walls: Readonly<Record<Page, HTMLElement>> = { runs: wall('Downhill', 'runs', RUNS), jumps: wall('Jumps', 'jumps', JUMPS), tests: wall('Crash tests', 'tests', TESTS) };
+  walls.tests.append(h('ol', { class: 'rules' }, ...crashRules('Space').map(([what, how]) => h('li', {}, h('b', {}, what), how))));
   let page: Page = 'runs';
   const swept = new LiveText();
-  const tabs = words<Page>('tab', [{ id: 'runs', label: 'Downhill' }, { id: 'jumps', label: 'Jumps' }]);
+  const tabs = words<Page>('tab', [{ id: 'runs', label: 'Downhill' }, { id: 'jumps', label: 'Jumps' }, { id: 'tests', label: 'Crash tests' }]);
   tabs[1]!.el.append(h('small', {}, swept.node));
   const turnTo = (next: Page): void => {
     page = next;
     pages.mark(page);
-    walls.runs.hidden = page !== 'runs';
-    walls.jumps.hidden = page !== 'jumps';
+    for (const [name, el] of Object.entries(walls)) el.hidden = name !== page;
   };
   const pages = choices(h('div', { class: 'tabs' }, ...tabs.map(({ el }) => el)), 'Kind of place', tabs, turnTo);
   const names = button('board-names', () => showNames(!isNaming), 'The ten best');
@@ -136,8 +137,7 @@ export function createStageBoard(onPick: (id: string | null) => void, onClose: (
     'section',
     { class: 'board', 'aria-label': 'Where to', hidden: true },
     h('header', {}, h('h2', {}, 'Where should we look for you?'), pages.root, names, button('board-back', onClose, 'Back to the car', h('kbd', {}, 'Esc'))),
-    walls.runs,
-    walls.jumps,
+    ...Object.values(walls),
   );
   root.addEventListener('keydown', (event) => {
     if (event.key === 'Tab') keepInside(root, event);
@@ -155,7 +155,8 @@ export function createStageBoard(onPick: (id: string | null) => void, onClose: (
       for (const card of posters.values()) card.update(choice);
       showNames(false);
       swept.set(`${JUMPS.filter((jump) => jump.best(choice)?.isSwept).length} of ${JUMPS.length} cleared`);
-      turnTo(JUMPS.some(({ id }) => id === choice.selected) ? 'jumps' : 'runs');
+      const isAmong = (places: readonly Place[]): boolean => places.some(({ id }) => id === choice.selected);
+      turnTo(isAmong(JUMPS) ? 'jumps' : isAmong(TESTS) ? 'tests' : 'runs');
       root.hidden = false;
       posters.get(choice.selected)?.root.focus({ preventScroll: true });
     },

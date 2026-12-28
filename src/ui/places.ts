@@ -1,10 +1,11 @@
-/** Everywhere there is to crash: every way down, and every jump. */
+/** Everywhere there is to crash: every way down, every jump, and where it is the whole idea. */
 import type { BoardEntry } from '../core/leaderboard.ts';
+import { CRASH_PLANS } from '../crash/plan.ts';
 import type { DownhillBest, StageChoice, StageRecord, StageSpec } from '../shared/contract.ts';
 import { STAGES } from '../stages/plans.ts';
 import type { CourseSpec } from '../track/course-spec.ts';
 import { COURSES } from '../track/courses/index.ts';
-import { metres } from './format.ts';
+import { group, metres } from './format.ts';
 import { speedNeeded, stageGap } from './stage-sketch.ts';
 
 export interface Place {
@@ -54,7 +55,18 @@ export const JUMPS: readonly Place[] = STAGES.map((stage) => {
   };
 });
 
-export const PLACES: readonly Place[] = [...RUNS, ...JUMPS];
+export const TESTS: readonly Place[] = CRASH_PLANS.map(({ spec: { id, name, brief, rounds }, forms }) => ({
+  id,
+  name,
+  brief,
+  facts: `${rounds}\u00a0rounds, ${forms.length}\u00a0forms, one airbag each`,
+  best: ({ crashes }) => {
+    const record = crashes?.[id];
+    return record ? { text: `Best ${group(record.points)}`, cleared: 0, isSwept: false } : null;
+  },
+}));
+
+export const PLACES: readonly Place[] = [...RUNS, ...JUMPS, ...TESTS];
 
 export const findPlace = (id: string | null): Place => PLACES.find((place) => place.id === id) ?? RUNS[0]!;
 

@@ -1,3 +1,4 @@
+import { driveToCrash } from '../crash/index.ts';
 import { createRollerAutopilot } from '../physics/rollers/autopilot.ts';
 import type { RollerState } from '../physics/rollers/index.ts';
 import { isRoller } from '../shared/vehicle-catalog.ts';
@@ -15,6 +16,8 @@ export function letTestDriverDrive(game: Game): void {
   game.driver = () => {
     const { vehicle } = game.physics;
     if (game.stageRun) return flatOut(vehicle, game.stageRun.judge, input);
+    const { crashRun } = game;
+    if (crashRun) return driveToCrash(vehicle, crashRun.course, crashRun.judge, crashRun.rounds.length, input);
     if (track !== game.track) {
       pilot = createAutopilot((track = game.track));
       roller = null;

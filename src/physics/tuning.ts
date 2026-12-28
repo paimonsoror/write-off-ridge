@@ -278,6 +278,8 @@ export const AIR_DAMPING_MAX_RATE = 7;
 
 // ---------------------------------------------------------------- tumbling
 
+/** What an airbag adds, m/s and rad/s: enough to clear a car, not the fence. */
+export const AIRBAG = { rise: 7.5, ahead: 5, aside: 5.2, spin: 4 } as const;
 /** m/s over the ground below which a bad landing is just a bad landing. */
 export const TUMBLE_START_SPEED = 11;
 /** Ground contact starts a tumble when the chassis up axis is this far off the ground's (cosine). */
@@ -581,6 +583,8 @@ export const PLAIN_PROP: PropNature = { restitution: PROP_RESTITUTION, damping: 
 /** BALANCE. A sheep bounces off like a cushion, rolls to a stop, and gets up. */
 export const PROP_NATURES: Partial<Record<DynamicPropSpec['kind'], PropNature>> = {
   sheep: { restitution: 0.75, damping: 0.8, spinDamping: 0.8, ballast: 0.6, getsUp: true, harm: 0 },
+  // Full of air.
+  ball: { restitution: 0.7, damping: 0.12, spinDamping: 0.2, ballast: 0, getsUp: false, harm: 0.2 },
 };
 /** BALANCE. Getting up. */
 export const GET_UP = {

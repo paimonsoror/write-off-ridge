@@ -1,8 +1,9 @@
 import { VOLATILE_GAS } from '../mods/index.ts';
-import type { CameraMode, HudFrame, StageLayout, TrackZone, UiCallbacks } from '../shared/contract.ts';
+import type { CameraMode, CrashProgress, HudFrame, StageLayout, TrackZone, UiCallbacks } from '../shared/contract.ts';
 import { shownTenths } from './breakdown.ts';
 import { createZoneSign } from './emblems.ts';
 import { createCameraControl, keyButton } from './controls.ts';
+import { createCrashSign } from './crash-sign.ts';
 import { animate, h, LiveText, svg } from './dom.ts';
 import { group, metres } from './format.ts';
 import { createStageSign } from './stage-sign.ts';
@@ -11,7 +12,7 @@ import type { StuntView } from './stunts.ts';
 
 export interface Hud {
   readonly root: HTMLElement;
-  show(zones: readonly TrackZone[], trackLengthMeters: number, stage?: StageLayout): void;
+  show(zones: readonly TrackZone[], trackLengthMeters: number, stage?: StageLayout, crash?: CrashProgress): void;
   update(frame: HudFrame): void;
   setMuted(muted: boolean): void;
   setCamera(mode: CameraMode, announce: boolean): void;
@@ -135,6 +136,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
 
   // ---- the jump, in place of the progress and zone signs
   const stageSign = createStageSign();
+  const crashSign = createCrashSign(() => callbacks.onAirbag());
 
   // ---- totaled
   const totaledNote = new LiveText();
@@ -200,7 +202,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
   );
   const cluster = h('div', { class: 'cluster' }, h('div', { class: 'notices' }, air, brakes), gas, dial);
 
-  const root = h('div', { class: 'screen hud' }, controls, h('div', { class: 'hud-top' }, progress, stageSign.root), stunts, zoneCall, totaled, cluster);
+  const root = h('div', { class: 'screen hud' }, controls, h('div', { class: 'hud-top' }, progress, stageSign.root, crashSign.root), stunts, zoneCall, totaled, cluster, crashSign.airbag);
 
   // Last values written, in display units, so unchanged frames touch nothing.
   let zones: readonly TrackZone[] = [];
@@ -266,7 +268,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
         shownState = state;
         totaled.dataset.state = state;
         // The no-claims bonus is for finishing the course.
-        const note = state === 'clean' && frame.stage ? '' : PLATE_NOTES[state];
+        const note = frame.crash || (state === 'clean' && frame.stage) ? '' : PLATE_NOTES[state];
         totaledNote.set(note);
         plateNote.hidden = !note;
       }
@@ -496,11 +498,14 @@ export function createHud(callbacks: UiCallbacks): Hud {
       root.dataset.camera = mode;
       camera.set(mode, announce);
     },
-    show(nextZones, trackLengthMeters, stage) {
-      root.classList.toggle('is-stage', stage !== undefined);
-      progress.hidden = zoneCall.hidden = stage !== undefined;
+    show(nextZones, trackLengthMeters, stage, crash) {
+      const isShort = stage !== undefined || crash !== undefined;
+      root.classList.toggle('is-stage', isShort);
+      progress.hidden = zoneCall.hidden = isShort;
       stageSign.root.hidden = stage === undefined;
+      crashSign.root.hidden = crashSign.airbag.hidden = crash === undefined;
       if (stage) stageSign.show(stage);
+      if (crash) crashSign.show(crash);
       zones = nextZones;
       trackLength = Math.max(1, trackLengthMeters);
       length.set(metres(trackLengthMeters));
@@ -515,6 +520,7 @@ export function createHud(callbacks: UiCallbacks): Hud {
     update(frame) {
       const now = performance.now();
       if (frame.stage) stageSign.update(frame.stage, frame.speedKmh);
+      else if (frame.crash) crashSign.update(frame.crash);
       else updateProgress(frame);
       updateTotaled(frame, now);
       updateStunts(frame, now);

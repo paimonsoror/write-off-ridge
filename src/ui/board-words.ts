@@ -26,8 +26,9 @@ export const rememberedText = (name: string): string => `Remembered for: ${name}
 /** Who has to be beaten, or null for nobody. */
 export const leaderText = ([first]: readonly BoardEntry[]): string | null => (first ? `${first.name} leads, ${group(first.points)}` : null);
 
-/** What brought in the most. */
-export const bestLines = ({ lines }: ScoreReport, count: number): ScoreEntry[] => lines.toSorted((a, b) => b.points - a.points).slice(0, count);
+/** What brought in the most. If there is room for everything, in the order it happened. */
+export const bestLines = ({ lines }: ScoreReport, count: number, isInOrder = false): ScoreEntry[] =>
+  isInOrder && lines.length <= count ? [...lines] : lines.toSorted((a, b) => b.points - a.points).slice(0, count);
 
 /** Somebody's place on the board with whoever is just above and below. */
 export function neighbours(entries: readonly BoardEntry[], rank: number, count = 3): { rank: number; entry: BoardEntry }[] {

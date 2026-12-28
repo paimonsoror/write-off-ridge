@@ -7,6 +7,7 @@ import type { Breakdown } from './breakdown.ts';
 import { button } from './buttons.ts';
 import { mark, penRing } from './claim-parts.ts';
 import { courseClaim } from './course-claim.ts';
+import { crashClaim } from './crash-claim.ts';
 import { damageDiagram } from './damage-diagram.ts';
 import { h } from './dom.ts';
 import { exhibits } from './exhibits.ts';
@@ -103,15 +104,15 @@ export function createPostRun(callbacks: UiCallbacks, onElsewhere: () => void): 
       root.classList.toggle('is-settled', summary === shown);
       if (summary !== shown) {
         shown = summary;
-        const { stage, config, damage, courseId = null, score, board } = summary;
+        const { stage, crash, config, damage, courseId = null, score, board } = summary;
         const breakdown = splitBreakdown(damage, config.modelId);
-        const text = stage ? stageClaim(summary, stage, breakdown) : courseClaim(summary, breakdown);
+        const text = stage ? stageClaim(summary, stage, breakdown) : crash ? crashClaim(summary, crash) : courseClaim(summary, breakdown);
         const points = score?.points ?? 0;
         headline = { text: group(points), color: board?.rank ? GOLD : PLAIN };
 
         replay.hidden = !summary.canReplay;
         signIn.root.hidden = !board;
-        if (board) signIn.show(board, points, findPlace(stage?.report.stage.id ?? courseId).name);
+        if (board) signIn.show(board, points, findPlace(stage?.report.stage.id ?? crash?.report.spec.id ?? courseId).name);
         slip.replaceChildren(
           h('header', {}, h('h1', {}, 'Damage claim'), h('p', {}, specOf(config.modelId).name)),
           h('p', { class: 'verdict' }, h('b', {}, text.headline), ' ', ...text.where, '. ', text.grade.verdict),

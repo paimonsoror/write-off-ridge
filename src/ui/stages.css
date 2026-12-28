@@ -114,9 +114,66 @@
     }
   }
 
+  /* ---------------------------------------------------------------- a crash test */
+
+  /* Pink, like the forms. */
+  .crash-sign {
+    left: calc(50% - 11em);
+    width: 22em;
+    color: #3a0d18;
+    background-color: #f8d3d9;
+    outline-color: #3a0d18;
+    .stage-figure {
+      min-width: 1.5em;
+      color: #c4142a;
+    }
+    .stage-bar {
+      background: rgb(58 13 24 / 0.18);
+    }
+    .stage-bar-fill {
+      background: #c4142a;
+      transition: transform 0.2s ease-out;
+    }
+    .stage-bar::after {
+      --notch: #f8d3d9;
+    }
+  }
+  .hud .airbag {
+    position: absolute;
+    top: auto;
+    left: calc(50% - 6.5em);
+    bottom: 1.6em;
+    display: none;
+    justify-content: center;
+    align-items: center;
+    gap: 0.6em;
+    width: 13em;
+    padding: 0.55em 0 0.45em;
+    color: #fff;
+    background: linear-gradient(#f0544a, #d11f1a 42%, #a81510);
+    pointer-events: auto;
+    &::before {
+      border-color: rgb(255 255 255 / 0.85);
+    }
+    strong {
+      font-size: 1.7em;
+      font-weight: 900;
+      line-height: 1;
+    }
+    &[data-state='ready'] {
+      display: flex;
+      animation: airbag-ready 0.5s ease-in-out infinite alternate;
+    }
+  }
   @media (max-width: 900px) {
     .stage-sign {
       top: 4.1em;
     }
+  }
+}
+
+@keyframes airbag-ready {
+  to {
+    transform: scale(1.08);
   }
 }

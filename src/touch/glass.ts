@@ -63,7 +63,7 @@ export function createGlass(thumbs: Thumbs): TouchGlass {
     marks = thumbs.scheme.pads.map((pad) => {
       const circle = ring(pad.radius);
       const label = svg('text', { y: 6 }, LABELS[pad.id]);
-      return { id: pad.id, root: svg('g', { transform: `translate(${pad.x} ${pad.y})` }, circle, label), ring: circle, label, isHeld: false };
+      return { id: pad.id, root: svg('g', { class: `pad-${pad.id}`, transform: `translate(${pad.x} ${pad.y})` }, circle, label), ring: circle, label, isHeld: false };
     });
     drawing.replaceChildren(...marks.map((mark) => mark.root), ...(thumbs.scheme.stick ? [home, knob] : []));
     word = spot = '';
